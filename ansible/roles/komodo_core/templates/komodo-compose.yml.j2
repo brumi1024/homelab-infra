@@ -2,7 +2,7 @@
 
 services:
   mongo:
-    image: mongo
+    image: mongo:{{ komodo_core_mongo_version }}
     labels:
       komodo.skip: # Prevent Komodo from stopping with StopAllContainers
     command: --quiet --wiredTigerCacheSizeGB {{ komodo_mongo_cache_size_gb }}
