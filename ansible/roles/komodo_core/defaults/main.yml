@@ -1,2 +1,5 @@
 ---
 komodo_core_network_alias: "komodo-core"
+# Mongo refuses data files whose featureCompatibilityVersion is a major behind,
+# so a major bump needs setFeatureCompatibilityVersion first.
+komodo_core_mongo_version: "8.2"
