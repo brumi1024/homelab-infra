@@ -118,3 +118,4 @@ Proxmox bind-mounts ZFS datasets into the container; the role manages Samba and 
 - [Komodo API wrapper](komodo-cli.md) documents authenticated reads and explicitly authorized mutations.
 - [Proxmox guest operations](guests.md) documents the create, snapshot, and resize contracts.
 - [Scheduled maintenance](maintenance.md) documents local runs, timer installation, backends, and every `MAINT_*` variable.
+- [agent-dispatch](agent-dispatch.md) documents the wrapper a chat router uses to run headless Claude Code workers.

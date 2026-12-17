@@ -1,4 +1,4 @@
-.PHONY: help setup known-hosts lint syntax maint-test ping verify bootstrap baseline upgrade guest periphery-uninstall run
+.PHONY: help setup known-hosts lint syntax maint-test agent-test ping verify bootstrap baseline upgrade guest periphery-uninstall run
 
 ANSIBLE_DIR := ansible
 INVENTORY := inventory/hosts.yml
@@ -48,10 +48,14 @@ syntax: ## Syntax-check every playbook against hosts.example.yml
 		$(VENV_BIN)/ansible-playbook -i inventory/hosts.example.yml "$$playbook" --syntax-check || exit 1; \
 	done
 
-maint-test: ## Shellcheck and run the hermetic scheduled-maintenance tests
+maint-test: agent-test ## Shellcheck and run the hermetic scheduled-maintenance and agent-dispatch tests
 	@shellcheck scripts/maint/*.sh tests/maint/*.sh
 	@bash tests/maint/run-test.sh
 	@bash tests/maint/interpret-test.sh
+
+agent-test: ## Shellcheck and run the hermetic agent-dispatch tests
+	@shellcheck scripts/agent/agent-dispatch tests/agent/*.sh
+	@bash tests/agent/dispatch-test.sh
 
 ping: ## Check connectivity to all hosts
 	@cd ansible && $(VENV_BIN)/ansible all $(ANSIBLE_OPTS) $(EXTRA_VARS) -m ping
