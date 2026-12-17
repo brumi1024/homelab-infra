@@ -4,11 +4,20 @@
 The router reaches it through a single sudoers rule, so the wrapper, not either model, decides what a worker may do.
 
 ```
-sudo -u agent /usr/local/bin/agent-dispatch <repo> <mode> [--resume <job>] < prompt.txt
+sudo -u agent /usr/local/bin/agent-dispatch <repo> <mode> [--resume <job>] [--detach] < prompt.txt
+sudo -u agent /usr/local/bin/agent-dispatch --job <job>
 ```
 
 The prompt is read from standard input, so it never shows in the sudo log or the process list.
-Only the `read` mode exists today; `change` and `apply` return `blocked`.
+`--job` prints a stored result, or `status: running` while a detached job is still going.
+
+| Mode | Permission mode | Works in | Budget, timeout | Can do |
+| --- | --- | --- | --- | --- |
+| `read` | `dontAsk` with `read.settings.json` | the main checkout | $0.50, 15 min | Read-only commands only |
+| `change` | `auto` with `change.settings.json` | a fresh worktree on `dispatch/<job>` from the remote default branch | $3, 30 min | Edit, commit, push that branch, open a pull request |
+
+`apply` returns `blocked`: live changes go through a Remote Control session, where a person answers each prompt.
+A worker that returns `needs_approval` or an `approval` object is turned into `blocked`, since no built mode grants one.
 
 ## Install
 
@@ -17,7 +26,8 @@ As root, from a checkout of this repository:
 ```
 install -o root -g root -m 0755 scripts/agent/agent-dispatch /usr/local/bin/agent-dispatch
 install -d -o root -g root -m 0755 /usr/local/lib/agent-dispatch /usr/local/lib/agent-dispatch/mcp
-install -o root -g root -m 0644 scripts/agent/result.schema.json scripts/agent/read.settings.json /usr/local/lib/agent-dispatch/
+install -o root -g root -m 0644 scripts/agent/result.schema.json scripts/agent/read.settings.json \
+    scripts/agent/change.settings.json /usr/local/lib/agent-dispatch/
 install -o root -g root -m 0644 scripts/agent/mcp/*.json /usr/local/lib/agent-dispatch/mcp/
 ```
 
@@ -32,7 +42,18 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
   If `--bare` ever becomes the default for `claude -p`, jobs fail with `stop_reason: self_test` instead of silently switching to API billing.
 - `--permission-mode dontAsk`, `--permission-prompts none`, the mode's settings file (`read.settings.json`: an allowlist of read-only commands and deny rules for credential paths and mutating targets), `--strict-mcp-config` with `mcp/<repo>.json` or `mcp/empty.json`, `--max-budget-usd` (0.50), `--max-turns` (40), and a 900 second timeout.
 - At most two jobs run at once.
+- `change` jobs work in `~/projects/.dispatch/<repo>/<job>`, a worktree the wrapper creates after `git fetch`, with the main checkout's `.venv` and inventory linked in so the checks run.
+  The profile denies `APPLY`, `--apply`, the mutating `make` targets, `hactl deploy`, pushes to `main`, force pushes, `gh pr merge` and `gh api`, `ssh`, `docker`, `ansible`, `op`, `sudo`, `curl`, and reads of credential paths; anything else that would prompt is denied by `--permission-prompts none`.
+  The operator merging the pull request is the approval.
+  `--resume` on a `change` job continues in the same worktree; worktrees are kept, so prune merged ones with `git worktree remove`.
 - The worker answers with `--json-schema` against `result.schema.json`, and the wrapper checks the shape again before printing it.
+
+## Detached jobs
+
+`--detach` runs the same checks and self-test, records the job, starts it as a transient `systemd-run --user` unit named `agent-dispatch-<job>`, and returns `status: running` at once.
+When the job ends, the wrapper posts the summary, artifacts and job id to ntfy using `NTFY_URL` and `NTFY_TOKEN` from `~/.config/agent-hub/ntfy.env` (mode 0600).
+The token reaches `curl` through a file descriptor, never its arguments, and never enters the worker's environment.
+A detached run needs lingering enabled for the user, so its user manager exists without a login.
 
 ## Result
 
@@ -40,7 +61,7 @@ Standard output is always one JSON object, also on errors:
 
 | Field | From | Meaning |
 | --- | --- | --- |
-| `status` | worker or wrapper | `ok`, `needs_approval`, `blocked` or `failed` |
+| `status` | worker or wrapper | `ok`, `blocked` or `failed`; `running` for a detached job not yet finished |
 | `summary` | worker or wrapper | Chat-ready text |
 | `artifacts`, `approval`, `followups` | worker | See `result.schema.json` |
 | `job_id`, `session_id`, `repo`, `mode` | wrapper | `--resume <job_id>` continues that worker session |
