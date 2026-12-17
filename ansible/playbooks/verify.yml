@@ -2,9 +2,22 @@
 # A Tailscale-only host keeps no root authorized_keys, and Tailscale SSH does not
 # intercept a node connecting to itself, so the machine running this play cannot
 # reach itself over SSH. It is excluded here and verified from a peer instead;
-# the final play names it so the gap is never silent.
+# the final play names it so the gap is never silent. Hosts in pve_exec are
+# reached through pct exec on their Proxmox host instead, so they can be
+# verified from themselves.
 - name: Verify the managed host baselines
-  hosts: "komodo:proxmox:ssh_access:!{{ lookup('ansible.builtin.pipe', 'hostname -s') }}"
+  hosts: "komodo:proxmox:ssh_access:!pve_exec:!{{ lookup('ansible.builtin.pipe', 'hostname -s') }}"
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Run host_baseline verify checks
+      ansible.builtin.include_role:
+        name: host_baseline
+        tasks_from: verify
+      tags: always
+
+- name: Verify the baselines of hosts reached through Proxmox
+  hosts: pve_exec
   become: true
   gather_facts: true
   tasks:
@@ -40,9 +53,12 @@
         controller: "{{ lookup('ansible.builtin.pipe', 'hostname -s') }}"
         managed: >-
           {{
-            (groups['komodo'] | default([]))
-            + (groups['proxmox'] | default([]))
-            + (groups['ssh_access'] | default([]))
+            (
+              (groups['komodo'] | default([]))
+              + (groups['proxmox'] | default([]))
+              + (groups['ssh_access'] | default([]))
+            )
+            | difference(groups['pve_exec'] | default([]))
           }}
       ansible.builtin.debug:
         msg: >-
