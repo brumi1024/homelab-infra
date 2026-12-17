@@ -109,6 +109,10 @@ cat > "$fake_bin/curl" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 printf '%s\n' "$*" >> "$MAINT_TEST_CURL_LOG"
+while (( $# > 0 )); do
+    [[ "$1" == --config ]] && cat "$2" >> "$MAINT_TEST_CURL_LOG.config"
+    shift
+done
 EOF
 
 cat > "$tmp_dir/interpret" <<'EOF'
@@ -149,6 +153,7 @@ run_maint() {
         MAINT_TEST_INTERPRET_LOG="$calls/interpreter" \
         MAINT_TEST_MAKE_LOG="$calls/make" \
         MAINT_NTFY_URL=https://ntfy.invalid/homelab \
+        NTFY_TOKEN=tk_maint_test \
         MAINT_TEST_CURL_LOG="$calls/curl" \
         MAINT_TEST_GIT_LOG="$calls/git" \
         MAINT_TEST_REAL_MKDIR="$real_mkdir" \
@@ -183,6 +188,8 @@ third=$(run_maint)
 [[ "$third" == *'model_called=1'* ]]
 [[ $(wc -l < "$calls/interpreter" | tr -d ' ') == 1 ]]
 [[ $(wc -l < "$calls/curl" | tr -d ' ') == 1 ]]
+grep -qx 'header = "Authorization: Bearer tk_maint_test"' "$calls/curl.config"
+if grep -q tk_maint_test "$calls/curl"; then exit 1; fi
 [[ -s "$vault_dir/Reports/2026-08-24-maint.md" ]]
 grep -q -- '- test: fixture changed (fixture)' "$vault_dir/Reports/2026-08-24-maint.md"
 
