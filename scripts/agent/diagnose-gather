@@ -15,23 +15,30 @@ section() {
     printf '\n===== %s =====\n' "$1"
 }
 
+# The working checkout may lag; resolve against the remote default branch after a fetch.
+git -C "$stacks_repo" fetch --quiet origin 2>/dev/null || true
+stacks_ref=origin/main
+
 stack_name_in() {
-    sed -n 's/^name = "\([^"]*\)"$/\1/p' "$1" | head -n1
+    git -C "$stacks_repo" show "$stacks_ref:$1" 2>/dev/null | sed -n 's/^name = "\([^"]*\)"$/\1/p' | head -n1
 }
 
 # A monitor name maps to a stack by its kuma.<id>.<type>.name label, or is a stack name itself.
 resolve_stack() {
-    local toml dir candidates=()
-    while IFS= read -r toml; do
+    local toml compose dir candidates=() label_re
+    local -a tomls
+    mapfile -t tomls < <(git -C "$stacks_repo" ls-tree -r --name-only "$stacks_ref" -- services 2>/dev/null | grep '/stack\.toml$')
+    for toml in "${tomls[@]}"; do
         [[ "$(stack_name_in "$toml")" == "$service" ]] && { printf '%s' "$service"; return; }
-    done < <(find "$stacks_repo/services" -name stack.toml 2>/dev/null)
+    done
+    label_re="kuma\.[A-Za-z0-9_-]+\.[a-z]+\.name=\"?$(printf '%s' "$service" | sed 's/[][\.*^$/()+?{}|]/\\&/g')\"?$"
     while IFS= read -r compose; do
-        grep -qE "kuma\.[A-Za-z0-9_-]+\.[a-z]+\.name=\"?$(printf '%s' "$service" | sed 's/[][\.*^$/()+?{}|]/\\&/g')\"?$" "$compose" || continue
+        grep -qE -- "$label_re" < <(git -C "$stacks_repo" show "$stacks_ref:$compose" 2>/dev/null) || continue
         dir=$(dirname "$compose")
-        while IFS= read -r toml; do
-            candidates+=("$(stack_name_in "$toml")")
-        done < <(find "$dir" -name stack.toml)
-    done < <(grep -rlF -- ".name=$service" "$stacks_repo/services" --include=docker-compose.yaml 2>/dev/null)
+        for toml in "${tomls[@]}"; do
+            [[ "$toml" == "$dir"/* ]] && candidates+=("$(stack_name_in "$toml")")
+        done
+    done < <(git -C "$stacks_repo" grep -lF -- ".name=$service" "$stacks_ref" -- 'services/*docker-compose.yaml' 2>/dev/null | sed "s#^$stacks_ref:##")
     if (( ${#candidates[@]} == 1 )); then
         printf '%s' "${candidates[0]}"
     fi
