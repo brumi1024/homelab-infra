@@ -33,6 +33,12 @@ all:
           homelab_ssh_break_glass_enabled: false
         files:
           homelab_tailscale_ssh_enabled: false
+        agents:
+          homelab_tailscale_ssh_enabled: false
+          homelab_verify_user: agent
+          homelab_verify_user_services:
+            - claude-rc.service
+          homelab_verify_default_route_mtu: 1500
 
     komodo:
       children:
@@ -142,3 +148,13 @@ all:
               target_path: /backup/appdata/
               on_calendar: "*-*-* 02:00:00"
           rsync_push_known_hosts: []
+
+    # Optional. Guests reached through pct exec on their Proxmox host, so a
+    # Tailscale-only guest can still be verified from itself. Needs paramiko
+    # and any SSH key on the controller; Tailscale SSH authorizes the node.
+    pve_exec:
+      hosts:
+        agents:
+          ansible_connection: community.proxmox.proxmox_pct_remote
+          ansible_host: pve-1
+          proxmox_vmid: 111

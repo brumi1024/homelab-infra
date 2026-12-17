@@ -49,6 +49,7 @@ No deployment state or secret needs to enter a committed file.
 | `zfs_hosts` | optional Proxmox hosts that own a ZFS data pool | baseline, verify |
 | `file_servers` | optional unprivileged LXCs running Samba and Cockpit | baseline, verify |
 | `rsync_push` | optional hosts, typically the pool owner from `zfs_hosts`, that push datasets offsite over rsync | baseline, verify |
+| `pve_exec` | optional guests reached through `pct exec` on their Proxmox host instead of SSH, so a Tailscale-only guest can be verified from itself; needs `paramiko` and any SSH key on the controller, because Tailscale SSH authorizes the node rather than the key | verify, and any play that targets the host |
 
 Group defaults live in `group_vars/`; per-host overrides go in `hosts.yml`.
 
