@@ -17,14 +17,19 @@ notify() {
     local notification_status=$1
     local notification_summary=$2
 
-    [[ -n ${MAINT_NTFY_URL:-} ]] || return 0
+    # NTFY_URL and NTFY_TOKEN let the unit load a shared ntfy env file unchanged.
+    local url=${MAINT_NTFY_URL:-${NTFY_URL:-}}
+    local token=${MAINT_NTFY_TOKEN:-${NTFY_TOKEN:-}}
+    [[ -n "$url" ]] || return 0
     if ! command -v curl >/dev/null 2>&1; then
         warn 'curl is required for ntfy notification'
         return 0
     fi
+    # The token reaches curl on a file descriptor, never on its command line.
     curl --fail --silent --show-error -X POST \
+        --config <([[ -z "$token" ]] || printf 'header = "Authorization: Bearer %s"\n' "$token") \
         -H "Title: homelab $notification_status" \
-        --data-binary "$notification_summary" "$MAINT_NTFY_URL" >/dev/null ||
+        --data-binary "$notification_summary" "$url" >/dev/null ||
         warn 'ntfy notification failed'
 }
 

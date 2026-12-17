@@ -110,6 +110,7 @@ MAINT_PROJECTS_DIR=/absolute/path/to/projects
 ```
 
 Add backend credentials or an ntfy URL only in that private environment file.
+`NTFY_URL` and `NTFY_TOKEN` are read when the `MAINT_` names are unset, so a second `EnvironmentFile=` line can load an ntfy environment file shared with other tools.
 Protect it before starting the unit.
 
 ```bash
@@ -145,6 +146,7 @@ The manual service run must finish successfully before the timer is enabled.
 | `MAINT_PROMPT_FILE` | `scripts/maint/prompt.md` | Prompt prepended to the evidence bundle. |
 | `MAINT_SCHEMA_FILE` | `scripts/maint/verdict.schema.json` | JSON Schema used for backend output validation. |
 | `MAINT_NTFY_URL` | Unset | Full ntfy publish URL used only for `attention` or `failed` outcomes. |
+| `MAINT_NTFY_TOKEN` | Unset | ntfy access token, sent as a bearer header through a file descriptor rather than curl's arguments. |
 | `MAINT_SKIP_VAULT_PUBLISH` | `0` | Set to `1` to keep reports under raw state and avoid all notes Git operations. |
 
 ### Gather variables
