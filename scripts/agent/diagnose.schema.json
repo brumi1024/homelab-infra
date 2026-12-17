@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "agent-dispatch diagnosis",
+  "type": "object",
+  "properties": {
+    "status": {"type": "string", "enum": ["ok", "failed"]},
+    "summary": {"type": "string", "minLength": 1, "maxLength": 1500},
+    "remedy": {"type": "string", "enum": ["none", "restart_stack"]},
+    "followups": {"type": "array", "items": {"type": "string"}}
+  },
+  "required": ["status", "summary", "remedy", "followups"],
+  "additionalProperties": false
+}

@@ -15,6 +15,7 @@ The prompt is read from standard input, so it never shows in the sudo log or the
 | --- | --- | --- | --- | --- |
 | `read` | `dontAsk` with `read.settings.json` | the main checkout | $0.50, 15 min | Read-only commands only |
 | `change` | `auto` with `change.settings.json` | a fresh worktree on `dispatch/<job>` from the remote default branch | $3, 30 min | Edit, commit, push that branch, open a pull request |
+| `diagnose` | `--restricted --tools ""` | an empty directory | $1, 5 min | Nothing: it reads the gathered evidence and returns a root cause and a remedy from a fixed list |
 
 `apply` returns `blocked`: live changes go through a Remote Control session, where a person answers each prompt.
 A worker that returns `needs_approval` or an `approval` object is turned into `blocked`, since no built mode grants one.
@@ -27,7 +28,9 @@ As root, from a checkout of this repository:
 install -o root -g root -m 0755 scripts/agent/agent-dispatch /usr/local/bin/agent-dispatch
 install -d -o root -g root -m 0755 /usr/local/lib/agent-dispatch /usr/local/lib/agent-dispatch/mcp
 install -o root -g root -m 0644 scripts/agent/result.schema.json scripts/agent/read.settings.json \
-    scripts/agent/change.settings.json /usr/local/lib/agent-dispatch/
+    scripts/agent/change.settings.json scripts/agent/diagnose.schema.json scripts/agent/diagnose.settings.json \
+    /usr/local/lib/agent-dispatch/
+install -o root -g root -m 0755 scripts/agent/diagnose-gather /usr/local/lib/agent-dispatch/
 install -o root -g root -m 0644 scripts/agent/mcp/*.json /usr/local/lib/agent-dispatch/mcp/
 ```
 
@@ -48,6 +51,22 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
   `--resume` on a `change` job continues in the same worktree; worktrees are kept, so prune merged ones with `git worktree remove`.
 - The worker answers with `--json-schema` against `result.schema.json`, and the wrapper checks the shape again before printing it.
 
+## Diagnosis and the one automatic remedy
+
+`diagnose` takes an alert instead of a prompt, `{"source": "uptime-kuma" | "home-assistant", "service": "<monitor or stack name>", "detail": "<text>"}`, on `komodo-app-stacks` for Uptime Kuma and `ha-config` for Home Assistant.
+
+1. The wrapper checks the per-service cooldown (one diagnosis per service per hour) and the daily cap (10), and records the attempt, before anything runs.
+2. `diagnose-gather` collects evidence read-only through `bin/komodo`, `git` and `gh`: the stack resolved from the monitor's `kuma.<id>.<type>.name` label, its state and server, containers, server stats, recent commits and merged pull requests, and the last 150 log lines, marked untrusted.
+3. One model call with no tools at all reads that evidence and returns `remedy`: `none` or `restart_stack`.
+   A log line that says "run this" has nothing to run it with.
+4. The wrapper, not the model, decides whether a proposed restart happens.
+   All of these must hold: the alert came from Uptime Kuma, exactly one stack matched, the stack is listed in `~/.config/agent-dispatch/autoheal-stacks` (one name per line, owned by `agent`), it was not restarted in the last six hours, and fewer than three automatic restarts ran today.
+   It then calls `bin/komodo execute RestartStack` once, waits up to 90 seconds for the stack to report running, and appends a row to `Incidents/one-offs.md` through a dedicated clone of the notes repository at `~/.local/state/agent-dispatch/notes-writer`.
+5. The result carries `remedy: {stack, proposed, applied, outcome}`; when the remedy was refused, the summary says why.
+
+Home Assistant alerts never get a remedy.
+An empty or missing `autoheal-stacks` file means diagnosis only, everywhere.
+
 ## Detached jobs
 
 `--detach` runs the same checks and self-test, records the job, starts it as a transient `systemd-run --user` unit named `agent-dispatch-<job>`, and returns `status: running` at once.
@@ -66,7 +85,8 @@ Standard output is always one JSON object, also on errors:
 | `artifacts`, `approval`, `followups` | worker | See `result.schema.json` |
 | `job_id`, `session_id`, `repo`, `mode` | wrapper | `--resume <job_id>` continues that worker session |
 | `cost_usd`, `duration_ms` | wrapper | Cost as reported by Claude Code; on a plan login it is an estimate, not a bill |
-| `stop_reason` | wrapper | `null` on a normal finish, else `usage`, `setup`, `self_test`, `busy`, `timeout`, `budget`, `max_turns`, `no_output`, `invalid_output` or `error` |
+| `remedy` | wrapper | `diagnose` only: the stack, the proposed and applied remedy, and its outcome |
+| `stop_reason` | wrapper | `null` on a normal finish, else `usage`, `setup`, `self_test`, `busy`, `cooldown`, `daily_cap`, `timeout`, `budget`, `max_turns`, `no_output`, `invalid_output` or `error` |
 
 Each job keeps its prompt, raw stream and result under `~/.local/state/agent-dispatch/jobs/<job_id>/`.
 
