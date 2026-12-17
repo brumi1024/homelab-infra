@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "agent-dispatch worker result",
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["ok", "needs_approval", "blocked", "failed"]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["pull_request", "branch", "report", "note", "file", "other"]
+          },
+          "ref": {"type": "string", "minLength": 1}
+        },
+        "required": ["kind", "ref"],
+        "additionalProperties": false
+      }
+    },
+    "approval": {
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "properties": {
+            "command": {"type": "string", "minLength": 1},
+            "hosts": {"type": "array", "items": {"type": "string"}},
+            "diff_summary": {"type": "string"}
+          },
+          "required": ["command", "hosts", "diff_summary"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "followups": {
+      "type": "array",
+      "items": {"type": "string"}
+    }
+  },
+  "required": ["status", "summary", "artifacts", "approval", "followups"],
+  "additionalProperties": false
+}

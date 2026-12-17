@@ -1,0 +1,277 @@
+#!/usr/bin/env bash
+# Runs one headless Claude Code worker as `agent` for the router and prints a JSON result.
+# Usage: agent-dispatch <repo> <mode> [--resume <job>], prompt on standard input.
+
+set -Eeuo pipefail
+
+umask 077
+
+readonly repos=(homelab-infra komodo-app-stacks komodo-resource-syncs deploy-komodo-op ha-config agentic-notes)
+readonly job_pattern='^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$'
+readonly max_prompt_bytes=32768
+readonly max_jobs=2
+
+repo=
+mode=
+resume_job=
+job_id=
+job_dir=
+started_ms=$(date +%s%3N)
+
+# Overrides are for the hermetic tests; a sudo caller never gets them.
+if [[ -n ${SUDO_USER:-} ]]; then
+    unset AGENT_DISPATCH_LIB AGENT_DISPATCH_PROJECTS AGENT_DISPATCH_STATE AGENT_DISPATCH_ENV_FILE \
+        AGENT_DISPATCH_CLAUDE_BIN AGENT_DISPATCH_TIMEOUT AGENT_DISPATCH_BUDGET_USD
+fi
+
+home_dir=$(getent passwd "$(id -un)" | cut -d: -f6)
+[[ -n "$home_dir" ]] || home_dir=$HOME
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [[ -n ${AGENT_DISPATCH_LIB:-} ]]; then
+    lib_dir=$AGENT_DISPATCH_LIB
+elif [[ -r "$script_dir/result.schema.json" ]]; then
+    lib_dir=$script_dir
+else
+    lib_dir=/usr/local/lib/agent-dispatch
+fi
+projects_dir=${AGENT_DISPATCH_PROJECTS:-$home_dir/projects}
+state_dir=${AGENT_DISPATCH_STATE:-$home_dir/.local/state/agent-dispatch}
+env_file=${AGENT_DISPATCH_ENV_FILE:-$home_dir/.config/agent-dispatch/env}
+claude_bin=${AGENT_DISPATCH_CLAUDE_BIN:-$home_dir/.local/bin/claude}
+timeout_seconds=${AGENT_DISPATCH_TIMEOUT:-900}
+budget_usd=${AGENT_DISPATCH_BUDGET_USD:-0.50}
+
+# Every exit prints one JSON object so the router never parses free text.
+finish() {
+    local status=$1 summary=$2 stop_reason=${3:-} exit_code=${4:-1}
+    local now_ms
+    now_ms=$(date +%s%3N)
+    local result
+    result=$(jq -n \
+        --arg status "$status" --arg summary "$summary" --arg stop "$stop_reason" \
+        --arg job "$job_id" --arg repo "$repo" --arg mode "$mode" \
+        --argjson duration "$(( now_ms - started_ms ))" \
+        '{status: $status, summary: $summary, artifacts: [], approval: null, followups: [],
+          job_id: (if $job == "" then null else $job end), session_id: null,
+          repo: (if $repo == "" then null else $repo end), mode: (if $mode == "" then null else $mode end),
+          cost_usd: null, duration_ms: $duration, stop_reason: (if $stop == "" then null else $stop end)}')
+    [[ -z "$job_dir" ]] || printf '%s\n' "$result" > "$job_dir/result.json"
+    printf '%s\n' "$result"
+    exit "$exit_code"
+}
+
+usage() {
+    finish failed "usage: agent-dispatch <repo> <mode> [--resume <job>], prompt on standard input; repos: ${repos[*]}; modes: read" usage 2
+}
+
+command -v jq >/dev/null 2>&1 || { printf '{"status":"failed","summary":"agent-dispatch: jq is required"}\n'; exit 1; }
+
+(( $# >= 2 )) || usage
+repo=$1
+mode=$2
+shift 2
+while (( $# > 0 )); do
+    case "$1" in
+        --resume)
+            (( $# >= 2 )) || usage
+            resume_job=$2
+            shift 2
+            ;;
+        *)
+            usage
+            ;;
+    esac
+done
+
+allowed=0
+for candidate in "${repos[@]}"; do
+    [[ "$repo" == "$candidate" ]] && allowed=1
+done
+(( allowed == 1 )) || finish blocked "repository not on the allowlist: $repo" usage 2
+
+case "$mode" in
+    read)
+        ;;
+    change|apply)
+        finish blocked "mode $mode is not built yet; only read is available" usage 2
+        ;;
+    *)
+        usage
+        ;;
+esac
+
+repo_dir=$projects_dir/$repo
+[[ -d "$repo_dir/.git" ]] || finish failed "no checkout at $repo_dir" setup
+schema_file=$lib_dir/result.schema.json
+settings_file=$lib_dir/$mode.settings.json
+mcp_file=$lib_dir/mcp/$repo.json
+[[ -r "$mcp_file" ]] || mcp_file=$lib_dir/mcp/empty.json
+for required in "$schema_file" "$settings_file" "$mcp_file"; do
+    [[ -r "$required" ]] || finish failed "missing support file: $required" setup
+done
+[[ -x "$claude_bin" ]] || finish failed "claude is not executable at $claude_bin" setup
+command -v timeout >/dev/null 2>&1 || finish failed 'timeout is required' setup
+command -v flock >/dev/null 2>&1 || finish failed 'flock is required' setup
+
+[[ ! -t 0 ]] || finish failed 'the prompt must arrive on standard input' usage 2
+prompt=$(head -c $(( max_prompt_bytes + 1 )) | tr -d '\000')
+(( ${#prompt} <= max_prompt_bytes )) || finish blocked "prompt exceeds $max_prompt_bytes bytes" usage 2
+[[ -n "${prompt//[[:space:]]/}" ]] || finish blocked 'empty prompt' usage 2
+
+resume_session=
+if [[ -n "$resume_job" ]]; then
+    [[ "$resume_job" =~ $job_pattern ]] || finish blocked "malformed job id: $resume_job" usage 2
+    previous=$state_dir/jobs/$resume_job/result.json
+    [[ -r "$previous" ]] || finish blocked "unknown job: $resume_job" usage 2
+    jq -e --arg repo "$repo" --arg mode "$mode" '.repo == $repo and .mode == $mode and (.session_id | type) == "string"' \
+        "$previous" >/dev/null || finish blocked "job $resume_job is not a resumable $mode job on $repo" usage 2
+    resume_session=$(jq -r '.session_id' "$previous")
+fi
+
+# The worker sees only this environment: no ANTHROPIC_*, so it can only use the plan login.
+worker_env=(
+    "HOME=$home_dir"
+    "USER=$(id -un)"
+    "LOGNAME=$(id -un)"
+    "PATH=$home_dir/.local/bin:/usr/local/bin:/usr/bin:/bin"
+    "LANG=C.UTF-8"
+    "TERM=dumb"
+)
+if [[ -r "$env_file" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+        [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] \
+            || finish failed "unparseable line in $env_file" setup
+        name=${BASH_REMATCH[2]}
+        value=${BASH_REMATCH[3]}
+        case "$name" in
+            ANTHROPIC_*|CLAUDE_CODE_USE_*|HOME|USER|LOGNAME|PATH)
+                finish failed "$env_file sets $name, which workers must never receive" setup
+                ;;
+        esac
+        if [[ "$value" =~ ^\"(.*)\"$ || "$value" =~ ^\'(.*)\'$ ]]; then
+            value=${BASH_REMATCH[1]}
+        fi
+        worker_env+=("$name=$value")
+    done < "$env_file"
+fi
+
+run_worker_env() {
+    env -i "${worker_env[@]}" "$@"
+}
+
+# Self-test before spending anything: the worker must be on the claude.ai login.
+auth_json=$(cd "$repo_dir" && run_worker_env timeout 30 "$claude_bin" auth status 2>/dev/null) \
+    || finish failed 'self-test: claude auth status failed; the plan login is missing or expired' self_test
+jq -e '.loggedIn == true and .authMethod == "claude.ai"' <<<"$auth_json" >/dev/null 2>&1 \
+    || finish failed 'self-test: claude is not on the claude.ai plan login' self_test
+
+mkdir -p "$state_dir/jobs" "$state_dir/locks"
+slot_fd=
+for slot in $(seq 1 "$max_jobs"); do
+    exec {slot_fd}>"$state_dir/locks/slot-$slot"
+    if flock -n "$slot_fd"; then
+        break
+    fi
+    exec {slot_fd}>&-
+    slot_fd=
+done
+[[ -n "$slot_fd" ]] || finish blocked "$max_jobs jobs are already running; try again later" busy
+
+job_id=$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
+job_dir=$state_dir/jobs/$job_id
+mkdir "$job_dir"
+printf '%s' "$prompt" > "$job_dir/prompt"
+jq -n --arg repo "$repo" --arg mode "$mode" --arg resume "$resume_job" --arg created "$(date -u +%FT%TZ)" \
+    '{repo: $repo, mode: $mode, created: $created, resume_of: (if $resume == "" then null else $resume end)}' \
+    > "$job_dir/request.json"
+
+schema_json=$(jq -c 'del(."$schema", .title)' "$schema_file")
+system_prompt="You are a $mode worker dispatched by agent-dispatch on behalf of a chat router.
+You run unattended: nobody can answer a question or approve a prompt, and any tool outside your allowlist is denied.
+In read mode you change nothing; if the request needs a change, say so in summary and followups with status blocked.
+Never return needs_approval in read mode.
+Write summary for a phone chat: short, plain, with the facts the operator asked for."
+
+claude_command=(
+    "$claude_bin" -p
+    --permission-mode dontAsk
+    --permission-prompts none
+    --settings "$settings_file"
+    --strict-mcp-config
+    --mcp-config "$mcp_file"
+    --output-format stream-json
+    --verbose
+    --json-schema "$schema_json"
+    --max-budget-usd "$budget_usd"
+    --max-turns 40
+    --append-system-prompt "$system_prompt"
+)
+[[ -z "$resume_session" ]] || claude_command+=(--resume "$resume_session")
+
+rc=0
+(cd "$repo_dir" && printf '%s' "$prompt" | run_worker_env \
+    timeout --signal=TERM --kill-after=10 "$timeout_seconds" "${claude_command[@]}") \
+    > "$job_dir/stream.jsonl" 2> "$job_dir/stderr" || rc=$?
+
+if (( rc == 124 || rc == 137 )); then
+    finish failed "worker stopped after the ${timeout_seconds}s timeout" timeout
+fi
+
+key_source=$(jq -r 'select(.type == "system" and .subtype == "init") | .apiKeySource' "$job_dir/stream.jsonl" 2>/dev/null | head -n1)
+[[ -n "$key_source" ]] || finish failed "worker produced no init event (exit $rc); see $job_dir/stderr" no_output
+[[ "$key_source" == none ]] \
+    || finish failed "self-test: worker authenticated with $key_source instead of the plan login; check whether --bare became the default for -p" self_test
+
+result_event=$(jq -c 'select(.type == "result")' "$job_dir/stream.jsonl" 2>/dev/null | tail -n1)
+[[ -n "$result_event" ]] || finish failed "worker produced no result (exit $rc); see $job_dir/stderr" no_output
+
+subtype=$(jq -r '.subtype // ""' <<<"$result_event")
+session_id=$(jq -r '.session_id // ""' <<<"$result_event")
+cost=$(jq -r '.total_cost_usd // "null"' <<<"$result_event")
+case "$subtype" in
+    success)
+        ;;
+    error_max_budget_usd)
+        finish failed "worker hit the $budget_usd USD budget" budget
+        ;;
+    error_max_turns)
+        finish failed 'worker hit the turn limit' max_turns
+        ;;
+    *)
+        if jq -e '(.result // "") | test("log ?in|logged in|auth"; "i")' <<<"$result_event" >/dev/null; then
+            finish failed 'self-test: worker could not authenticate; check whether --bare became the default for -p' self_test
+        fi
+        finish failed "worker ended with ${subtype:-no subtype}" error
+        ;;
+esac
+
+output=$(jq -c '.structured_output // empty' <<<"$result_event")
+[[ -n "$output" ]] || finish failed 'worker returned no structured output' invalid_output
+
+# Same shape as result.schema.json; the CLI also enforces it through --json-schema.
+jq -e '
+    type == "object"
+    and (keys - ["approval", "artifacts", "followups", "status", "summary"] | length == 0)
+    and (.status | IN("ok", "needs_approval", "blocked", "failed"))
+    and (.summary | type == "string" and length >= 1 and length <= 4000)
+    and (.artifacts | type == "array" and all(.[];
+        type == "object" and (keys == ["kind", "ref"])
+        and (.kind | IN("pull_request", "branch", "report", "note", "file", "other"))
+        and (.ref | type == "string" and length >= 1)))
+    and (.approval == null or (.approval | type == "object"
+        and keys == ["command", "diff_summary", "hosts"]
+        and (.command | type == "string" and length >= 1)
+        and (.hosts | type == "array" and all(.[]; type == "string"))
+        and (.diff_summary | type == "string")))
+    and (.followups | type == "array" and all(.[]; type == "string"))
+' <<<"$output" >/dev/null || finish failed 'worker output does not match the result schema' invalid_output
+
+now_ms=$(date +%s%3N)
+result=$(jq -c \
+    --arg job "$job_id" --arg session "$session_id" --arg repo "$repo" --arg mode "$mode" \
+    --argjson cost "$cost" --argjson duration "$(( now_ms - started_ms ))" \
+    '. + {job_id: $job, session_id: (if $session == "" then null else $session end), repo: $repo, mode: $mode,
+          cost_usd: $cost, duration_ms: $duration, stop_reason: null}' <<<"$output")
+printf '%s\n' "$result" > "$job_dir/result.json"
+printf '%s\n' "$result"
