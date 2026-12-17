@@ -46,7 +46,7 @@ __pycache__/
 *.py[cod]
 
 # Virtual environments
-.venv/
+.venv
 
 # Logs
 *.log
