@@ -395,8 +395,8 @@ elif [[ "$mode" == change ]]; then
         base=$(git -C "$repo_dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || printf 'origin/main')
         run_worker_env git -C "$repo_dir" worktree add --quiet -b "dispatch/$job_id" "$worktree_dir" "$base" \
             >>"$job_dir/stderr" 2>&1 || finish failed "could not create a worktree for $repo; see $job_dir/stderr" setup
-        # Untracked tooling the checks need: the virtualenv and the operator's inventory.
-        for shared in .venv ansible/inventory/hosts.yml; do
+        # Untracked tooling the checks need: the virtualenv, the operator's inventory and pinned host keys.
+        for shared in .venv ansible/inventory/hosts.yml ansible/known_hosts; do
             if [[ -e "$repo_dir/$shared" && ! -e "$worktree_dir/$shared" && -d "$(dirname "$worktree_dir/$shared")" ]]; then
                 ln -s "$(readlink -f "$repo_dir/$shared")" "$worktree_dir/$shared"
             fi
@@ -405,6 +405,13 @@ elif [[ "$mode" == change ]]; then
     work_dir=$worktree_dir
     jq --arg worktree "$worktree_dir" '. + {worktree: $worktree}' "$job_dir/request.json" > "$job_dir/request.json.tmp"
     mv "$job_dir/request.json.tmp" "$job_dir/request.json"
+elif [[ "$mode" == read ]]; then
+    # A read worker cannot pull, so the checkout it reads and the notes it compares against are fast-forwarded here; a failure only warns.
+    for dir in "$repo_dir" "$projects_dir/agentic-notes"; do
+        [[ -d "$dir/.git" ]] || continue
+        run_worker_env timeout 120 git -C "$dir" pull --quiet --ff-only >>"$job_dir/stderr" 2>&1 \
+            || printf 'agent-dispatch: could not fast-forward %s\n' "$dir" >>"$job_dir/stderr"
+    done
 fi
 
 [[ "$mode" != diagnose ]] || schema_file=$lib_dir/diagnose.schema.json

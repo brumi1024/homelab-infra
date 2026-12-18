@@ -173,6 +173,23 @@ done
 [[ "$(cat "$tmp_dir/cwd")" == "$projects/homelab-infra" ]] || fail 'read worker not in the main checkout'
 pass=$((pass + 1))
 
+git init --quiet --bare --initial-branch=main "$tmp_dir/notes-origin.git"
+git clone --quiet "$tmp_dir/notes-origin.git" "$projects/agentic-notes" 2>/dev/null
+git -C "$projects/agentic-notes" -c user.name=t -c user.email=t@t commit --quiet --allow-empty -m init
+git -C "$projects/agentic-notes" push --quiet origin main
+for upstream in origin.git notes-origin.git; do
+    git clone --quiet "$tmp_dir/$upstream" "$tmp_dir/pusher" 2>/dev/null
+    git -C "$tmp_dir/pusher" -c user.name=t -c user.email=t@t commit --quiet --allow-empty -m newer
+    git -C "$tmp_dir/pusher" push --quiet origin main
+    rm -rf "$tmp_dir/pusher"
+done
+out=$(dispatch 'check the estate' homelab-infra read)
+expect 'read after upstream moved' "$out" '.status == "ok"'
+for checkout in homelab-infra agentic-notes; do
+    [[ "$(git -C "$projects/$checkout" log -1 --format=%s)" == newer ]] || fail "read job did not fast-forward $checkout"
+done
+pass=$((pass + 1))
+
 out=$(dispatch 'check the estate again' homelab-infra read --resume "$job")
 expect 'resume' "$out" '.status == "ok"'
 has_pair --resume sess-1 || fail 'resume session not passed'
