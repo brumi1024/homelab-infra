@@ -73,7 +73,7 @@
     rsync_push_verify_failures: >-
       {{
         rsync_push_verify_failures
-        + [inventory_hostname ~ ' has rsync push jobs but no failure notification unit or mode-0600 notification environment, so a failed backup would go unreported.']
+        + [inventory_hostname ~ ' has no complete rsync failure notification path, so a failed backup would go unreported.']
       }}
   when:
     - rsync_push_jobs | length > 0
