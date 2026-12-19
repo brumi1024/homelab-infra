@@ -52,6 +52,7 @@ maint-test: agent-test rsync-push-test ## Shellcheck and run the hermetic schedu
 	@shellcheck scripts/maint/*.sh tests/maint/*.sh
 	@bash tests/maint/run-test.sh
 	@bash tests/maint/interpret-test.sh
+	@bash tests/maint/auth-check-test.sh
 
 agent-test: ## Shellcheck and run the hermetic agent-dispatch tests
 	@shellcheck scripts/agent/agent-dispatch tests/agent/*.sh

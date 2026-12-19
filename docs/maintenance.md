@@ -131,6 +131,49 @@ systemctl --user list-timers homelab-maint.timer
 
 The manual service run must finish successfully before the timer is enabled.
 
+## Claude login expiry reminder
+
+A claude.ai subscription login in the Claude CLI expires, and an unattended box only learns of it when a scheduled job fails.
+`scripts/maint/auth-check.sh` reads `loginExpiresAt` from `claude auth status --json` and pushes to ntfy when the login expires within `AUTH_CHECK_WARN_DAYS` days, default `3`.
+It pushes at once and exits non-zero when the CLI reports no login or no expiry.
+It reads `AUTH_CHECK_NTFY_URL` and `AUTH_CHECK_NTFY_TOKEN`, falling back to `NTFY_URL` and `NTFY_TOKEN`, and sends the token the same way as the maintenance runner.
+The script has no other dependency on this repository, so a box without the checkout can run a copy from `~/.local/bin`.
+
+Create `~/.config/systemd/user/claude-auth-check.service` with this content, pointing `EnvironmentFile=` at a mode `0600` ntfy environment file.
+
+```ini
+[Unit]
+Description=Warn before the Claude CLI login expires
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/homelab-maint/ntfy.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/projects/homelab-infra/scripts/maint/auth-check.sh
+```
+
+Create `~/.config/systemd/user/claude-auth-check.timer` with this content, then run the service once and enable the timer.
+
+```ini
+[Unit]
+Description=Daily Claude CLI login expiry check
+
+[Timer]
+OnCalendar=*-*-* 09:00:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user start claude-auth-check.service
+journalctl --user -u claude-auth-check.service --no-pager -n 5
+systemctl --user enable --now claude-auth-check.timer
+```
+
 ## Environment-variable reference
 
 ### Runner and report variables
