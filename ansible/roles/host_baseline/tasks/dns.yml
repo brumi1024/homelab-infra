@@ -13,7 +13,9 @@
 # resolved stub, PVE is told not to rewrite it, and tailscaled programs only
 # the tailnet routing domain on tailscale0. Public names then follow whatever
 # DHCP gives eth0. A Tailscale host with dhclient but without resolved instead
-# gets an enter hook that leaves Tailscale's resolv.conf ownership intact.
+# gets an enter hook that leaves Tailscale's resolv.conf ownership intact,
+# unless resolvconf assembles the file, which keeps the DHCP resolver as a
+# fallback behind Tailscale's and needs no hook.
 - name: Detect systemd-resolved
   ansible.builtin.systemd:
     name: systemd-resolved.service
@@ -46,6 +48,13 @@
   register: host_baseline_dns_dhclient_paths
   when: homelab_host_dns_enabled | bool
 
+- name: Detect resolvconf ownership of resolv.conf
+  ansible.builtin.stat:
+    path: /etc/resolv.conf
+    follow: false
+  register: host_baseline_dns_resolv_conf
+  when: homelab_host_dns_enabled | bool
+
 - name: Decide whether dhclient needs a Tailscale resolver guard
   ansible.builtin.set_fact:
     host_baseline_dns_use_dhclient_hook: >-
@@ -54,6 +63,7 @@
         and not host_baseline_dns_use_resolved | bool
         and host_baseline_dns_tailscaled.status is defined
         and host_baseline_dns_tailscaled.status.ActiveState | default('') == 'active'
+        and host_baseline_dns_resolv_conf.stat.lnk_source | default('') != '/run/resolvconf/resolv.conf'
         and host_baseline_dns_dhclient_paths.results
           | selectattr('stat.exists', 'equalto', true)
           | list
