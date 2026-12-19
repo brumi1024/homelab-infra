@@ -35,15 +35,51 @@
   when: homelab_ssh_break_glass_enabled | bool
   tags: [ssh_access, break_glass]
 
+- name: Check whether Proxmox owns root's authorized keys
+  ansible.builtin.stat:
+    path: /etc/pve/priv/authorized_keys
+  register: host_baseline_break_glass_pve_keys
+  check_mode: false
+  when: homelab_ssh_break_glass_enabled | bool
+  tags: [ssh_access, break_glass]
+
+# pveproxy's `pvecm updatecerts` merges a plain root file into the Proxmox one
+# and re-adds the node's own RSA key at every start.
+- name: Read the Proxmox node's own root key
+  ansible.builtin.slurp:
+    path: /root/.ssh/id_rsa.pub
+  register: host_baseline_break_glass_node_key
+  when:
+    - homelab_ssh_break_glass_enabled | bool
+    - host_baseline_break_glass_pve_keys.stat.exists
+  tags: [ssh_access, break_glass]
+
 - name: Install the exclusive break-glass public key
   ansible.builtin.copy:
-    dest: /root/.ssh/authorized_keys
-    content: "{{ host_baseline_break_glass_public_key }} homelab-break-glass\n"
-    owner: root
-    group: root
-    mode: "0600"
+    dest: "{{ '/etc/pve/priv/authorized_keys' if host_baseline_break_glass_pve else '/root/.ssh/authorized_keys' }}"
+    content: |
+      {{ host_baseline_break_glass_public_key }} homelab-break-glass
+      {% if host_baseline_break_glass_pve %}
+      {{ host_baseline_break_glass_node_key.content | b64decode | trim }}
+      {% endif %}
+    owner: "{{ omit if host_baseline_break_glass_pve else 'root' }}"
+    group: "{{ omit if host_baseline_break_glass_pve else 'root' }}"
+    mode: "{{ omit if host_baseline_break_glass_pve else '0600' }}"
+  vars:
+    host_baseline_break_glass_pve: "{{ host_baseline_break_glass_pve_keys.stat.exists }}"
   no_log: true
   when: homelab_ssh_break_glass_enabled | bool
+  tags: [ssh_access, break_glass]
+
+- name: Point root's authorized keys at the Proxmox file
+  ansible.builtin.file:
+    path: /root/.ssh/authorized_keys
+    src: /etc/pve/priv/authorized_keys
+    state: link
+    force: true
+  when:
+    - homelab_ssh_break_glass_enabled | bool
+    - host_baseline_break_glass_pve_keys.stat.exists
   tags: [ssh_access, break_glass]
 
 - name: Remove root authorized keys from Tailscale-only hosts
