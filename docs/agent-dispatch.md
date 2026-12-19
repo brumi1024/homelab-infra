@@ -45,8 +45,7 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
   If `--bare` ever becomes the default for `claude -p`, jobs fail with `stop_reason: self_test` instead of silently switching to API billing.
 - `--permission-mode dontAsk`, `--permission-prompts none`, the mode's settings file (`read.settings.json`: an allowlist of read-only commands and deny rules for credential paths and mutating targets), `--strict-mcp-config` with `mcp/<repo>.json` or `mcp/empty.json`, `--max-budget-usd` (0.50), `--max-turns` (40), and a 900 second timeout.
 - At most two jobs run at once.
-- `read` jobs run in the main checkout, which the wrapper fast-forwards first together with `~/projects/agentic-notes`, so the worker reads current code and compares against current notes; a failed pull only leaves a warning in the job's `stderr`.
-- `change` jobs work in `~/projects/.dispatch/<repo>/<job>`, a worktree the wrapper creates after `git fetch`, with the main checkout's `.venv`, inventory and `ansible/known_hosts` linked in so the checks run.
+- `change` jobs work in `~/projects/.dispatch/<repo>/<job>`, a worktree the wrapper creates after `git fetch`, with the main checkout's `.venv` and inventory linked in so the checks run.
   The profile denies `APPLY`, `--apply`, the mutating `make` targets, `hactl deploy`, pushes to `main`, force pushes, `gh pr merge` and `gh api`, `ssh`, `docker`, `ansible`, `op`, `sudo`, `curl`, and reads of credential paths; anything else that would prompt is denied by `--permission-prompts none`.
   The operator merging the pull request is the approval.
   `--resume` on a `change` job continues in the same worktree; worktrees are kept, so prune merged ones with `git worktree remove`.
