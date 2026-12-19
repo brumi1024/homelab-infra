@@ -138,6 +138,7 @@ Create this item to have a failed rsync push raise a notification; leave `rsync_
 | Field | Type | Purpose |
 | --- | --- | --- |
 | `url` | Text | Endpoint a failed job posts to, for example an ntfy topic URL. |
+| `token` | Password | Optional ntfy access token with write access to that topic, read only when `rsync_push_failure_notify_token_field` names it; sent as a bearer header. |
 
 ## Setup and verification
 

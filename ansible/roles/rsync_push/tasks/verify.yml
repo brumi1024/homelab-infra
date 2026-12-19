@@ -59,17 +59,28 @@
   when: rsync_push_jobs | length > 0
   tags: rsync_push
 
+- name: Check the rsync failure notification environment
+  ansible.builtin.stat:
+    path: /etc/rsync-push-notify.env
+  register: rsync_push_verify_notify_env
+  changed_when: false
+  check_mode: false
+  when: rsync_push_jobs | length > 0
+  tags: rsync_push
+
 - name: Record a missing rsync failure notification path
   ansible.builtin.set_fact:
     rsync_push_verify_failures: >-
       {{
         rsync_push_verify_failures
-        + [inventory_hostname ~ ' has rsync push jobs but no failure notification unit, so a failed backup would go unreported.']
+        + [inventory_hostname ~ ' has no complete rsync failure notification path, so a failed backup would go unreported.']
       }}
   when:
     - rsync_push_jobs | length > 0
     - rsync_push_failure_notify_item | length > 0
-    - not (rsync_push_verify_notify_unit.stat.exists | default(false))
+    - >-
+      not (rsync_push_verify_notify_unit.stat.exists | default(false))
+      or (rsync_push_verify_notify_env.stat.mode | default('')) != '0600'
   tags: rsync_push
 
 - name: Require every rsync_push verification check to have passed
