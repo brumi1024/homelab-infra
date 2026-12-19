@@ -154,7 +154,7 @@ The manual service run must finish successfully before the timer is enabled.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `MAINT_PROJECTS_DIR` | `$HOME/projects` | Parent directory used for named repository defaults. |
-| `MAINT_VERIFY_TAGS` | `security reliability dns komodo proxmox` | Space-separated extra `make verify TAGS=<tag>` passes after the untagged verify run. |
+| `MAINT_VERIFY_TAGS` | Unset | Space-separated extra `make verify TAGS=<tag>` passes after the untagged verify run, which already covers every tag; set it only to give one tag its own evidence file. |
 | `MAINT_REPOS` | `homelab-infra:komodo-app-stacks:komodo-resource-syncs:deploy-komodo-op` | Colon-separated repository names below `MAINT_PROJECTS_DIR` or absolute repository paths. |
 | `MAINT_SKIP_REPOS` | `0` | Set to `1` to omit Git fetch, status, and Renovate PR checks. |
 | `MAINT_SKIP_DASHBOARD` | `0` | Set to `1` to omit the Renovate dashboard issue check. |
