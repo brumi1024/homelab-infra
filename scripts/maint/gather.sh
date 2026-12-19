@@ -25,7 +25,7 @@ repo_root=${MAINT_REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
 projects_dir=${MAINT_PROJECTS_DIR:-$HOME/projects}
 run_date=${MAINT_RUN_DATE:-$(date -u +%F)}
 run_id=${MAINT_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}
-verify_tags=${MAINT_VERIFY_TAGS:-security reliability dns komodo proxmox}
+verify_tags=${MAINT_VERIFY_TAGS:-}
 repos=${MAINT_REPOS:-homelab-infra:komodo-app-stacks:komodo-resource-syncs:deploy-komodo-op}
 
 [[ -d "$repo_root" ]] || die "repository does not exist: $repo_root"

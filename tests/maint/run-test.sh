@@ -37,10 +37,10 @@ counter=$((counter + 1))
 printf '%s\n' "$counter" > "$MAINT_TEST_COUNTER_FILE"
 second=$((counter % 9))
 printf 'timestamp=2026-08-24T06:30:0%sZ duration=%ss run=%s count=%s\n' "$second" "$counter" "$counter" "$counter"
-if [[ "$mode" == changed && "$*" == *TAGS=security* ]]; then
+if [[ "$mode" == changed && "$*" == verify ]]; then
     printf 'meaningful state changed\n'
 fi
-if [[ "$1" == verify && "$*" == *TAGS=security* ]]; then
+if [[ "$*" == verify ]]; then
     case "$mode" in
         failed) exit 1 ;;
         partial) exit 42 ;;
@@ -140,7 +140,7 @@ run_maint() {
         MAINT_VAULT_DIR="$vault_dir" \
         MAINT_REPO_DIR="$repo_root" \
         MAINT_REPOS="$fake_repo" \
-        MAINT_VERIFY_TAGS=security \
+        MAINT_VERIFY_TAGS="${MAINT_VERIFY_TAGS:-}" \
         MAINT_SKIP_DASHBOARD=1 \
         MAINT_SKIP_HA=1 \
         MAINT_RUN_DATE=2026-08-24 \
@@ -169,6 +169,9 @@ first=$(run_maint)
 [[ "$first" == *'status=ok'* ]]
 [[ "$first" == *'publish_status=ok'* ]]
 [[ "$first" == *'model_called=0'* ]]
+# The untagged verify already runs every tag, so it is the only verify by default.
+[[ $(grep -c '^verify' "$calls/make" | tr -d ' ') == 1 ]]
+grep -qx 'verify' "$calls/make"
 
 maint_run_id=02-second
 second=$(run_maint)
@@ -217,7 +220,7 @@ if run_maint > "$tmp_dir/partial.out"; then
     exit 1
 fi
 grep -q 'status=failed' "$tmp_dir/partial.out"
-grep -q $'^verify-security\t42$' "$state_dir/2026-08-24/raw/05-partial/manifest.tsv"
+grep -q $'^verify\t42$' "$state_dir/2026-08-24/raw/05-partial/manifest.tsv"
 grep -q '^lint$' "$calls/make"
 [[ $(wc -l < "$calls/interpreter" | tr -d ' ') == 2 ]]
 [[ $(wc -l < "$calls/curl" | tr -d ' ') == 2 ]]
@@ -359,5 +362,11 @@ grep -q 'status=failed' "$tmp_dir/disk-full.out"
 grep -q 'reason=internal_error' "$tmp_dir/disk-full.out"
 grep -q 'No space left on device' "$tmp_dir/disk-full.err"
 grep -q 'unexpected failure' "$tmp_dir/disk-full.err"
+
+# MAINT_VERIFY_TAGS still adds tagged passes after the untagged run.
+: > "$calls/make"
+maint_run_id=15-extra-tags
+MAINT_VERIFY_TAGS='security dns' run_maint > /dev/null
+[[ $(grep '^verify' "$calls/make" | tr '\n' '|') == 'verify|verify TAGS=security|verify TAGS=dns|' ]]
 
 printf 'maintenance gather, compare, and run tests passed\n'
