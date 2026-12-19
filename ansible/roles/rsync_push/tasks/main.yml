@@ -57,7 +57,7 @@
   when: rsync_push_jobs | length > 0
   tags: rsync_push
 
-- name: Look up the rsync failure notification URL
+- name: Look up the rsync failure notification URL and token
   ansible.builtin.set_fact:
     rsync_push_failure_notify_url: >-
       {{
@@ -68,6 +68,30 @@
           vault=homelab_op_vault
         )
       }}
+    rsync_push_failure_notify_token: >-
+      {{
+        lookup(
+          'community.general.onepassword',
+          rsync_push_failure_notify_item,
+          field=rsync_push_failure_notify_token_field,
+          vault=homelab_op_vault
+        )
+        if rsync_push_failure_notify_token_field | length > 0
+        else ''
+      }}
+  no_log: true
+  when: rsync_push_failure_notify_item | length > 0
+  tags: rsync_push
+
+- name: Install the rsync failure notification environment
+  ansible.builtin.copy:
+    content: |
+      NTFY_URL={{ rsync_push_failure_notify_url }}
+      NTFY_TOKEN={{ rsync_push_failure_notify_token }}
+    dest: /etc/rsync-push-notify.env
+    owner: root
+    group: root
+    mode: "0600"
   no_log: true
   when: rsync_push_failure_notify_item | length > 0
   tags: rsync_push
@@ -80,7 +104,6 @@
     group: root
     mode: "0700"
   when: rsync_push_failure_notify_item | length > 0
-  no_log: true
   tags: rsync_push
 
 - name: Install the rsync failure notification unit

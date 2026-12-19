@@ -3,4 +3,5 @@ Description=Report a failed rsync push job: %i
 
 [Service]
 Type=oneshot
+EnvironmentFile=/etc/rsync-push-notify.env
 ExecStart=/usr/local/sbin/rsync-push-notify-failure %i

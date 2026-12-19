@@ -10,5 +10,7 @@ rsync_push_ssh_key_item: "Rsync Push SSH Key"
 # A failing backup that reports nothing is not a backup; leave empty to opt out.
 rsync_push_failure_notify_item: ""
 rsync_push_failure_notify_field: "url"
+# Field holding an ntfy access token; empty sends no Authorization header.
+rsync_push_failure_notify_token_field: ""
 # known_hosts lines for every target_host referenced above.
 rsync_push_known_hosts: []
