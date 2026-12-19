@@ -19,6 +19,15 @@
     - inventory_hostname in groups['komodo']
     - homelab_host_dns_enabled | bool
 
+- name: Detect resolvconf ownership for DNS shape verification
+  ansible.builtin.stat:
+    path: /etc/resolv.conf
+    follow: false
+  register: host_baseline_verify_dns_resolvconf
+  when:
+    - inventory_hostname in groups['komodo']
+    - homelab_host_dns_enabled | bool
+
 - name: Decide which durable DNS shape applies
   ansible.builtin.set_fact:
     host_baseline_verify_dns_resolved_expected: >-
@@ -32,6 +41,7 @@
           host_baseline_verify_dns_resolved.status is not defined
           or host_baseline_verify_dns_resolved.status.ActiveState | default('') != 'active'
         )
+        and host_baseline_verify_dns_resolvconf.stat.lnk_source | default('') != '/run/resolvconf/resolv.conf'
         and (
           host_baseline_verify_dns_dhclient_paths.results
           | selectattr('stat.exists', 'equalto', true)
