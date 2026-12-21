@@ -57,7 +57,7 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
 - A self-test runs `claude auth status` before every job and checks the `apiKeySource` of the worker's init event after it.
   If `--bare` ever becomes the default for `claude -p`, jobs fail with `stop_reason: self_test` instead of silently switching to API billing.
 - `--permission-mode dontAsk`, `--permission-prompts none`, the mode's settings file (`read.settings.json`: an allowlist of read-only commands, `./hactl validate`, `drift` and `status` among them, and deny rules for credential paths, mutating targets and `hactl drift --pull` and `--accept`, which both write), `--strict-mcp-config` with `mcp/<repo>.json` or `mcp/empty.json`, `--max-budget-usd` (1.00), `--max-turns` (40), and a 900 second timeout.
-- `--model opus` on every job, because the budgets are sized for it: left to the account's default, a newer and dearer model can spend a `read` budget on its first request.
+- `--model claude-opus-5-6` on every job, a full model ID and not the `opus` alias, which resolves to whatever the installed CLI maps it to; the budgets are sized for it, and left to the account's default a dearer model can spend a `read` budget on its first request.
 - At most two jobs run at once.
 - `read` jobs run in the main checkout, which the wrapper fast-forwards first together with `~/projects/agentic-notes`, so the worker reads current code and compares against current notes; a failed pull only leaves a warning in the job's `stderr`.
 - `change` jobs work in `~/projects/.dispatch/<repo>/<job>`, a worktree the wrapper creates after `git fetch`, with the main checkout's `.venv`, inventory and `ansible/known_hosts` linked in so the checks run.
