@@ -34,7 +34,8 @@ if [[ -n ${SUDO_USER:-} ]]; then
         AGENT_DISPATCH_CLAUDE_BIN AGENT_DISPATCH_TIMEOUT AGENT_DISPATCH_BUDGET_USD \
         AGENT_DISPATCH_NTFY_FILE AGENT_DISPATCH_CURL_BIN AGENT_DISPATCH_DETACH_INLINE \
         AGENT_DISPATCH_GATHER AGENT_DISPATCH_KOMODO_BIN AGENT_DISPATCH_AUTOHEAL_FILE \
-        AGENT_DISPATCH_NOTES_WRITER AGENT_DISPATCH_RESTART_WAIT
+        AGENT_DISPATCH_NOTES_WRITER AGENT_DISPATCH_RESTART_WAIT AGENT_DISPATCH_REPO_ENV_DIR \
+        AGENT_DISPATCH_SETUP_TIMEOUT AGENT_DISPATCH_MODEL
 fi
 
 home_dir=$(getent passwd "$(id -un)" | cut -d: -f6)
@@ -51,6 +52,10 @@ fi
 projects_dir=${AGENT_DISPATCH_PROJECTS:-$home_dir/projects}
 state_dir=${AGENT_DISPATCH_STATE:-$home_dir/.local/state/agent-dispatch}
 env_file=${AGENT_DISPATCH_ENV_FILE:-$home_dir/.config/agent-dispatch/env}
+repo_env_dir=${AGENT_DISPATCH_REPO_ENV_DIR:-$home_dir/.config/agent-dispatch}
+setup_timeout=${AGENT_DISPATCH_SETUP_TIMEOUT:-900}
+# Named here because the budgets are sized for it: the account's default model can change under a worker.
+worker_model=${AGENT_DISPATCH_MODEL:-opus}
 ntfy_file=${AGENT_DISPATCH_NTFY_FILE:-$home_dir/.config/agent-hub/ntfy.env}
 claude_bin=${AGENT_DISPATCH_CLAUDE_BIN:-$home_dir/.local/bin/claude}
 curl_bin=${AGENT_DISPATCH_CURL_BIN:-curl}
@@ -178,7 +183,7 @@ case "$mode" in
     read)
         permission_mode=dontAsk
         default_timeout=900
-        default_budget=0.50
+        default_budget=1.00
         max_turns=40
         ;;
     change)
@@ -209,8 +214,14 @@ repo_dir=$projects_dir/$repo
 [[ -d "$repo_dir/.git" ]] || finish failed "no checkout at $repo_dir" setup
 schema_file=$lib_dir/result.schema.json
 settings_file=$lib_dir/$mode.settings.json
-mcp_file=$lib_dir/mcp/$repo.json
-[[ -r "$mcp_file" ]] || mcp_file=$lib_dir/mcp/empty.json
+# A repository's MCP servers and its own credentials reach only read and change jobs on that repository;
+# a diagnose worker has no tools and gets neither.
+mcp_file=$lib_dir/mcp/empty.json
+repo_env_file=
+if [[ "$mode" != diagnose ]]; then
+    [[ ! -r "$lib_dir/mcp/$repo.json" ]] || mcp_file=$lib_dir/mcp/$repo.json
+    repo_env_file=$repo_env_dir/$repo.env
+fi
 for required in "$schema_file" "$settings_file" "$mcp_file"; do
     [[ -r "$required" ]] || finish failed "missing support file: $required" setup
 done
@@ -267,24 +278,28 @@ worker_env=(
     "LANG=C.UTF-8"
     "TERM=dumb"
 )
-if [[ -r "$env_file" ]]; then
+load_env_file() {
+    local file=$1 line name value
+    [[ -r "$file" ]] || return 0
     while IFS= read -r line || [[ -n "$line" ]]; do
         [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
         [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] \
-            || finish failed "unparseable line in $env_file" setup
+            || finish failed "unparseable line in $file" setup
         name=${BASH_REMATCH[2]}
         value=${BASH_REMATCH[3]}
         case "$name" in
             ANTHROPIC_*|CLAUDE_CODE_USE_*|HOME|USER|LOGNAME|PATH)
-                finish failed "$env_file sets $name, which workers must never receive" setup
+                finish failed "$file sets $name, which workers must never receive" setup
                 ;;
         esac
         if [[ "$value" =~ ^\"(.*)\"$ || "$value" =~ ^\'(.*)\'$ ]]; then
             value=${BASH_REMATCH[1]}
         fi
         worker_env+=("$name=$value")
-    done < "$env_file"
-fi
+    done < "$file"
+}
+load_env_file "$env_file"
+[[ -z "$repo_env_file" ]] || load_env_file "$repo_env_file"
 
 run_worker_env() {
     env -i "${worker_env[@]}" "$@"
@@ -321,6 +336,49 @@ if [[ "$mode" == diagnose && -z "$run_job" ]]; then
     printf '%s\t%s\n' "$now" "$event_service" >> "$log"
     exec {limits_fd}>&-
 fi
+
+# True when a stamp written by the checkout's own setup names the SHA-256 of this lock file.
+stamp_matches() {
+    local stamp=$1 lock=$2
+    [[ -f "$stamp" && -f "$lock" ]] || return 1
+    [[ "$(<"$stamp")" == "$(sha256sum "$lock" | cut -d' ' -f1)" ]]
+}
+
+# Gives a fresh change worktree the untracked tooling its checks need.
+# The inventory and pinned host keys are linked. An unstamped .venv is linked as it is.
+# A checkout whose setup stamps its environments (.venv/.uv.lock.sha256, node_modules/.package-lock.sha256)
+# lends them only while the stamps name this branch's lock files, .venv as a link and node_modules as a
+# directory of links marked .borrowed; otherwise the worktree builds its own with make setup, so a job
+# never re-syncs the main checkout's environment.
+share_tooling() {
+    local shared entry
+    for shared in ansible/inventory/hosts.yml ansible/known_hosts; do
+        if [[ -e "$repo_dir/$shared" && ! -e "$worktree_dir/$shared" && -d "$(dirname "$worktree_dir/$shared")" ]]; then
+            ln -s "$(readlink -f "$repo_dir/$shared")" "$worktree_dir/$shared"
+        fi
+    done
+    [[ -e "$repo_dir/.venv" && ! -e "$worktree_dir/.venv" ]] || return 0
+    if [[ ! -f "$repo_dir/.venv/.uv.lock.sha256" ]]; then
+        ln -s "$(readlink -f "$repo_dir/.venv")" "$worktree_dir/.venv"
+        return 0
+    fi
+    if stamp_matches "$repo_dir/.venv/.uv.lock.sha256" "$worktree_dir/uv.lock" \
+        && { [[ ! -f "$worktree_dir/package-lock.json" ]] \
+            || stamp_matches "$repo_dir/node_modules/.package-lock.sha256" "$worktree_dir/package-lock.json"; }; then
+        ln -s "$(readlink -f "$repo_dir/.venv")" "$worktree_dir/.venv"
+        if [[ -f "$worktree_dir/package-lock.json" && ! -e "$worktree_dir/node_modules" ]]; then
+            mkdir "$worktree_dir/node_modules"
+            for entry in "$repo_dir"/node_modules/* "$repo_dir"/node_modules/.bin; do
+                [[ -e "$entry" ]] || continue
+                ln -s "$entry" "$worktree_dir/node_modules/$(basename -- "$entry")"
+            done
+            printf '%s\n' "$repo_dir/node_modules" > "$worktree_dir/node_modules/.borrowed"
+        fi
+        return 0
+    fi
+    run_worker_env timeout "$setup_timeout" make -C "$worktree_dir" setup >>"$job_dir/stderr" 2>&1 \
+        || finish failed "the main checkout's environment does not match this branch's lock files and make setup failed in the worktree; see $job_dir/stderr" setup
+}
 
 take_slot() {
     slot_fd=
@@ -395,12 +453,7 @@ elif [[ "$mode" == change ]]; then
         base=$(git -C "$repo_dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || printf 'origin/main')
         run_worker_env git -C "$repo_dir" worktree add --quiet -b "dispatch/$job_id" "$worktree_dir" "$base" \
             >>"$job_dir/stderr" 2>&1 || finish failed "could not create a worktree for $repo; see $job_dir/stderr" setup
-        # Untracked tooling the checks need: the virtualenv, the operator's inventory and pinned host keys.
-        for shared in .venv ansible/inventory/hosts.yml ansible/known_hosts; do
-            if [[ -e "$repo_dir/$shared" && ! -e "$worktree_dir/$shared" && -d "$(dirname "$worktree_dir/$shared")" ]]; then
-                ln -s "$(readlink -f "$repo_dir/$shared")" "$worktree_dir/$shared"
-            fi
-        done
+        share_tooling
     fi
     work_dir=$worktree_dir
     jq --arg worktree "$worktree_dir" '. + {worktree: $worktree}' "$job_dir/request.json" > "$job_dir/request.json.tmp"
@@ -441,6 +494,7 @@ Write summary for a phone chat: short, plain, with the facts the operator asked 
 You run unattended: nobody can answer a question or approve a prompt, and anything that would need one is denied.
 You work in a fresh git worktree on branch $branch, made from the remote default branch.
 Make the requested change, run the checks the repository's AGENTS.md asks for, commit, push this branch and open a pull request.
+If a check refuses the worktree's borrowed environment because you changed a lock file, run make setup once and repeat the check.
 On GitHub repositories use gh pr create; ha-config and agentic-notes live on Forgejo, where you open the pull request with git push origin HEAD:refs/for/main/$branch.
 The operator merging the pull request is the approval: never merge, never push to main, never force-push.
 Never change a live system: no APPLY=1, no --apply, no deploy, no ssh, no docker, no Komodo or Home Assistant write.
@@ -456,6 +510,7 @@ restricted=()
 claude_command=(
     "$claude_bin" -p
     "${restricted[@]}"
+    --model "$worker_model"
     --permission-mode "$permission_mode"
     --permission-prompts none
     --settings "$settings_file"

@@ -13,7 +13,7 @@ The prompt is read from standard input, so it never shows in the sudo log or the
 
 | Mode | Permission mode | Works in | Budget, timeout | Can do |
 | --- | --- | --- | --- | --- |
-| `read` | `dontAsk` with `read.settings.json` | the main checkout | $0.50, 15 min | Read-only commands only |
+| `read` | `dontAsk` with `read.settings.json` | the main checkout | $1, 15 min | Read-only commands only |
 | `change` | `auto` with `change.settings.json` | a fresh worktree on `dispatch/<job>` from the remote default branch | $3, 30 min | Edit, commit, push that branch, open a pull request |
 | `diagnose` | `--restricted --tools ""` | an empty directory | $1, 5 min | Nothing: it reads the gathered evidence and returns a root cause and a remedy from a fixed list |
 
@@ -31,7 +31,15 @@ install -o root -g root -m 0644 scripts/agent/result.schema.json scripts/agent/r
     scripts/agent/change.settings.json scripts/agent/diagnose.schema.json scripts/agent/diagnose.settings.json \
     /usr/local/lib/agent-dispatch/
 install -o root -g root -m 0755 scripts/agent/diagnose-gather /usr/local/lib/agent-dispatch/
-install -o root -g root -m 0644 scripts/agent/mcp/*.json /usr/local/lib/agent-dispatch/mcp/
+install -o root -g root -m 0644 scripts/agent/mcp/empty.json scripts/agent/mcp/ha-config.json \
+    /usr/local/lib/agent-dispatch/mcp/
+```
+
+As the worker user, for a repository whose MCP profile reads its URLs from the environment:
+
+```
+install -m 0600 /dev/null ~/.config/agent-dispatch/ha-config.env
+grep -E '^HA_(HOME|SEQUOIA)_MCP_URL=' ~/projects/ha-config/.env >> ~/.config/agent-dispatch/ha-config.env
 ```
 
 The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `AGENT_DISPATCH_*` override.
@@ -41,13 +49,22 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
 - The repository comes from a fixed allowlist and must be a checkout under `~/projects/`.
 - The worker gets a scrubbed environment: `HOME`, `USER`, `PATH`, the locale, and the optional `~/.config/agent-dispatch/env`.
   That file may never set an `ANTHROPIC_*` or `CLAUDE_CODE_USE_*` variable, so a worker can only use the claude.ai plan login.
+- `~/.config/agent-dispatch/<repo>.env`, under the same rules, reaches only `read` and `change` jobs on that repository.
+  It holds what that repository's MCP profile expands, such as the two `ha-config` server URLs, so a job on another repository never sees them.
+- A repository with a file under `mcp/` gets those servers in `read` and `change` jobs; every other job, and every `diagnose` job, gets `mcp/empty.json`.
+  `mcp/ha-config.json` names the `ha-home` and `ha-sequoia` HTTP servers and carries no address: each URL comes from `HA_HOME_MCP_URL` or `HA_SEQUOIA_MCP_URL`, and an unset one falls back to a closed loopback port, so the server fails to connect and the job still runs.
+  Both profiles allow the servers' read tools by name and deny `ha_call_write_tool`, `ha_call_delete_tool`, `ha_config_set_automation`, `ha_manage_backup` and `ha_report_issue`.
 - A self-test runs `claude auth status` before every job and checks the `apiKeySource` of the worker's init event after it.
   If `--bare` ever becomes the default for `claude -p`, jobs fail with `stop_reason: self_test` instead of silently switching to API billing.
-- `--permission-mode dontAsk`, `--permission-prompts none`, the mode's settings file (`read.settings.json`: an allowlist of read-only commands and deny rules for credential paths and mutating targets), `--strict-mcp-config` with `mcp/<repo>.json` or `mcp/empty.json`, `--max-budget-usd` (0.50), `--max-turns` (40), and a 900 second timeout.
+- `--permission-mode dontAsk`, `--permission-prompts none`, the mode's settings file (`read.settings.json`: an allowlist of read-only commands, `./hactl validate`, `drift` and `status` among them, and deny rules for credential paths, mutating targets and `hactl drift --pull` and `--accept`, which both write), `--strict-mcp-config` with `mcp/<repo>.json` or `mcp/empty.json`, `--max-budget-usd` (1.00), `--max-turns` (40), and a 900 second timeout.
+- `--model opus` on every job, because the budgets are sized for it: left to the account's default, a newer and dearer model can spend a `read` budget on its first request.
 - At most two jobs run at once.
 - `read` jobs run in the main checkout, which the wrapper fast-forwards first together with `~/projects/agentic-notes`, so the worker reads current code and compares against current notes; a failed pull only leaves a warning in the job's `stderr`.
 - `change` jobs work in `~/projects/.dispatch/<repo>/<job>`, a worktree the wrapper creates after `git fetch`, with the main checkout's `.venv`, inventory and `ansible/known_hosts` linked in so the checks run.
-  The profile denies `APPLY`, `--apply`, the mutating `make` targets, `hactl deploy`, pushes to `main`, force pushes, `gh pr merge` and `gh api`, `ssh`, `docker`, `ansible`, `op`, `sudo`, `curl`, and reads of credential paths; anything else that would prompt is denied by `--permission-prompts none`.
+  When the main checkout's setup stamps its environments (`.venv/.uv.lock.sha256`, `node_modules/.package-lock.sha256`), the wrapper lends them only while the stamps name the new branch's lock files: `.venv` as a link, `node_modules` as a directory of links marked `.borrowed`.
+  Otherwise it runs `make setup` in the worktree (15 minute limit), so a job never re-syncs the main checkout's environment; a failed setup ends the job with `stop_reason: setup`.
+  A worker that changes a lock file runs `make setup` itself, which the profile allows.
+  The profile denies `APPLY`, `--apply`, the mutating `make` targets, `hactl deploy`, `make deploy`, `hactl drift --pull` and `--accept`, pushes to `main`, force pushes, `gh pr merge` and `gh api`, `ssh`, `rsync`, `docker`, `ansible`, `op`, `sudo`, `curl`, and reads of credential paths; anything else that would prompt is denied by `--permission-prompts none`.
   The operator merging the pull request is the approval.
   `--resume` on a `change` job continues in the same worktree; worktrees are kept, so prune merged ones with `git worktree remove`.
 - The worker answers with `--json-schema` against `result.schema.json`, and the wrapper checks the shape again before printing it.

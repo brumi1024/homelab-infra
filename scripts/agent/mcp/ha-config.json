@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "ha-home": {
+      "type": "http",
+      "url": "${HA_HOME_MCP_URL:-http://127.0.0.1:9/ha-home-mcp-url-unset}"
+    },
+    "ha-sequoia": {
+      "type": "http",
+      "url": "${HA_SEQUOIA_MCP_URL:-http://127.0.0.1:9/ha-sequoia-mcp-url-unset}"
+    }
+  }
+}
