@@ -477,4 +477,33 @@ out=$(head -c 40000 /dev/zero | tr '\0' a | SUDO_USER=hermes AGENT_DISPATCH_LIB=
 # shellcheck disable=SC2016  # $tmp is a jq variable
 expect 'sudo ignores overrides' "$out" --arg tmp "$tmp_dir" '.status != "ok" and (.summary | contains($tmp) | not)'
 
+# The real gatherer, for a Home Assistant alert: the instance comes from the service's prefix,
+# hactl is asked about that instance only, and tailnet names and addresses do not reach the evidence.
+ha_projects=$tmp_dir/ha-projects
+mkdir -p "$ha_projects/ha-config/instances/main" "$ha_projects/komodo-app-stacks"
+git -C "$ha_projects/komodo-app-stacks" init -q
+git -C "$ha_projects/ha-config" init -q
+git -C "$ha_projects/ha-config" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m 'first commit'
+git -C "$ha_projects/ha-config" update-ref refs/remotes/origin/main HEAD
+cat > "$ha_projects/ha-config/hactl" <<'HACTL'
+#!/usr/bin/env bash
+printf 'hactl %s\n' "$*" >> "$(dirname "$0")/hactl.log"
+printf 'ran %s on 100.64.1.2 host.example-net.ts.net\n' "$*"
+HACTL
+chmod +x "$ha_projects/ha-config/hactl"
+gathered=$(AGENT_DISPATCH_PROJECTS="$ha_projects" "$repo_root/scripts/agent/diagnose-gather" home-assistant 'main/Thermostat' 2>&1)
+[[ "$(head -n1 <<<"$gathered")" == '{"stack":null}' ]] || fail 'HA gather: first line is not the stack JSON'
+grep -q 'ran status -i main' <<<"$gathered" || fail 'HA gather: no hactl status'
+grep -q 'ran drift -i main' <<<"$gathered" || fail 'HA gather: no hactl drift'
+! grep -qE '100\.64\.1\.2|ts\.net' <<<"$gathered" || fail 'HA gather: tailnet address or name in the evidence'
+grep -q 'first commit' <<<"$gathered" || fail 'HA gather: no commit log'
+pass=$((pass + 5))
+: > "$ha_projects/ha-config/hactl.log"
+for bad in 'Thermostat' 'nosuch/Device' '../etc/Device' 'main'; do
+    gathered=$(AGENT_DISPATCH_PROJECTS="$ha_projects" "$repo_root/scripts/agent/diagnose-gather" home-assistant "$bad" 2>&1)
+    grep -q 'names no instance' <<<"$gathered" || fail "HA gather: $bad taken as an instance"
+done
+[[ ! -s "$ha_projects/ha-config/hactl.log" ]] || fail 'HA gather: hactl ran without a known instance'
+pass=$((pass + 5))
+
 printf 'dispatch-test: %d checks passed\n' "$pass"

@@ -48,9 +48,29 @@ stack=
 [[ "$source_name" == uptime-kuma ]] && stack=$(resolve_stack)
 jq -cn --arg stack "$stack" '{stack: (if $stack == "" then null else $stack end)}'
 
+# hactl output names hosts; keep tailnet addresses and names out of the evidence.
+redact() {
+    sed -E 's/100\.[0-9]+\.[0-9]+\.[0-9]+/<address>/g; s/[A-Za-z0-9.-]+\.ts\.net/<tailnet-name>/g'
+}
+
 if [[ "$source_name" == home-assistant ]]; then
+    ha_repo=$projects_dir/ha-config
+    git -C "$ha_repo" fetch --quiet origin 2>/dev/null || true
+    # A Home Assistant alert names its instance as the service's prefix: "<instance>/<what is down>".
+    instance=${service%%/*}
+    if [[ "$service" == */* && "$instance" =~ ^[a-z][a-z0-9_-]{0,30}$ && -d "$ha_repo/instances/$instance" && -x "$ha_repo/hactl" ]]; then
+        section "hactl status -i $instance: what the host runs against origin/main"
+        (cd "$ha_repo" && timeout 60 ./hactl status -i "$instance" 2>&1) | redact | cut -c1-240 | head -40
+        section "hactl drift -i $instance: changes made on the host outside git"
+        (cd "$ha_repo" && timeout 90 ./hactl drift -i "$instance" 2>&1) | redact | cut -c1-240 | head -60
+        section "ha-config: last 10 commits touching $instance or shared/"
+        git -C "$ha_repo" log --format='%h %ad %s' --date=short -10 origin/main -- "instances/$instance" shared 2>&1 | cut -c1-200
+    else
+        section 'instance'
+        printf 'The service %s names no instance of ha-config; evidence below is repository-wide.\n' "$service"
+    fi
     section 'ha-config: last 10 commits on origin/main'
-    git -C "$projects_dir/ha-config" log --format='%h %ad %s' --date=short -10 origin/main 2>&1 | cut -c1-200
+    git -C "$ha_repo" log --format='%h %ad %s' --date=short -10 origin/main 2>&1 | cut -c1-200
     exit 0
 fi
 
