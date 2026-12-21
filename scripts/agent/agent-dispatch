@@ -55,7 +55,7 @@ env_file=${AGENT_DISPATCH_ENV_FILE:-$home_dir/.config/agent-dispatch/env}
 repo_env_dir=${AGENT_DISPATCH_REPO_ENV_DIR:-$home_dir/.config/agent-dispatch}
 setup_timeout=${AGENT_DISPATCH_SETUP_TIMEOUT:-900}
 # Named here because the budgets are sized for it: the account's default model can change under a worker.
-worker_model=${AGENT_DISPATCH_MODEL:-opus}
+worker_model=${AGENT_DISPATCH_MODEL:-claude-opus-5-6}
 ntfy_file=${AGENT_DISPATCH_NTFY_FILE:-$home_dir/.config/agent-hub/ntfy.env}
 claude_bin=${AGENT_DISPATCH_CLAUDE_BIN:-$home_dir/.local/bin/claude}
 curl_bin=${AGENT_DISPATCH_CURL_BIN:-curl}

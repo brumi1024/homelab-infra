@@ -165,7 +165,7 @@ expect 'valid result' "$out" '.status == "ok" and .session_id == "sess-1" and .c
 job=$(jq -r .job_id <<<"$out")
 [[ -r "$state/jobs/$job/result.json" ]] || fail 'result not stored'
 has_pair --permission-mode dontAsk || fail 'dontAsk not passed'
-has_pair --model opus || fail 'worker model not named'
+has_pair --model claude-opus-5-6 || fail 'worker model not named'
 has_pair --max-budget-usd 1.00 || fail 'read budget not passed'
 has_pair --permission-prompts none || fail 'permission prompts not disabled'
 for flag in --permission-prompts --strict-mcp-config --mcp-config --settings --json-schema --max-budget-usd --max-turns; do
