@@ -18,6 +18,7 @@ env_file=$tmp_dir/worker.env
 ntfy_file=$tmp_dir/ntfy.env
 fake_curl=$tmp_dir/curl
 curl_log=$tmp_dir/curl.log
+repo_env_dir=$tmp_dir/repo-env
 
 mkdir -p "$projects"
 git init --quiet --bare --initial-branch=main "$tmp_dir/origin.git"
@@ -135,7 +136,7 @@ dispatch() {
     shift
     printf '%s' "$prompt" | AGENT_DISPATCH_LIB="$repo_root/scripts/agent" \
         AGENT_DISPATCH_PROJECTS="$projects" AGENT_DISPATCH_STATE="$state" \
-        AGENT_DISPATCH_ENV_FILE="$env_file" AGENT_DISPATCH_CLAUDE_BIN="$fake" \
+        AGENT_DISPATCH_ENV_FILE="$env_file" AGENT_DISPATCH_REPO_ENV_DIR="$repo_env_dir" AGENT_DISPATCH_CLAUDE_BIN="$fake" \
         AGENT_DISPATCH_NTFY_FILE="$ntfy_file" AGENT_DISPATCH_CURL_BIN="$fake_curl" AGENT_DISPATCH_DETACH_INLINE=1 \
         AGENT_DISPATCH_GATHER="$fake_gather" AGENT_DISPATCH_KOMODO_BIN="$fake_komodo" \
         AGENT_DISPATCH_AUTOHEAL_FILE="$autoheal" AGENT_DISPATCH_NOTES_WRITER="$notes_writer" AGENT_DISPATCH_RESTART_WAIT=10 \
@@ -164,6 +165,8 @@ expect 'valid result' "$out" '.status == "ok" and .session_id == "sess-1" and .c
 job=$(jq -r .job_id <<<"$out")
 [[ -r "$state/jobs/$job/result.json" ]] || fail 'result not stored'
 has_pair --permission-mode dontAsk || fail 'dontAsk not passed'
+has_pair --model opus || fail 'worker model not named'
+has_pair --max-budget-usd 1.00 || fail 'read budget not passed'
 has_pair --permission-prompts none || fail 'permission prompts not disabled'
 for flag in --permission-prompts --strict-mcp-config --mcp-config --settings --json-schema --max-budget-usd --max-turns; do
     grep -qx -- "$flag" "$args_file" || fail "missing $flag"
@@ -314,7 +317,85 @@ out=$(SUDO_USER=hermes "$script" --run-job "$detached_job") && fail 'run-job und
 expect 'run-job is internal' "$out" '.status == "blocked"'
 echo valid > "$scenario_file"
 
-mkdir -p "$projects/komodo-app-stacks/.git" "$projects/ha-config/.git"
+# A repository with its own MCP profile and env file, and a setup that stamps its environments.
+git init --quiet --bare --initial-branch=main "$tmp_dir/ha-origin.git"
+git clone --quiet "$tmp_dir/ha-origin.git" "$projects/ha-config" 2>/dev/null
+printf 'lock-1\n' > "$projects/ha-config/uv.lock"
+printf 'npm-lock-1\n' > "$projects/ha-config/package-lock.json"
+printf 'setup:\n\t@mkdir -p .venv node_modules && touch .venv/own-setup\n' > "$projects/ha-config/Makefile"
+printf '.venv\nnode_modules\n' > "$projects/ha-config/.gitignore"
+git -C "$projects/ha-config" add .
+git -C "$projects/ha-config" -c user.name=t -c user.email=t@t commit --quiet -m init
+git -C "$projects/ha-config" push --quiet origin main
+mkdir -p "$projects/ha-config/.venv" "$projects/ha-config/node_modules/.bin" "$projects/ha-config/node_modules/esbuild"
+sha256sum "$projects/ha-config/uv.lock" | cut -d' ' -f1 > "$projects/ha-config/.venv/.uv.lock.sha256"
+sha256sum "$projects/ha-config/package-lock.json" | cut -d' ' -f1 > "$projects/ha-config/node_modules/.package-lock.sha256"
+mkdir -p "$repo_env_dir"
+printf '# only ha-config jobs get this\nHA_HOME_MCP_URL="https://ha.test/private_abc"\n' > "$repo_env_dir/ha-config.env"
+
+echo valid > "$scenario_file"
+out=$(dispatch 'check the estate' ha-config read)
+expect 'repository MCP profile' "$out" '.status == "ok" and .repo == "ha-config"'
+has_pair --mcp-config "$repo_root/scripts/agent/mcp/ha-config.json" || fail 'ha-config job did not get its MCP profile'
+grep -qx 'HA_HOME_MCP_URL=https://ha.test/private_abc' "$env_capture" || fail 'repository env file not passed to its own job'
+
+out=$(dispatch 'check the estate' homelab-infra read)
+expect 'other repositories stay empty' "$out" '.status == "ok"'
+has_pair --mcp-config "$repo_root/scripts/agent/mcp/empty.json" || fail 'homelab-infra job did not get the empty MCP profile'
+! grep -q '^HA_' "$env_capture" || fail 'ha-config variable reached a homelab-infra job'
+
+printf 'ANTHROPIC_API_KEY=fake-key\n' >> "$repo_env_dir/ha-config.env"
+out=$(dispatch 'check the estate' ha-config read) && fail 'API key in a repository env file accepted'
+expect 'API key in repository env file' "$out" '.status == "failed" and .stop_reason == "setup"'
+sed -i '/^ANTHROPIC_/d' "$repo_env_dir/ha-config.env"
+
+echo pr > "$scenario_file"
+out=$(dispatch 'make a change' ha-config change)
+expect 'change with a matching stamped environment' "$out" '.status == "ok"'
+worktree=$(jq -r .worktree "$state/jobs/$(jq -r .job_id <<<"$out")/request.json")
+[[ -L "$worktree/.venv" ]] || fail 'matching stamped .venv not linked'
+[[ -L "$worktree/node_modules/esbuild" && -L "$worktree/node_modules/.bin" ]] || fail 'node_modules entries not linked'
+[[ "$(cat "$worktree/node_modules/.borrowed")" == "$projects/ha-config/node_modules" ]] || fail 'node_modules not marked borrowed'
+[[ ! -L "$worktree/node_modules" ]] || fail 'node_modules is a link, so a setup in the worktree would write into the main checkout'
+grep -qx 'HA_HOME_MCP_URL=https://ha.test/private_abc' "$env_capture" || fail 'repository env file not passed to its change job'
+
+echo 'another-lock' > "$projects/ha-config/.venv/.uv.lock.sha256"
+out=$(dispatch 'make a change' ha-config change)
+expect 'change with a stale stamped environment' "$out" '.status == "ok"'
+worktree=$(jq -r .worktree "$state/jobs/$(jq -r .job_id <<<"$out")/request.json")
+[[ -d "$worktree/.venv" && ! -L "$worktree/.venv" && -e "$worktree/.venv/own-setup" ]] || fail 'stale environment was borrowed instead of built in the worktree'
+[[ ! -e "$projects/ha-config/.venv/own-setup" ]] || fail 'worktree setup wrote into the main checkout'
+
+printf 'setup:\n\t@false\n' > "$tmp_dir/broken-makefile"
+git clone --quiet "$tmp_dir/ha-origin.git" "$tmp_dir/pusher" 2>/dev/null
+cp "$tmp_dir/broken-makefile" "$tmp_dir/pusher/Makefile"
+git -C "$tmp_dir/pusher" -c user.name=t -c user.email=t@t commit --quiet -am 'break setup'
+git -C "$tmp_dir/pusher" push --quiet origin main
+rm -rf "$tmp_dir/pusher"
+out=$(dispatch 'make a change' ha-config change) && fail 'failed worktree setup accepted'
+expect 'failed worktree setup' "$out" '.status == "failed" and .stop_reason == "setup"'
+echo valid > "$scenario_file"
+
+# The profiles themselves: Home Assistant write tools are denied in both, and no profile carries a URL or a wildcard MCP allow.
+# shellcheck disable=SC2016  # $s, $w and $p are jq variables
+profile_filter='[("ha-home", "ha-sequoia") as $s
+    | ("ha_call_write_tool", "ha_call_delete_tool", "ha_config_set_automation", "ha_manage_backup", "ha_report_issue")
+    | "mcp__\($s)__\(.)"] as $w
+    | .permissions as $p
+    | ($w - $p.deny == []) and ($w - ($w - $p.allow) == [])
+    and ($p.allow | all(.[]; test("^mcp__.*[*]") | not))
+    and (["Bash(*APPLY*)", "Bash(*--apply*)", "Bash(*drift*--pull*)", "Bash(*drift*--accept*)", "Bash(ssh *)",
+          "Read(**/.env)", "Read(**/secrets.yaml)"] - $p.deny == [])'
+for profile in read change; do
+    expect "$profile profile denies HA writes" "$(cat "$repo_root/scripts/agent/$profile.settings.json")" "$profile_filter"
+done
+expect 'change profile denies deploys' "$(cat "$repo_root/scripts/agent/change.settings.json")" \
+    '["Bash(*hactl deploy*)", "Bash(make deploy*)", "Bash(rsync *)"] - .permissions.deny == []'
+expect 'MCP profile reads its URLs from the environment' "$(cat "$repo_root/scripts/agent/mcp/ha-config.json")" \
+    '.mcpServers | length == 2 and all(.[]; .type == "http" and (keys == ["type", "url"])
+        and (.url | test("^\\$\\{HA_[A-Z]+_MCP_URL:-http://127\\.0\\.0\\.1:9/[a-z-]+\\}$")))'
+
+mkdir -p "$projects/komodo-app-stacks/.git"
 alert() {
     jq -cn --arg src "$1" --arg svc "$2" '{source: $src, service: $svc, detail: "HTTP 502"}'
 }
@@ -349,6 +430,8 @@ expect 'restart needs the allowlist' "$out" '.remedy.applied == false and (.reme
 echo canary > "$autoheal"
 out=$(dispatch "$(alert home-assistant canary-b)" ha-config diagnose)
 expect 'HA gets diagnosis only' "$out" '.remedy.applied == false and (.remedy.outcome | contains("diagnosis only"))'
+has_pair --mcp-config "$repo_root/scripts/agent/mcp/empty.json" || fail 'diagnose worker got an MCP profile'
+! grep -q '^HA_' "$env_capture" || fail 'repository env file reached a diagnose worker'
 out=$(dispatch "$(alert uptime-kuma nostack)" komodo-app-stacks diagnose)
 expect 'restart needs a stack' "$out" '.remedy.applied == false and .remedy.stack == null'
 [[ ! -e "$komodo_log" ]] || fail 'komodo called without an eligible stack'
