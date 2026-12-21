@@ -206,7 +206,8 @@ systemctl --user enable --now claude-auth-check.timer
 | `MAINT_RENOVATE_ISSUE` | Unset | Exact issue number that bypasses dashboard search. |
 | `MAINT_SKIP_HA` | `0` | Set to `1` to omit Home Assistant drift and validation checks. |
 | `MAINT_HA_REPO_DIR` | `$MAINT_PROJECTS_DIR/ha-config` | Home Assistant repository used as the working directory. |
-| `MAINT_HACTL_BIN` | `hactl` | Executable or executable path used for Home Assistant checks. |
+| `MAINT_HACTL_BIN` | `hactl` in `MAINT_HA_REPO_DIR` when that file is executable, else `hactl` on `PATH` | Executable or executable path used for Home Assistant checks. |
+| `MAINT_ANSIBLE_INVENTORY_BIN` | `.venv/bin/ansible-inventory` in the repository when it exists, else `ansible-inventory` on `PATH` | Executable used for the inventory graph, so a timer needs no virtualenv on its `PATH`. |
 
 ### Interpreter and backend variables
 

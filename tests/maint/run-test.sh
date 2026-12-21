@@ -143,6 +143,7 @@ run_maint() {
         MAINT_VERIFY_TAGS="${MAINT_VERIFY_TAGS:-}" \
         MAINT_SKIP_DASHBOARD=1 \
         MAINT_SKIP_HA=1 \
+        MAINT_ANSIBLE_INVENTORY_BIN="$fake_bin/ansible-inventory" \
         MAINT_RUN_DATE=2026-08-24 \
         MAINT_RUN_ID="$maint_run_id" \
         MAINT_INTERPRET_BIN="$tmp_dir/interpret" \
@@ -368,5 +369,30 @@ grep -q 'unexpected failure' "$tmp_dir/disk-full.err"
 maint_run_id=15-extra-tags
 MAINT_VERIFY_TAGS='security dns' run_maint > /dev/null
 [[ $(grep '^verify' "$calls/make" | tr '\n' '|') == 'verify|verify TAGS=security|verify TAGS=dns|' ]]
+
+# A timer's PATH holds neither the virtualenv nor a hactl: gather finds ansible-inventory in the
+# repository's .venv and the Home Assistant launcher in its own checkout.
+gather_repo=$tmp_dir/gather-repo
+gather_projects=$tmp_dir/gather-projects
+bare_bin=$tmp_dir/bare-bin
+mkdir -p "$gather_repo/ansible" "$gather_repo/.venv/bin" "$gather_projects/ha-config" "$bare_bin"
+cp "$fake_bin/ansible-inventory" "$gather_repo/.venv/bin/ansible-inventory"
+for tool in make tailscale; do cp "$fake_bin/$tool" "$bare_bin/$tool"; done
+cat > "$gather_projects/ha-config/hactl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s in %s\n' "$*" "$(basename "$PWD")"
+EOF
+chmod +x "$gather_projects/ha-config/hactl"
+gather_out=$tmp_dir/gather-out
+PATH="$bare_bin:/usr/bin:/bin" MAINT_REPO_DIR="$gather_repo" MAINT_PROJECTS_DIR="$gather_projects" \
+    MAINT_SKIP_REPOS=1 MAINT_SKIP_DASHBOARD=1 MAINT_TEST_MODE_FILE="$mode_file" \
+    MAINT_TEST_COUNTER_FILE="$counter_file" MAINT_TEST_MAKE_LOG="$calls/make" \
+    "$repo_root/scripts/maint/gather.sh" "$gather_out" > /dev/null
+grep -qx $'inventory-graph\t0' "$gather_out/manifest.tsv"
+for check in home-drift sequoia-drift home-validate sequoia-validate; do
+    grep -qx "$check"$'\t0' "$gather_out/manifest.tsv"
+done
+[[ $(cat "$gather_out/checks/home-drift.out") == 'drift -i home in ha-config' ]]
+[[ $(cat "$gather_out/checks/sequoia-validate.out") == 'validate -i sequoia in ha-config' ]]
 
 printf 'maintenance gather, compare, and run tests passed\n'

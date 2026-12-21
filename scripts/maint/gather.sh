@@ -138,7 +138,10 @@ for tag in $verify_tags; do
     run_check "verify-$tag" "$repo_root" make verify "TAGS=$tag"
 done
 run_check lint "$repo_root" make lint
-run_check inventory-graph "$repo_root/ansible" ansible-inventory -i inventory/hosts.yml --graph
+# A timer's PATH does not hold the repository's virtualenv, which is where make setup installs Ansible.
+inventory_bin=${MAINT_ANSIBLE_INVENTORY_BIN:-$repo_root/.venv/bin/ansible-inventory}
+[[ -x "$inventory_bin" ]] || inventory_bin=ansible-inventory
+run_check inventory-graph "$repo_root/ansible" "$inventory_bin" -i inventory/hosts.yml --graph
 run_tailscale
 
 if [[ ${MAINT_SKIP_REPOS:-0} == 1 ]]; then
@@ -176,7 +179,12 @@ if [[ ${MAINT_SKIP_HA:-0} == 1 ]]; then
     record_skip home-assistant 'Home Assistant checks disabled by MAINT_SKIP_HA'
 else
     ha_repo=${MAINT_HA_REPO_DIR:-$projects_dir/ha-config}
-    hactl_bin=${MAINT_HACTL_BIN:-hactl}
+    # The repository's own launcher when it has one, since it is not installed on PATH.
+    hactl_bin=${MAINT_HACTL_BIN:-}
+    if [[ -z "$hactl_bin" ]]; then
+        hactl_bin=hactl
+        [[ ! -x "$ha_repo/hactl" ]] || hactl_bin=$ha_repo/hactl
+    fi
     if [[ ! -d "$ha_repo" || ! -x "$hactl_bin" && -z $(command -v "$hactl_bin" 2>/dev/null || true) ]]; then
         record_skip home-assistant 'Home Assistant repository or hactl is not present'
     else
