@@ -37,7 +37,77 @@ normalize_file() {
         -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}([.,][0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})?/<timestamp>/g' \
         -e 's/[0-9]+([.][0-9]+)?[[:space:]]*(ms|msec|msecs|s|sec|secs|second|seconds|min|mins|minute|minutes|h|hr|hrs|hour|hours)([^[:alnum:]_]|$)/<duration>\3/g' \
         -e 's/([Rr]un|[Aa]ttempt|[Rr]equest|[Jj]ob|[Ee]xecution|[Ss]equence|[Cc]ounter|[Cc]ount|[Tt]otal|[Nn]umber)[[:space:]]*[:=][[:space:]]*[0-9]+/\1=<counter>/g' \
-        "$source"
+        "$source" | stable_order
+}
+
+# Ansible prints each task's per-host results, and the host list of an include, in the order the hosts
+# happened to answer, and a warning about the first host can land before or after its task header.
+# Within one task the result records are sorted, each with its continuation lines, and a play's warnings
+# are sorted and moved to its end, so two runs of an unchanged estate compare equal.
+stable_order() {
+    awk '
+        function emit(list, n,   i, j, held) {
+            for (i = 2; i <= n; i++) {
+                held = list[i]
+                for (j = i - 1; j >= 1 && list[j] > held; j--) {
+                    list[j + 1] = list[j]
+                }
+                list[j + 1] = held
+            }
+            for (i = 1; i <= n; i++) {
+                print list[i]
+            }
+        }
+        function flush() {
+            emit(records, count)
+            count = 0
+        }
+        function flush_warnings() {
+            emit(warnings, warning_count)
+            warning_count = 0
+        }
+        function sorted_hosts(line,   prefix, parts, n, i, j, held, joined) {
+            prefix = line
+            sub(/ for .*$/, " for ", prefix)
+            sub(/^.* for /, "", line)
+            n = split(line, parts, ", ")
+            for (i = 2; i <= n; i++) {
+                held = parts[i]
+                for (j = i - 1; j >= 1 && parts[j] > held; j--) {
+                    parts[j + 1] = parts[j]
+                }
+                parts[j + 1] = held
+            }
+            joined = parts[1]
+            for (i = 2; i <= n; i++) {
+                joined = joined ", " parts[i]
+            }
+            return prefix joined
+        }
+        /^included: .* for / { $0 = sorted_hosts($0) }
+        /^\[WARNING\]: / {
+            warnings[++warning_count] = $0
+            next
+        }
+        /^(ok|changed|skipping|fatal|failed|unreachable|rescued|ignored|included): / {
+            records[++count] = $0
+            next
+        }
+        /^$/ || /^(PLAY|TASK|RUNNING HANDLER) / {
+            flush()
+            if ($0 ~ /^PLAY /) {
+                flush_warnings()
+            }
+            print
+            next
+        }
+        count > 0 {
+            records[count] = records[count] "\n" $0
+            next
+        }
+        { print }
+        END { flush(); flush_warnings() }
+    '
 }
 
 # Snapshot the gathered evidence only. run.sh writes its own artifacts into the

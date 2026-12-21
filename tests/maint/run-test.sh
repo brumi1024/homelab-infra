@@ -37,6 +37,14 @@ counter=$((counter + 1))
 printf '%s\n' "$counter" > "$MAINT_TEST_COUNTER_FILE"
 second=$((counter % 9))
 printf 'timestamp=2026-08-24T06:30:0%sZ duration=%ss run=%s count=%s\n' "$second" "$counter" "$counter" "$counter"
+# Ansible prints per-host results in the order the hosts answered; alternate it between runs.
+if (( (counter + 1) / 2 % 2 == 0 )); then
+    printf '%s\n' 'PLAY [verify] ***' "[WARNING]: Host 'b' note" '' 'TASK [facts] ***' "[WARNING]: Host 'a' note" \
+        'ok: [b]' 'ok: [a] => {' '    "msg": "detail"' '}' 'included: role for b, a' ''
+else
+    printf '%s\n' 'PLAY [verify] ***' "[WARNING]: Host 'a' note" '' 'TASK [facts] ***' "[WARNING]: Host 'b' note" \
+        'ok: [a] => {' '    "msg": "detail"' '}' 'ok: [b]' 'included: role for a, b' ''
+fi
 if [[ "$mode" == changed && "$*" == verify ]]; then
     printf 'meaningful state changed\n'
 fi
