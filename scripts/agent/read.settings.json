@@ -97,7 +97,11 @@
       "Read(**/.env)",
       "Read(**/.env.*)",
       "Read(**/secrets.yaml)",
-      "Read(**/settings.local.json)"
+      "Read(**/settings.local.json)",
+      "Read(~/projects/**/.env)",
+      "Read(~/projects/**/.env.*)",
+      "Read(~/projects/**/secrets.yaml)",
+      "Read(~/projects/**/settings.local.json)"
     ]
   }
 }

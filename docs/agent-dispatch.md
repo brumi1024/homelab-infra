@@ -64,6 +64,7 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
   When the main checkout's setup stamps its environments (`.venv/.uv.lock.sha256`, `node_modules/.package-lock.sha256`), the wrapper lends them only while the stamps name the new branch's lock files: `.venv` as a link, `node_modules` as a directory of links marked `.borrowed`.
   Otherwise it runs `make setup` in the worktree (15 minute limit), so a job never re-syncs the main checkout's environment; a failed setup ends the job with `stop_reason: setup`.
   A worker that changes a lock file runs `make setup` itself, which the profile allows.
+  A rule such as `Read(**/.env)` is anchored at the job's working directory, which for a `change` job is the worktree, so both profiles also deny `.env`, `secrets.yaml` and `settings.local.json` under `~/projects/**`, where the main checkouts keep them.
   The profile denies `APPLY`, `--apply`, the mutating `make` targets, `hactl deploy`, `make deploy`, `hactl drift --pull` and `--accept`, pushes to `main`, force pushes, `gh pr merge` and `gh api`, `ssh`, `rsync`, `docker`, `ansible`, `op`, `sudo`, `curl`, and reads of credential paths; anything else that would prompt is denied by `--permission-prompts none`.
   The operator merging the pull request is the approval.
   `--resume` on a `change` job continues in the same worktree; worktrees are kept, so prune merged ones with `git worktree remove`.

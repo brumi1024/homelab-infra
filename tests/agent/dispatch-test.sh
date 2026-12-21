@@ -385,7 +385,8 @@ profile_filter='[("ha-home", "ha-sequoia") as $s
     | ($w - $p.deny == []) and ($w - ($w - $p.allow) == [])
     and ($p.allow | all(.[]; test("^mcp__.*[*]") | not))
     and (["Bash(*APPLY*)", "Bash(*--apply*)", "Bash(*drift*--pull*)", "Bash(*drift*--accept*)", "Bash(ssh *)",
-          "Read(**/.env)", "Read(**/secrets.yaml)"] - $p.deny == [])'
+          "Read(**/.env)", "Read(**/secrets.yaml)",
+          "Read(~/projects/**/.env)", "Read(~/projects/**/secrets.yaml)", "Read(~/projects/**/settings.local.json)"] - $p.deny == [])'
 for profile in read change; do
     expect "$profile profile denies HA writes" "$(cat "$repo_root/scripts/agent/$profile.settings.json")" "$profile_filter"
 done
