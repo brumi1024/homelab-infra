@@ -35,7 +35,7 @@ if [[ -n ${SUDO_USER:-} ]]; then
         AGENT_DISPATCH_NTFY_FILE AGENT_DISPATCH_CURL_BIN AGENT_DISPATCH_DETACH_INLINE \
         AGENT_DISPATCH_GATHER AGENT_DISPATCH_KOMODO_BIN AGENT_DISPATCH_AUTOHEAL_FILE \
         AGENT_DISPATCH_NOTES_WRITER AGENT_DISPATCH_RESTART_WAIT AGENT_DISPATCH_REPO_ENV_DIR \
-        AGENT_DISPATCH_SETUP_TIMEOUT AGENT_DISPATCH_MODEL
+        AGENT_DISPATCH_SETUP_TIMEOUT AGENT_DISPATCH_MODEL AGENT_DISPATCH_ALLOW_CHANGE
 fi
 
 home_dir=$(getent passwd "$(id -un)" | cut -d: -f6)
@@ -108,7 +108,7 @@ finish() {
 }
 
 usage() {
-    finish failed "usage: agent-dispatch <repo> <mode> [--resume <job>] [--detach], prompt on standard input; agent-dispatch --job <job>; repos: ${repos[*]}; modes: read change diagnose" usage 2
+    finish failed "usage: agent-dispatch <repo> <mode> [--resume <job>] [--detach], prompt on standard input; agent-dispatch --job <job>; repos: ${repos[*]}; modes: read diagnose" usage 2
 }
 
 command -v jq >/dev/null 2>&1 || { printf '{"status":"failed","summary":"agent-dispatch: jq is required"}\n'; exit 1; }
@@ -187,6 +187,9 @@ case "$mode" in
         max_turns=40
         ;;
     change)
+        # Its worker runs files it just edited with nobody watching, so it may not be the user with the infrastructure credentials.
+        [[ ${AGENT_DISPATCH_ALLOW_CHANGE:-} == 1 ]] \
+            || finish blocked 'change jobs are switched off: one would run unreviewed code unattended with the infrastructure credentials; make the change in a Remote Control session' usage 2
         permission_mode=auto
         default_timeout=1800
         default_budget=3.00
