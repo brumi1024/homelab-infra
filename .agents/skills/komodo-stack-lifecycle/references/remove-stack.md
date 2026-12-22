@@ -184,6 +184,23 @@ rg -n -i '<stack>|<service>|<hostname>|homepage\.' \
 
 Remove a direct Homepage entry only when it is not shared with another service or instance.
 
+### Home Assistant
+
+State in the pull request whether the stack integrates with Home Assistant, consumes its data, or neither.
+Read the "Integration contract" section of the service's operations note when one exists, and search the Home Assistant configuration repository either way.
+
+```bash
+rg -n -i '<stack>|<service>|<hostname>' /path/to/ha-config
+```
+
+For anything but "neither", account for each of these:
+
+- The integration's config entry, which the operator deletes in the Home Assistant UI.
+- Packages, automations, dashboard cards and tests that use its entities, removed by a pull request in the Home Assistant configuration repository before the stack is destroyed, so nothing alerts on entities that went away.
+- The long-lived Home Assistant token issued to the service, revoked by the operator, and its 1Password field.
+- The service's own token held by Home Assistant, in the config entry or the host's ignored `secrets.yaml`.
+- The contract section, marked retired with the date.
+
 ## Destroy the live stack
 
 Take the required backup or snapshot before this section and record its identifier privately.
