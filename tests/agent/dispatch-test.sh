@@ -168,6 +168,7 @@ has_pair --permission-mode dontAsk || fail 'dontAsk not passed'
 has_pair --model claude-opus-5-6 || fail 'worker model not named'
 has_pair --max-budget-usd 1.00 || fail 'read budget not passed'
 has_pair --permission-prompts none || fail 'permission prompts not disabled'
+has_pair --disallowedTools WebFetch || fail 'WebFetch left on outside ha-config'
 for flag in --permission-prompts --strict-mcp-config --mcp-config --settings --json-schema --max-budget-usd --max-turns; do
     grep -qx -- "$flag" "$args_file" || fail "missing $flag"
 done
@@ -335,6 +336,7 @@ printf '# only ha-config jobs get this\nHA_HOME_MCP_URL="https://ha.test/private
 
 echo valid > "$scenario_file"
 out=$(dispatch 'check the estate' ha-config read)
+! grep -qx -- '--disallowedTools' "$args_file" || fail 'WebFetch removed from ha-config read jobs'
 expect 'repository MCP profile' "$out" '.status == "ok" and .repo == "ha-config"'
 has_pair --mcp-config "$repo_root/scripts/agent/mcp/ha-config.json" || fail 'ha-config job did not get its MCP profile'
 grep -qx 'HA_HOME_MCP_URL=https://ha.test/private_abc' "$env_capture" || fail 'repository env file not passed to its own job'
@@ -396,6 +398,11 @@ for profile in read change; do
         '["Workflow", "RemoteTrigger", "CronCreate", "CronDelete", "ScheduleWakeup", "SendMessage", "PushNotification", "SavePlugin",
           "Monitor", "EnterWorktree", "ExitWorktree"] - .permissions.deny == []'
 done
+expect 'read profile fetches only the Home Assistant documentation' "$(cat "$repo_root/scripts/agent/read.settings.json")" \
+    '([.permissions.allow[] | select(startswith("Web"))] == ["WebFetch(domain:www.home-assistant.io)", "WebFetch(domain:developers.home-assistant.io)"])
+     and (["WebSearch"] - .permissions.deny == [])'
+expect 'change profile has no web access' "$(cat "$repo_root/scripts/agent/change.settings.json")" \
+    '(["WebFetch", "WebSearch"] - .permissions.deny == []) and (.permissions.allow | all(.[]; startswith("Web") | not))'
 expect 'change profile denies deploys' "$(cat "$repo_root/scripts/agent/change.settings.json")" \
     '["Bash(*hactl deploy*)", "Bash(make deploy*)", "Bash(rsync *)"] - .permissions.deny == []'
 expect 'MCP profile reads its URLs from the environment' "$(cat "$repo_root/scripts/agent/mcp/ha-config.json")" \
