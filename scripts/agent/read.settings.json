@@ -32,7 +32,7 @@
       "Bash(gh repo view)",
       "Bash(gh repo view *)",
       "WebFetch(domain:www.home-assistant.io)",
-      "WebFetch(domain:developers.home-assistant.io)",
+      "WebFetch(domain:contributors.home-assistant.io)",
       "Bash(hactl validate)",
       "Bash(hactl validate *)",
       "Bash(hactl drift)",
