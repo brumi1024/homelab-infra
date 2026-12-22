@@ -79,8 +79,36 @@ Check each item below before triggering the sync.
 - The `komodo-resource-syncs/syncs.toml` entry already includes the app-stacks resource path, or is updated when the source repository, branch, or resource path changes.
 - `deploy-komodo-op` is changed only when the stack needs a new 1Password-to-Komodo variable mapping or another komodo-op configuration change.
 - `homelab-infra` is changed only when the stack also requires infrastructure shape such as a new host, firewall rule, bootstrap input, or resource-sync definition.
+- Home Assistant: the pull request states one of "integrates", "consumes Home Assistant data", or "neither"; anything but "neither" also needs the integration contract below.
 
 Do not add a new resource sync merely for another `services/<name>/stack.toml` file when the existing `komodo-app-stacks` sync already includes `services` and `common-vars.toml`.
+
+### Home Assistant integration contract
+
+A stack "integrates" when Home Assistant talks to it through an integration, its API, or MQTT.
+It "consumes Home Assistant data" when the stack reads from Home Assistant.
+
+For either, write an "Integration contract" section into the service's note in the operations checkout, through that repository's own review path; without such a checkout, put the section in the stack's pull request description.
+Name these items:
+
+- The internal address and port, by MagicDNS or service name.
+- The API endpoints or MQTT topics in use.
+- The 1Password item and field names of every credential involved, never a value.
+- What Home Assistant is expected to expose or supply, and for which Home Assistant instance.
+- Which of the four handoff steps are done.
+
+The handoff runs in this order, one repository per change:
+
+1. The stack's pull request, with the contract.
+2. The operator creates the credentials, merges, and deploys the stack.
+3. The operator adds the integration in the Home Assistant UI when it is a config flow, because config entries live in `.storage`, which no agent edits.
+4. A change in the Home Assistant configuration repository takes a fresh registry snapshot and builds the packages, dashboards and tests from the contract; the operator merges and deploys it.
+
+A token never passes through a chat, a pull request or a job result.
+The operator stores a service's token in the stack's 1Password item and types it into the config flow or the host's ignored `secrets.yaml`.
+A Home Assistant token for the service is a long-lived token, ideally of a dedicated user, stored as a concealed field in the stack's item and referenced as `OP__KOMODO__<STACK>__<NAME>`.
+
+Report the contract's location with the pull request, and word the Home Assistant half as the next task's prompt.
 
 ## 5. Trigger synchronization and deploy
 
@@ -119,6 +147,6 @@ Do not add a more-specific single-file mount in an instance override when the ba
 
 ## Completion check
 
-The stack definition is complete when validation passed, the cross-repository checklist is satisfied, the resource sync succeeded, the deployment succeeded, and the stack log plus applicable health and monitoring checks are clean.
+The stack definition is complete when validation passed, the cross-repository checklist is satisfied with the Home Assistant question answered, the resource sync succeeded, the deployment succeeded, and the stack log plus applicable health and monitoring checks are clean.
 
 Record any remaining operator action, rollback condition, or live-state exception in the appropriate private operations note rather than in this generic runbook.
