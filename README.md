@@ -108,6 +108,7 @@ Both read the same vault and the same inventory shape.
 - [docs/komodo-cli.md](docs/komodo-cli.md): operating the Komodo API wrapper.
 - [docs/guests.md](docs/guests.md): the create, snapshot, and resize variable contracts.
 - [docs/maintenance.md](docs/maintenance.md): local and scheduled maintenance operation.
+- [docs/renovate-undo.md](docs/renovate-undo.md): undoing a merged Renovate patch update whose deploy failed.
 - [AGENTS.md](AGENTS.md): the working agreement for coding agents operating this repository.
 - `.agents/skills/komodo-stack-lifecycle/`: the reusable add and remove stack procedure, with runbooks.
 - `.agents/skills/homelab-health-check/` and `.agents/skills/homelab-one-off/`: the read-only estate check and the guarded ad hoc fix, written for one-line invocation from a phone.
