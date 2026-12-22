@@ -60,7 +60,7 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
 - `--model claude-opus-5-6` on every job, a full model ID and not the `opus` alias, which resolves to whatever the installed CLI maps it to; the budgets are sized for it, and left to the account's default a dearer model can spend a `read` budget on its first request.
 - Both profiles deny the tools that reach past the job itself: schedules and cloud sessions (`CronCreate`, `RemoteTrigger`, `ScheduleWakeup`), messages to other sessions (`SendMessage`, `PushNotification`), `Workflow`, `Monitor`, `SavePlugin` and worktree switching.
   In `auto` mode only the classifier would otherwise stand between a `change` worker and those.
-- Web access is off, with one exception: a `read` job on `ha-config` may fetch `www.home-assistant.io` and `developers.home-assistant.io`.
+- Web access is off, with one exception: a `read` job on `ha-config` may fetch `www.home-assistant.io` and `contributors.home-assistant.io`.
   Claude Code also allows its built-in set of documentation hosts wherever `WebFetch` exists, so the wrapper removes the tool from `read` jobs on every other repository.
   `change` runs in `auto` mode, where a classifier rather than the rule list decides on an unlisted host, so it gets no web tool; look the syntax up in a `read` job and put the finding in the `change` prompt.
   `read` jobs on any repository can read GitHub release notes with `gh release view` and `gh release list`.

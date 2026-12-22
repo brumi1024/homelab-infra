@@ -399,7 +399,7 @@ for profile in read change; do
           "Monitor", "EnterWorktree", "ExitWorktree"] - .permissions.deny == []'
 done
 expect 'read profile fetches only the Home Assistant documentation' "$(cat "$repo_root/scripts/agent/read.settings.json")" \
-    '([.permissions.allow[] | select(startswith("Web"))] == ["WebFetch(domain:www.home-assistant.io)", "WebFetch(domain:developers.home-assistant.io)"])
+    '([.permissions.allow[] | select(startswith("Web"))] == ["WebFetch(domain:www.home-assistant.io)", "WebFetch(domain:contributors.home-assistant.io)"])
      and (["WebSearch"] - .permissions.deny == [])'
 expect 'change profile has no web access' "$(cat "$repo_root/scripts/agent/change.settings.json")" \
     '(["WebFetch", "WebSearch"] - .permissions.deny == []) and (.permissions.allow | all(.[]; startswith("Web") | not))'
