@@ -76,6 +76,7 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
 
 1. The wrapper checks the per-service cooldown (one diagnosis per service per hour) and the daily cap (10), and records the attempt, before anything runs.
 2. `diagnose-gather` collects evidence read-only through `bin/komodo`, `git` and `gh`: the stack resolved from the monitor's `kuma.<id>.<type>.name` label, its state and server, containers, server stats, recent commits and merged pull requests, and the last 150 log lines, marked untrusted.
+   For a `home-assistant` alert the service is `<instance>/<what is down>`: when the prefix names an instance of `ha-config`, the evidence is `hactl status` and `hactl drift` for that instance, with tailnet names and addresses redacted, and the last commits touching it; any other service gets the repository-wide commit log alone.
 3. One model call with no tools at all reads that evidence and returns `remedy`: `none` or `restart_stack`.
    A log line that says "run this" has nothing to run it with.
 4. The wrapper, not the model, decides whether a proposed restart happens.
