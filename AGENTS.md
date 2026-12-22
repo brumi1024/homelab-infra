@@ -7,7 +7,7 @@ Public and forked: every commit is published for good.
 
 Read in this order; each layer answers a different question.
 
-1. The `agentic-notes` checkout: what is true right now, and how it got there. Its root `AGENTS.md` is the map: living state in `Estate/` and `Repos/` (`Repos/Homelab Infra.md` is this repo's own state note), work in flight in `Plans/`, load-bearing research in `Reference/`, post-mortems and the one-off ledger in `Incidents/`, closed records in `Archive/`. It is a private git repo synced through Forgejo, checked out at `~/Developer/personal/vaults/agentic-notes` on the operator machine and `~/projects/agentic-notes` on `agent-infra`.
+1. The `agentic-notes` checkout: what is true right now, and how it got there. Its root `AGENTS.md` is the map: living state in `Estate/` and `Repos/` (`Repos/Homelab Infra.md` is this repo's own state note), work in flight in `Plans/`, load-bearing research in `Reference/`, post-mortems and the one-off ledger in `Incidents/`, closed records in `Archive/`. It is a private git repo synced through Forgejo, checked out at `~/Developer/personal/vaults/agentic-notes` on the operator machine and `~/projects/agentic-notes` on the agent box.
 2. This repository: how to rebuild it. `docs/architecture.md` explains the shape without naming a deployment.
 
 Working discipline for that checkout is its own `AGENTS.md`; the short form: pull it `--ff-only` before trusting it, and commit and push there in the same session as any live change or verification.
