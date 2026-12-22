@@ -64,8 +64,10 @@ Wants=network-online.target
 Type=oneshot
 EnvironmentFile=%h/.config/agent-dispatch/env
 EnvironmentFile=%h/.config/agent-hub/ntfy.env
+EnvironmentFile=-%h/.config/renovate-undo.env
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/projects/homelab-infra/scripts/undo/renovate_undo.py --apply
+ExecStartPost=-/usr/bin/curl -fsS -m 10 --retry 2 -o /dev/null ${UNDO_HEARTBEAT_URL}
 TimeoutStartSec=2h
 ```
 
@@ -91,6 +93,9 @@ systemctl --user enable --now renovate-undo.timer
 ```
 
 After 15 failed runs in a row it sends one ntfy message.
-A stopped box or timer is silent, so keep the box itself monitored, and turn Renovate's automerge off while the timer is off.
+A stopped box or timer sends nothing, so an outside monitor has to notice the missing runs.
+Each successful run calls `UNDO_HEARTBEAT_URL` from `~/.config/renovate-undo.env` (mode 0600), for example the address of an Uptime Kuma push monitor.
+Give that monitor an interval of an hour, because one run can wait that long for a slow deploy.
+Turn Renovate's automerge off while the timer is off.
 
 `make undo-test` runs the tests, which use real Git repositories and fake GitHub and Komodo.
