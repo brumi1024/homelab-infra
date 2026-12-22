@@ -390,6 +390,12 @@ profile_filter='[("ha-home", "ha-sequoia") as $s
 for profile in read change; do
     expect "$profile profile denies HA writes" "$(cat "$repo_root/scripts/agent/$profile.settings.json")" "$profile_filter"
 done
+# A worker must not reach past its own job: no schedules, cloud sessions, messages to other sessions or background monitors.
+for profile in read change; do
+    expect "$profile profile denies session-control tools" "$(cat "$repo_root/scripts/agent/$profile.settings.json")" \
+        '["Workflow", "RemoteTrigger", "CronCreate", "CronDelete", "ScheduleWakeup", "SendMessage", "PushNotification", "SavePlugin",
+          "Monitor", "EnterWorktree", "ExitWorktree"] - .permissions.deny == []'
+done
 expect 'change profile denies deploys' "$(cat "$repo_root/scripts/agent/change.settings.json")" \
     '["Bash(*hactl deploy*)", "Bash(make deploy*)", "Bash(rsync *)"] - .permissions.deny == []'
 expect 'MCP profile reads its URLs from the environment' "$(cat "$repo_root/scripts/agent/mcp/ha-config.json")" \
