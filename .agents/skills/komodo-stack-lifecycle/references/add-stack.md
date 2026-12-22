@@ -57,11 +57,13 @@ cd /path/to/komodo-app-stacks
 python3 scripts/validate_stacks.py
 git diff --check
 git status --short
+git switch -c add-<stack>
 git commit -m "Add <stack> stack"
-git push origin main
+git push -u origin add-<stack>
+gh pr create --fill
 ```
 
-Push only when the definition is ready for Komodo resource synchronization.
+Merge the pull request only when the definition is ready for Komodo resource synchronization.
 
 Do not run `docker compose up` manually on a target host because Komodo owns deployment state.
 
