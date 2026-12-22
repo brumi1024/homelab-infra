@@ -14,10 +14,13 @@ The prompt is read from standard input, so it never shows in the sudo log or the
 | Mode | Permission mode | Works in | Budget, timeout | Can do |
 | --- | --- | --- | --- | --- |
 | `read` | `dontAsk` with `read.settings.json` | the main checkout | $1, 15 min | Read-only commands only |
-| `change` | `auto` with `change.settings.json` | a fresh worktree on `dispatch/<job>` from the remote default branch | $3, 30 min | Edit, commit, push that branch, open a pull request |
+| `change`, switched off | `auto` with `change.settings.json` | a fresh worktree on `dispatch/<job>` from the remote default branch | $3, 30 min | Edit, commit, push that branch, open a pull request |
 | `diagnose` | `--restricted --tools ""` | an empty directory | $1, 5 min | Nothing: it reads the gathered evidence and returns a root cause and a remedy from a fixed list |
 
-`apply` returns `blocked`: live changes go through a Remote Control session, where a person answers each prompt.
+`change` returns `blocked`: its worker runs files it has just edited with nobody watching, and it does so as the user that holds the infrastructure credentials.
+A change is made in a Remote Control session, where a person follows the work.
+What this page says about `change` jobs describes code that runs only with `AGENT_DISPATCH_ALLOW_CHANGE=1`, which the tests set and a sudo caller cannot; it waits for a worker user without those credentials.
+`apply` returns `blocked` as well: live changes go through a Remote Control session, where a person answers each prompt.
 A worker that returns `needs_approval` or an `approval` object is turned into `blocked`, since no built mode grants one.
 
 ## Install

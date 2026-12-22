@@ -140,7 +140,8 @@ dispatch() {
         AGENT_DISPATCH_NTFY_FILE="$ntfy_file" AGENT_DISPATCH_CURL_BIN="$fake_curl" AGENT_DISPATCH_DETACH_INLINE=1 \
         AGENT_DISPATCH_GATHER="$fake_gather" AGENT_DISPATCH_KOMODO_BIN="$fake_komodo" \
         AGENT_DISPATCH_AUTOHEAL_FILE="$autoheal" AGENT_DISPATCH_NOTES_WRITER="$notes_writer" AGENT_DISPATCH_RESTART_WAIT=10 \
-        AGENT_DISPATCH_TIMEOUT="${test_timeout:-30}" ANTHROPIC_API_KEY=fake-key-must-not-leak \
+        AGENT_DISPATCH_TIMEOUT="${test_timeout:-30}" AGENT_DISPATCH_ALLOW_CHANGE="${allow_change-1}" \
+        ANTHROPIC_API_KEY=fake-key-must-not-leak \
         "$script" "$@"
 }
 
@@ -281,6 +282,19 @@ expect 'change resume' "$out" '.status == "ok"'
 [[ "$(cat "$tmp_dir/cwd")" == "$worktree" ]] || fail 'change resume left the worktree'
 has_pair --resume sess-2 || fail 'change resume session not passed'
 
+jobs_before=$(ls "$state/jobs")
+: > "$args_file"
+for value in '' 0; do
+    out=$(allow_change=$value dispatch 'make a change' homelab-infra change) && fail "change job accepted with the switch at '$value'"
+    expect 'change switched off' "$out" '.status == "blocked" and .stop_reason == "usage" and .job_id == null and (.summary | contains("switched off"))'
+done
+out=$(allow_change='' dispatch 'make a change' homelab-infra change --detach) && fail 'detached change job accepted while switched off'
+expect 'detached change switched off' "$out" '.summary | contains("switched off")'
+out=$(allow_change='' dispatch 'make a change' homelab-infra change --resume "$change_job") && fail 'change resume accepted while switched off'
+expect 'change resume switched off' "$out" '.summary | contains("switched off")'
+[[ "$(ls "$state/jobs")" == "$jobs_before" && ! -s "$args_file" ]] || fail 'a refused change job was recorded or started'
+pass=$((pass + 1))
+
 out=$(dispatch 'check the estate' homelab-infra read --resume "$change_job") && fail 'cross-mode resume accepted'
 expect 'cross-mode resume' "$out" '.status == "blocked"'
 
@@ -316,6 +330,11 @@ out=$(query '../x') && fail 'malformed job query accepted'
 expect 'malformed job query' "$out" '.status == "blocked"'
 out=$(SUDO_USER=hermes "$script" --run-job "$detached_job") && fail 'run-job under sudo accepted'
 expect 'run-job is internal' "$out" '.status == "blocked"'
+printf 'make a change' > "$state/jobs/20260101T000000Z-aaaaaa/prompt"
+: > "$args_file"
+out=$(allow_change='' dispatch '' --run-job 20260101T000000Z-aaaaaa) && fail 'recorded change job started while switched off'
+expect 'recorded change job switched off' "$out" '.summary | contains("switched off")'
+[[ ! -s "$args_file" ]] || fail 'a recorded change job reached a worker while switched off'
 echo valid > "$scenario_file"
 
 # A repository with its own MCP profile and env file, and a setup that stamps its environments.
@@ -489,6 +508,8 @@ out=$(head -c 40000 /dev/zero | tr '\0' a | SUDO_USER=hermes AGENT_DISPATCH_LIB=
 [[ ! -s "$args_file" ]] || fail 'overrides honoured under sudo'
 # shellcheck disable=SC2016  # $tmp is a jq variable
 expect 'sudo ignores overrides' "$out" --arg tmp "$tmp_dir" '.status != "ok" and (.summary | contains($tmp) | not)'
+out=$(head -c 40000 /dev/zero | tr '\0' a | SUDO_USER=hermes AGENT_DISPATCH_ALLOW_CHANGE=1 "$script" homelab-infra change) || true
+expect 'sudo cannot switch change jobs on' "$out" '.status == "blocked" and (.summary | contains("switched off"))'
 
 # The real gatherer, for a Home Assistant alert: the instance comes from the service's prefix,
 # hactl is asked about that instance only, and tailnet names and addresses do not reach the evidence.
