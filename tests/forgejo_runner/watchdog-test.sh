@@ -112,7 +112,8 @@ stays_silent 'nothing heard' FAKE_SS='0 0 192.0.2.10:40000 198.51.100.1:443 user
 
 ! watchdog FAKE_CURL=22 || fail 'a refused ping went unnoticed'
 
-env PATH="$fake_bin:$PATH" bash -c 'rm -f "$FAKE_DIR/curl"; bash "$1" --check' _ "$role/files/forgejo-runner-watchdog" \
+rm -f "$tmp_dir/curl"
+env PATH="$fake_bin:$PATH" bash "$role/files/forgejo-runner-watchdog" --check \
     || fail '--check failed on a healthy runner'
 [[ ! -e "$tmp_dir/curl" ]] || fail '--check sent a ping'
 
