@@ -104,7 +104,11 @@ Docker publishes a port on every address of the host and forwards it before the 
 
 - **The published port is what counts.** The rules sit in an nftables table of their own, in `prerouting` ahead of Docker's DNAT, so an entry names the port on the host and not the one in the container.
 - **IPv6 is covered.** Without an IPv6 container network, `docker-proxy` accepts IPv6 connections itself, and those never pass `DOCKER-USER`.
-- **Containers are outside.** A container that calls the host's address is refused like any other machine; traffic inside a Docker network is untouched.
+- **Containers are outside.** A container that calls the host's address or name on a listed port is refused like any other machine.
+  A container that needs the service joins a Docker network with it and calls it by container name and container port; `docker_networks` creates such a network for stacks that do not share a compose file.
+- **The way around is closed.** A machine on the local network can route a packet to a container's own address, past the published port.
+  Docker 28 and newer drop that by default, but a daemon or network option lifts it, so the table drops it for every container on the host.
+  It knows Docker's bridges as `docker0` and `br-*`, and `verify` fails when a network names its bridge otherwise.
 - **The table only drops.** It opens nothing that another firewall closes, and the Docker proxy rules in `DOCKER-USER` keep working beside it.
 - **It is there before Docker.** The unit loads ahead of the network and `docker.service`, a Docker restart does not touch the table, and an invalid list never replaces a loaded one.
   If loading fails at boot the ports are open, the unit is failed, and `verify` reports both.

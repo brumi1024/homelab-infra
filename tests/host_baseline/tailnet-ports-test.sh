@@ -30,7 +30,7 @@ if [[ "${1:-}" != packets ]]; then
     render '[]' >"$tmp_dir/empty"
     grep -q 'ip saddr 192.0.2.14 tcp dport 4000 accept' "$tmp_dir/rules" || fail 'the IPv4 source is missing'
     grep -q 'ip6 saddr 2001:db8::14 tcp dport 4000 accept' "$tmp_dir/rules" || fail 'the IPv6 source is missing'
-    [[ $(grep -c ' drop$' "$tmp_dir/rules") == 3 ]] || fail 'not every port and protocol is closed'
+    [[ $(grep -c ' dport .* drop$' "$tmp_dir/rules") == 3 ]] || fail 'not every port and protocol is closed'
     ! grep -q '{' "$tmp_dir/empty" || fail 'an empty list still defines a chain'
 
     if [[ "$(uname -s)" != Linux ]] || ! command -v nft >/dev/null || ! sudo -n true 2>/dev/null; then
@@ -48,7 +48,7 @@ declare -a pids=()
 
 cleanup() {
     (( ${#pids[@]} == 0 )) || kill "${pids[@]}" 2>/dev/null || true
-    for name in host lan guest tail app; do
+    for name in host lan guest tail app peer; do
         ip netns del "$prefix-$name" 2>/dev/null || true
     done
 }
@@ -60,14 +60,16 @@ in_ns() {
     ip netns exec "$prefix-$name" "$@"
 }
 
-for name in host lan guest tail app; do
+for name in host lan guest tail app peer; do
     ip netns add "$prefix-$name"
     in_ns "$name" ip link set lo up
     in_ns "$name" sysctl -qw net.ipv6.conf.default.accept_dad=0
 done
 in_ns host sysctl -qw net.ipv4.ip_forward=1
-in_ns host ip link add lan0 type bridge
-in_ns host ip link set lan0 up
+for bridge in lan0 br-app; do
+    in_ns host ip link add "$bridge" type bridge
+    in_ns host ip link set "$bridge" up
+done
 
 # connect <namespace> <interface on the host> <last octet> <subnet>
 connect() {
@@ -79,9 +81,13 @@ connect() {
 connect lan port1 50 192.0.2
 connect guest port2 14 192.0.2
 connect tail tailscale0 2 198.51.100
-connect app br-app 2 203.0.113
+connect app app1 2 203.0.113
+connect peer app2 3 203.0.113
 for port in port1 port2; do
     in_ns host ip link set "$port" master lan0
+done
+for port in app1 app2; do
+    in_ns host ip link set "$port" master br-app
 done
 in_ns host ip address add 192.0.2.7/24 dev lan0
 in_ns host ip address add 2001:db8::7/64 dev lan0 nodad
@@ -94,13 +100,15 @@ in_ns lan ip route add default via 192.0.2.7
 in_ns guest ip route add default via 192.0.2.7
 in_ns tail ip route add default via 198.51.100.7
 in_ns app ip route add default via 203.0.113.7
+in_ns peer ip route add default via 203.0.113.7
 
-# What Docker does for "4000:80": DNAT for IPv4, and docker-proxy for everything else.
+# What Docker does for "4000:80" and "4002:80": DNAT for IPv4, and docker-proxy for everything else.
+# Its own drops for packets routed to a container are left out, so the rules have to hold without them.
 in_ns host nft -f - <<'NFT'
 table ip docker_nat {
     chain prerouting {
         type nat hook prerouting priority dstnat;
-        iifname != "br-app" fib daddr type local tcp dport 4000 dnat to 203.0.113.2:80
+        iifname != "br-app" fib daddr type local tcp dport { 4000, 4002 } dnat to 203.0.113.2:80
     }
 }
 NFT
@@ -128,7 +136,7 @@ expect() {
 
 stage='before the servers are up'
 for (( try = 0; try < 50; try++ )); do
-    if answers tail 198.51.100.7:4000 && answers host '[::1]:4000' && answers host '[::1]:4001' && answers app 192.0.2.50:4000; then break; fi
+    if answers tail 198.51.100.7:4000 && answers host '[::1]:4000' && answers host '[::1]:4001' && answers peer 192.0.2.50:4000; then break; fi
     sleep 0.2
 done
 
@@ -136,21 +144,30 @@ stage='without rules'
 expect open lan 192.0.2.7:4000
 expect open lan '[2001:db8::7]:4000'
 expect open lan '[fe80::7%25eth0]:4000'
-expect open app 192.0.2.7:4000
+expect open lan 192.0.2.7:4002
+expect open lan 203.0.113.2:80
+expect open peer 192.0.2.7:4000
+expect open peer 203.0.113.2:80
 
 in_ns host nft -f "$rules"
 stage='with rules'
 expect closed lan 192.0.2.7:4000
 expect closed lan '[2001:db8::7]:4000'
 expect closed lan '[fe80::7%25eth0]:4000'
-expect closed app 192.0.2.7:4000
-expect closed app 203.0.113.7:4000
+# Routed straight to the container's address, past the published port.
+expect closed lan 203.0.113.2:80
+expect closed guest 203.0.113.2:80
+# A container that calls the host is outside; on a shared network it reaches the service itself.
+expect closed peer 192.0.2.7:4000
+expect closed peer 203.0.113.7:4000
+expect open peer 203.0.113.2:80
 expect open tail 198.51.100.7:4000
 expect open guest 192.0.2.7:4000
 expect open guest '[2001:db8::7]:4000'
 expect open host 127.0.0.1:4000
 expect open host '[::1]:4000'
-expect open app 192.0.2.50:4000
+expect open peer 192.0.2.50:4000
+expect open lan 192.0.2.7:4002
 expect open lan '[2001:db8::7]:4001'
 
 # verify compares these two texts, so nft has to print the rules the way they are written.

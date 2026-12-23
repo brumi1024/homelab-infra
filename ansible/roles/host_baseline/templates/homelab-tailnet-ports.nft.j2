@@ -19,5 +19,17 @@ table inet homelab_tailnet_ports {
 {% endfor %}
 {% endfor %}
     }
+
+    # A neighbour could route to a container's own address and pass the published port by.
+    chain forward {
+        type filter hook forward priority filter; policy accept;
+        ct direction reply accept
+        ct status dnat accept
+        iifname "{{ homelab_security_tailscale_interface }}" accept
+        iifname "docker0" accept
+        iifname "br-*" accept
+        oifname "docker0" drop
+        oifname "br-*" drop
+    }
 }
 {% endif %}

@@ -31,6 +31,28 @@
       {{ host_baseline_verify_failures + [inventory_hostname ~ ' homelab-tailnet-ports.service is not enabled.'] }}
   when: host_baseline_verify_tailnet_ports_enabled.stdout != 'enabled'
 
+# The rules know Docker's bridges by the names it gives them.
+- name: Read the bridge names that Docker networks chose themselves
+  ansible.builtin.shell: >-
+    docker network inspect --format '{{ '{{ index .Options "com.docker.network.bridge.name" }}' }}'
+    $(docker network ls --quiet --filter driver=bridge)
+  register: host_baseline_verify_docker_bridges
+  changed_when: false
+  check_mode: false
+
+- name: Record Docker bridges that the rules do not cover
+  vars:
+    host_baseline_verify_other_bridges: >-
+      {{ host_baseline_verify_docker_bridges.stdout_lines | map('trim') | reject('match', '(docker0|br-.*)?$') | list }}
+  ansible.builtin.set_fact:
+    host_baseline_verify_failures: >-
+      {{
+        host_baseline_verify_failures
+        + [inventory_hostname ~ ' has Docker bridges outside the tailnet-only port rules: '
+           ~ (host_baseline_verify_other_bridges | join(', ')) ~ '.']
+      }}
+  when: host_baseline_verify_other_bridges | length > 0
+
 - name: Try the ports from the probe host over the local network
   when: homelab_tailnet_only_probe_host | length > 0
   vars:
