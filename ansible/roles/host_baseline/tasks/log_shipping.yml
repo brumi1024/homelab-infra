@@ -45,6 +45,12 @@
         content: |
           [Unit]
           StartLimitIntervalSec=0
+
+          [Service]
+          # Without a saved position it would send the whole journal; this starts it at the newest line.
+          ExecStartPre=/bin/sh -c 'test -s "$STATE_DIRECTORY/state" || \
+              journalctl --quiet --lines=1 --output=cat --show-cursor | \
+              sed -n "s/^-- cursor: /LAST_CURSOR=/p" > "$STATE_DIRECTORY/state"'
         dest: /etc/systemd/system/systemd-journal-upload.service.d/homelab.conf
         owner: root
         group: root
@@ -70,4 +76,5 @@
       loop:
         - /etc/systemd/system/systemd-journal-upload.service.d/homelab.conf
         - /etc/systemd/journal-upload.conf.d/homelab.conf
+        - /var/lib/private/systemd/journal-upload/state
       notify: Reload systemd

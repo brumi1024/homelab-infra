@@ -595,10 +595,12 @@
   changed_when: false
   failed_when: false
   check_mode: false
-  when: inventory_hostname in groups['komodo']
+  when:
+    - inventory_hostname in groups['komodo']
+    - homelab_docker_log_driver != 'local'
   tags: log_shipping
 
-- name: Record a Docker log driver that differs from the inventory
+- name: Record a Docker log driver that is not the one the inventory switched to
   ansible.builtin.set_fact:
     host_baseline_verify_failures: >-
       {{
@@ -607,6 +609,7 @@
       }}
   when:
     - inventory_hostname in groups['komodo']
+    - homelab_docker_log_driver != 'local'
     - host_baseline_verify_log_driver.stdout != homelab_docker_log_driver
   tags: log_shipping
 

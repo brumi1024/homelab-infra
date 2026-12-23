@@ -17,8 +17,8 @@ An emptied URL stops and disables the upload.
 
 ## What the upload does
 
-- The first start sends the whole journal, oldest line first; VictoriaLogs drops what is older than its retention.
-- It saves its position after each accepted request, so an interruption repeats some lines and loses none that the journal still holds.
+- It starts at the newest line, so nothing that the host logged before is sent, and the same holds when it is switched on again after it was off.
+- It saves its position after each accepted request, so an interruption can repeat a line or a batch and loses none that the journal still holds.
 - While VictoriaLogs is away it is restarted with growing pauses of at most a minute.
   Lines are lost only when the journal rotates before the server is back.
 
