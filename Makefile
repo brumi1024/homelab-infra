@@ -1,4 +1,4 @@
-.PHONY: help setup known-hosts lint syntax maint-test agent-test builder-test forgejo-runner-test rsync-push-test tailnet-ports-test undo-test ping verify bootstrap baseline upgrade guest periphery-uninstall run
+.PHONY: help setup known-hosts lint syntax maint-test agent-test builder-test forgejo-runner-test rsync-push-test tailnet-ports-test undo-test merge-deploy-test ping verify bootstrap baseline upgrade guest periphery-uninstall run
 
 ANSIBLE_DIR := ansible
 INVENTORY := inventory/hosts.yml
@@ -48,7 +48,7 @@ syntax: ## Syntax-check every playbook against hosts.example.yml
 		$(VENV_BIN)/ansible-playbook -i inventory/hosts.example.yml "$$playbook" --syntax-check || exit 1; \
 	done
 
-maint-test: agent-test builder-test forgejo-runner-test rsync-push-test tailnet-ports-test undo-test ## Shellcheck and run the hermetic scheduled-maintenance, agent-dispatch, builder, Forgejo runner, rsync push notification, tailnet-only port and Renovate undo tests
+maint-test: agent-test builder-test forgejo-runner-test rsync-push-test tailnet-ports-test undo-test merge-deploy-test ## Shellcheck and run the hermetic scheduled-maintenance, agent-dispatch, builder, Forgejo runner, rsync push notification, tailnet-only port, Renovate undo and merge deploy tests
 	@shellcheck scripts/maint/*.sh tests/maint/*.sh
 	@bash tests/maint/run-test.sh
 	@bash tests/maint/interpret-test.sh
@@ -79,6 +79,9 @@ tailnet-ports-test: ## Shellcheck and run the tailnet-only port test, which need
 
 undo-test: ## Run the hermetic Renovate undo tests
 	@python3 -m unittest discover -s tests/undo
+
+merge-deploy-test: ## Run the hermetic tests of deploying labelled merges
+	@python3 tests/deploy/test_merge_deploy.py
 
 ping: ## Check connectivity to all hosts
 	@cd ansible && $(VENV_BIN)/ansible all $(ANSIBLE_OPTS) $(EXTRA_VARS) -m ping

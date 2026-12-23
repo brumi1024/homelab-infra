@@ -26,6 +26,7 @@ agent_box_files:
   ops:
     - {src: agent/agent-dispatch, dest: /usr/local/bin/agent-dispatch}
     - {src: agent/ops-gate, dest: /usr/local/bin/ops-gate}
+    - {src: deploy/merge_deploy.py, dest: /usr/local/bin/merge-deploy}
     - {src: agent/build_change.py, dest: /usr/local/lib/agent-dispatch/build_change.py}
     - {src: agent/diagnose-gather, dest: /usr/local/lib/agent-dispatch/diagnose-gather}
     - {src: agent/diagnose.schema.json, dest: /usr/local/lib/agent-dispatch/diagnose.schema.json, mode: "0644"}
@@ -49,6 +50,7 @@ agent_box_packages:
   ops:
     - ca-certificates
     - curl
+    - g++
     - git
     - jq
     - make
