@@ -29,7 +29,14 @@ query_job=
 stop_job=
 job_id=
 job_dir=
-started_ms=$(date +%s%3N)
+
+# Prints the milliseconds since boot: durations need a clock that never steps back.
+uptime_ms() {
+    local uptime
+    read -r uptime _ < /proc/uptime
+    printf '%s\n' "$(( 10#${uptime/./} * 10 ))"
+}
+started_ms=$(uptime_ms)
 
 # Overrides are for the hermetic tests; a sudo caller never gets them.
 if [[ -n ${SUDO_USER:-} ]]; then
@@ -99,7 +106,7 @@ notify() {
 finish() {
     local status=$1 summary=$2 stop_reason=${3:-} exit_code=${4:-1}
     local now_ms
-    now_ms=$(date +%s%3N)
+    now_ms=$(uptime_ms)
     local result
     result=$(jq -n \
         --arg status "$status" --arg summary "$summary" --arg stop "$stop_reason" \
@@ -452,7 +459,7 @@ if [[ "$mode" == change ]]; then
     output=$(run_worker_env "$build_change" build "$job_dir" "$repo_dir" --config "$repo_env_dir" 2>>"$job_dir/stderr") || true
     jq -e '.status and .summary' <<<"$output" >/dev/null 2>&1 \
         || finish failed "the build ended without a result; see $job_dir/stderr" no_output
-    now_ms=$(date +%s%3N)
+    now_ms=$(uptime_ms)
     result=$(jq -c --arg job "$job_id" --arg repo "$repo" --arg mode "$mode" --argjson duration "$(( now_ms - started_ms ))" \
         '. + {job_id: $job, session_id: null, repo: $repo, mode: $mode, duration_ms: $duration}' <<<"$output")
     printf '%s\n' "$result" > "$job_dir/result.json"
@@ -675,7 +682,7 @@ if [[ "$mode" == diagnose ]]; then
         outcome="restart proposed, not run: $reason"
     fi
 
-    now_ms=$(date +%s%3N)
+    now_ms=$(uptime_ms)
     result=$(jq -c \
         --arg job "$job_id" --arg session "$session_id" --arg repo "$repo" --arg mode "$mode" \
         --argjson cost "$cost" --argjson duration "$(( now_ms - started_ms ))" \
@@ -717,7 +724,7 @@ if jq -e '.status == "needs_approval" or .approval != null' <<<"$output" >/dev/n
     finish blocked 'worker asked for approval, which no built mode grants; nothing was applied' invalid_output
 fi
 
-now_ms=$(date +%s%3N)
+now_ms=$(uptime_ms)
 result=$(jq -c \
     --arg job "$job_id" --arg session "$session_id" --arg repo "$repo" --arg mode "$mode" \
     --argjson cost "$cost" --argjson duration "$(( now_ms - started_ms ))" \
