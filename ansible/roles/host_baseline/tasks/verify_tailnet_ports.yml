@@ -76,7 +76,8 @@
         connect_timeout: 3
         # Resolving a neighbour anew can take several attempts.
         timeout: "{{ 20 if item.1 | int == ansible_port | default(22) | int else 3 }}"
-      delegate_to: "{{ homelab_tailnet_only_probe_host }}"
+      # Ansible works out the delegate before it reads the condition of the block.
+      delegate_to: "{{ homelab_tailnet_only_probe_host | default(inventory_hostname, true) }}"
       register: host_baseline_verify_tailnet_probe
       loop: "{{ host_baseline_verify_lan_addresses | product([ansible_port | default(22)] + host_baseline_verify_tailnet_tcp_ports) | list }}"
       loop_control:
