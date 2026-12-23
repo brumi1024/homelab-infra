@@ -9,7 +9,7 @@ if [[ ! -e "$job/out/result.json" ]]; then
     detail=$(journalctl "_SYSTEMD_UNIT=build-job@$1.service" --lines 6 --output cat --no-pager | tail -c 800)
 fi
 jq -n --arg result "${SERVICE_RESULT:-unknown}" --arg status "${EXIT_STATUS:-unknown}" --arg detail "$detail" \
-    '{state: "finished", result: $result, exit_status: $status, detail: $detail}' > "$job/state.json.tmp"
-mv "$job/state.json.tmp" "$job/state.json"
+    '{state: "finished", result: $result, exit_status: $status, detail: $detail}' > "$job/state/state.json.tmp"
+mv "$job/state/state.json.tmp" "$job/state/state.json"
 # The directory itself is a mount point of the unit and stays.
 find "$job/work" -mindepth 1 -delete

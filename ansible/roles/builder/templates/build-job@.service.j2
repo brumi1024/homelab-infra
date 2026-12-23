@@ -30,7 +30,8 @@ PrivateTmp=yes
 RemoveIPC=yes
 TemporaryFileSystem=/var/lib/builder:ro
 BindReadOnlyPaths=/var/lib/builder/%i
-BindPaths=/var/lib/builder/%i/work /var/lib/builder/%i/out
+# finish-job runs as root, but with these mounts; only root can write to state.
+BindPaths=/var/lib/builder/%i/work /var/lib/builder/%i/out /var/lib/builder/%i/state
 InaccessiblePaths=/etc/builder
 
 # A build that outgrows its memory loses one process, not the container.

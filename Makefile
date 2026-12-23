@@ -60,8 +60,9 @@ agent-test: ## Shellcheck and run the hermetic agent-dispatch tests
 	@python3 -m unittest discover -s tests/agent
 
 builder-test: ## Shellcheck the builder's scripts and run the hermetic tests of what accepts its results
-	@shellcheck $(addprefix $(ANSIBLE_DIR)/roles/,isolated_guest/files/reachable $(addprefix builder/files/,build-job check-isolation finish-job run-job agents/*))
+	@shellcheck tests/builder/*.sh $(addprefix $(ANSIBLE_DIR)/roles/,isolated_guest/files/reachable $(addprefix builder/files/,build-job check-isolation finish-job run-job agents/*))
 	@python3 -m unittest discover -s tests/builder
+	@bash tests/builder/job-test.sh
 
 forgejo-runner-test: ## Shellcheck and run the hermetic Forgejo runner tests
 	@shellcheck $(ANSIBLE_DIR)/roles/forgejo_runner/files/forgejo-runner-watchdog tests/forgejo_runner/*.sh

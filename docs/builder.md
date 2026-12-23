@@ -108,3 +108,4 @@ If the service ever answers without that check, every action is refused and the 
 ## Tests
 
 `make builder-test` (also run by `make maint-test` and so by CI) runs shellcheck on the builder's scripts and `tests/builder`, which gives `build_change.py` hostile and broken results from a fake builder and drives the agent script through both lanes with a fake `claude`.
+On a Linux machine with systemd and sudo, `job-test.sh` also runs whole jobs through the real unit with a fake agent; it installs the job control for that and refuses to run on a builder.
