@@ -21,6 +21,11 @@
       "description": "Patch updates merge themselves once CI passes",
       "matchUpdateTypes": ["patch"],
       "automerge": true
+    },
+    {
+      "description": "A person merges what runs beside the Home Assistant token",
+      "matchFileNames": ["scripts/agent/house-requirements.txt"],
+      "automerge": false
     }
   ]
 }

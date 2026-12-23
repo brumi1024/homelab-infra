@@ -74,6 +74,7 @@ class OpsGateTest(GateTest):
         for request, words in {
             "homelab-infra read --detach": ["homelab-infra", "read", "--detach"],
             f"--job {JOB}": ["--job", JOB],
+            "house analyze --detach": ["house", "analyze", "--detach"],
             f"  ha-config   change --resume {JOB} ": ["ha-config", "change", "--resume", JOB],
             "-u root": ["-u", "root"],
         }.items():

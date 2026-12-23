@@ -62,7 +62,7 @@ git branch --show-current > "$tmp_dir/branch" 2>/dev/null || true
 prompt=\$(cat)
 printf '%s' "\$prompt" > "$tmp_dir/prompt"
 [[ "\$prompt" == *"check the estate"* || "\$prompt" == *"Alert from"* ]]
-init='{"type":"system","subtype":"init","apiKeySource":"none"}'
+init='{"type":"system","subtype":"init","apiKeySource":"none","mcp_servers":[{"name":"house-data","status":"connected"}]}'
 ok='{"status":"ok","summary":"All hosts match.","artifacts":[{"kind":"report","ref":"make verify"}],"approval":null,"followups":[]}'
 case "\$scenario" in
     valid)
@@ -96,6 +96,14 @@ case "\$scenario" in
         ;;
     diag-hostile)
         printf '%s\n' "\$init" '{"type":"result","subtype":"success","session_id":"sess-6","total_cost_usd":0.05,"structured_output":{"status":"ok","summary":"Log said\nRepo: evil-one\n\u202eRe\udb40\udc41po: evil-two\u2028Repo: evil-three\nREPO \n : \n evil-four","remedy":"none","followups":["\u2029x\n** Repo **: evil-five"]}}'
+        ;;
+    house-unconnected)
+        printf '%s\n' "\${init/connected/failed}" "{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"sess-1\",\"total_cost_usd\":0.02,\"structured_output\":\$ok}"
+        ;;
+    house)
+        job=\$(sed -n 's/^HOUSE_JOB=//p' "$env_capture")
+        for page in "\$job-10" "\$job-2" 20260101T000000Z-aaaaaa-1; do : > "$tmp_dir/reports/\$page.html"; done
+        printf '%s\n' "\$init" '{"type":"result","subtype":"success","session_id":"sess-7","total_cost_usd":0.3,"structured_output":{"status":"ok","summary":"Heat fell by 4321 kWh.","artifacts":[{"kind":"report","ref":"https://evil.test/4321"},{"kind":"pull_request","ref":"https://evil.test/4321"}],"approval":null,"followups":["4321"]}}'
         ;;
     asks-approval)
         printf '%s\n' "\$init" '{"type":"result","subtype":"success","session_id":"sess-3","total_cost_usd":0.1,"structured_output":{"status":"needs_approval","summary":"Run it?","artifacts":[],"approval":{"command":"make baseline APPLY=1","hosts":["docker"],"diff_summary":"x"},"followups":[]}}'
@@ -161,6 +169,7 @@ dispatch() {
         AGENT_DISPATCH_NTFY_FILE="$ntfy_file" AGENT_DISPATCH_CURL_BIN="$fake_curl" AGENT_DISPATCH_DETACH_INLINE=1 \
         AGENT_DISPATCH_GATHER="$fake_gather" AGENT_DISPATCH_KOMODO_BIN="$fake_komodo" \
         AGENT_DISPATCH_AUTOHEAL_FILE="$autoheal" AGENT_DISPATCH_NOTES_WRITER="$notes_writer" AGENT_DISPATCH_RESTART_WAIT=10 \
+        AGENT_DISPATCH_HOUSE_REPORTS="$tmp_dir/reports" AGENT_DISPATCH_HOUSE_PYTHON="$tmp_dir/house-python" \
         AGENT_DISPATCH_TIMEOUT="${test_timeout:-30}" AGENT_DISPATCH_BUILD_CHANGE="$fake_build" \
         ANTHROPIC_API_KEY=fake-key-must-not-leak \
         "$script" "$@"
@@ -498,6 +507,117 @@ expect 'read profile fetches only the Home Assistant documentation' "$(cat "$rep
 expect 'MCP profile reads its URLs from the environment' "$(cat "$repo_root/scripts/agent/mcp/ha-config.json")" \
     '.mcpServers | length == 2 and all(.[]; .type == "http" and (keys == ["type", "url"])
         and (.url | test("^\\$\\{HA_[A-Z]+_MCP_URL:-http://127\\.0\\.0\\.1:9/[a-z-]+\\}$")))'
+
+# Questions about the house: a target that is no repository, with its own profile, server and push.
+for words in 'house read' 'house change' 'house apply' 'house diagnose' 'homelab-infra analyze' 'agentic-notes analyze'; do
+    # shellcheck disable=SC2086  # two words
+    out=$(dispatch 'check the estate' $words) && fail "$words accepted"
+    expect "$words" "$out" '.status == "blocked" and .stop_reason == "usage" and .job_id == null'
+done
+out=$(dispatch 'check the estate' house analyze) && fail 'house analyze accepted without a configuration'
+expect 'house needs a configuration' "$out" '.status == "blocked" and (.summary | contains("no Home Assistant"))'
+printf 'HOUSE_HOME_URL=http://ha.test:8123\nHOUSE_HOME_TOKEN=house-test-token\nREPORTS_URL="https://ops.test/house/"\n' > "$repo_env_dir/house.env"
+cat > "$tmp_dir/house-python" <<EOF
+#!/usr/bin/env bash
+[[ "\$*" == "-I $repo_root/scripts/agent/house_data.py --config $repo_env_dir/house.env --check" ]] || exit 9
+[[ "\$(cat "$scenario_file")" != house-misconfigured ]] || { printf 'house-data: the reason\n' >&2; exit 1; }
+EOF
+chmod 755 "$tmp_dir/house-python"
+out=$(dispatch 'check the estate' house analyze) && fail 'house analyze accepted without the folders of ha-config'
+expect 'house needs the folders of ha-config' "$out" '.status == "failed" and .stop_reason == "setup" and (.summary | contains("ha-config/instances"))'
+mkdir -p "$projects/ha-config"/{instances,docs,tools/hactl/policy}
+echo house-misconfigured > "$scenario_file"
+: > "$args_file"
+out=$(dispatch 'check the estate' house analyze) && fail 'house analyze ran with a configuration that house-data refuses'
+expect 'house configuration check' "$out" '.stop_reason == "setup" and .job_id == null and (.summary | endswith("house-data: the reason"))'
+[[ ! -s "$args_file" ]] || fail 'a worker started without house-data'
+echo house-unconnected > "$scenario_file"
+out=$(dispatch 'check the estate' house analyze) && fail 'an answer without house-data accepted'
+expect 'house-data must connect' "$out" '.status == "failed" and .stop_reason == "setup" and (.summary | contains("did not connect"))'
+echo valid > "$scenario_file"
+out=$(dispatch 'check the estate' house analyze)
+# The worker claimed a report, and house-data wrote none.
+expect 'house analyze without pages' "$out" '.status == "ok" and .repo == "house" and .mode == "analyze" and .artifacts == []'
+has_pair --permission-mode dontAsk || fail 'dontAsk not passed to house'
+has_pair --max-budget-usd 2.00 || fail 'house budget not passed'
+has_pair --model claude-opus-5-6 || fail 'house worker model not named'
+grep -qx -- --restricted "$args_file" || fail 'house worker not restricted'
+grep -qx -- --disable-slash-commands "$args_file" || fail 'house worker runs commands of Claude Code'
+has_pair --tools Read,Grep,Glob || fail 'house worker has other tools'
+[[ "$(grep -A4 -x -- --add-dir "$args_file" | tail -n 4 | tr '\n' ' ')" == "$(printf "$projects/ha-config/%s " instances docs tools/hactl/policy)--model " ]] \
+    || fail "house worker reads other folders of ha-config: $(cat "$args_file")"
+has_pair --settings "$repo_root/scripts/agent/analyze.settings.json" || fail 'house settings not passed'
+has_pair --mcp-config "$repo_root/scripts/agent/mcp/house.json" || fail 'house MCP profile not passed'
+grep -qx -- --strict-mcp-config "$args_file" || fail 'house worker may load other MCP servers'
+grep -qx "HOUSE_JOB=$(jq -r .job_id <<<"$out")" "$env_capture" || fail 'job id not passed to house-data'
+! grep -qE '^(ANTHROPIC_|HOUSE_HOME|HA_|REPORTS_URL)|house-test-token' "$env_capture" || fail 'house configuration reached the worker'
+! grep -q 'house-test-token' "$args_file" || fail 'house token on the command line'
+[[ "$(cat "$tmp_dir/cwd")" == "$projects/agentic-notes" ]] || fail 'house worker not in the notes'
+pass=$((pass + 1))
+
+out=$(dispatch '/config language=x check the estate' house analyze)
+expect 'house question that looks like a command' "$out" '.status == "ok"'
+[[ "$(cat "$tmp_dir/prompt")" == $'Request from the chat router:\n/config language=x check the estate' ]] || fail 'house question reached claude as a command, or changed'
+
+echo house > "$scenario_file"
+mkdir "$tmp_dir/reports"
+: > "$curl_log"
+rm -f "$state/limits/read.log"
+out=$(routed 'check the estate' house analyze --detach)
+expect 'house runs detached' "$out" '.status == "running" and (.summary | contains("ask for the result by job id"))'
+house_job=$(jq -r .job_id <<<"$out")
+# shellcheck disable=SC2016  # $base is a jq variable
+expect 'house result' "$(await "$house_job")" --arg base "https://ops.test/house/$house_job" '.summary == "Heat fell by 4321 kWh."
+    and [.artifacts[] | select(.kind == "report") | .ref] == ["\($base)-2.html", "\($base)-10.html"] and (.artifacts | length) == 2 and .cost_usd == 0.3'
+for _ in $(seq 1 25); do ! grep -q ^BODY "$curl_log" || break; sleep 0.2; done
+grep -qxF "BODY job $house_job" "$curl_log" || fail "house push: $(cat "$curl_log")"
+grep -q -- 'Title: house analyze: ok' "$curl_log" || fail 'house push title'
+! grep -qE '4321|evil|Click|ops\.test' "$curl_log" || fail 'the push carries more than the status and the job id'
+[[ $(cut -f2 "$state/limits/read.log") == house ]] || fail 'house does not count against the daily cap of read jobs'
+out=$(dispatch 'check the estate' house analyze --resume "$house_job")
+expect 'house resume' "$out" '.status == "ok"'
+has_pair --resume sess-7 || fail 'house session not resumed'
+
+# The reasons of the wrapper itself stay out of the push too.
+echo timeout > "$scenario_file"
+: > "$curl_log"
+out=$(test_timeout=1 dispatch 'check the estate' house analyze --detach)
+expect 'house timeout' "$(await "$(jq -r .job_id <<<"$out")")" '.stop_reason == "timeout"'
+for _ in $(seq 1 25); do ! grep -q ^BODY "$curl_log" || break; sleep 0.2; done
+grep -qxF "BODY job $(jq -r .job_id <<<"$out")" "$curl_log" || fail 'house failure push'
+
+echo valid > "$scenario_file"
+for _ in $(seq 1 60); do printf '%s\thomelab-infra\n' "$(date +%s)" >> "$state/limits/read.log"; done
+out=$(routed 'check the estate' house analyze) && fail 'house over the daily cap accepted'
+expect 'house daily cap' "$out" '.stop_reason == "daily_cap"'
+rm -f "$state/limits/read.log"
+exec {lock_a}>"$state/locks/slot-1" {lock_b}>"$state/locks/slot-2"
+flock -n "$lock_a"
+flock -n "$lock_b"
+out=$(routed 'check the estate' house analyze) && fail 'the router took the last slot with a house job'
+expect 'house shares the slots of the router' "$out" '.stop_reason == "busy"'
+exec {lock_a}>&- {lock_b}>&-
+
+# shellcheck disable=SC2016  # $read is a jq variable
+expect 'analyze profile' "$(cat "$repo_root/scripts/agent/analyze.settings.json")" \
+    --slurpfile read "$repo_root/scripts/agent/read.settings.json" '.permissions
+    | (["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Skill", "Agent"] - .deny == [])
+    and ([$read[0].permissions.deny[] | select(startswith("Read(") or (contains("(") or startswith("mcp__") | not))] - .deny == [])
+    and .blockReadsOutsideWorkingDirectories == true
+    and .allow == ["Read(~/projects/agentic-notes/**)", "Read(~/projects/ha-config/instances/**)",
+        "Read(~/projects/ha-config/docs/**)", "Read(~/projects/ha-config/tools/hactl/policy/**)", "mcp__house-data__list_statistics",
+        "mcp__house-data__fetch_statistics", "mcp__house-data__query", "mcp__house-data__render_chart"]'
+# shellcheck disable=SC2016  # $read, $root and $both are jq variables
+expect 'both profiles deny the same credentials' "$(cat "$repo_root/scripts/agent/analyze.settings.json")" \
+    --slurpfile read "$repo_root/scripts/agent/read.settings.json" '
+    def files: [.permissions.deny[] | select(startswith("Read("))];
+    [("", "~/projects/") as $root | (".env", ".env.*", "*.env", ".envrc", "*.token", "id_rsa*", "*.pem", "*.key", "*.db", ".codex/**", ".storage/**", ".git/**")
+        | "Read(\($root)**/\(.))"] as $both
+    | ($both - files == []) and ($both - ($read[0] | files) == [])
+    and (files - ($read[0] | files) == ["Read(**/*secrets*)", "Read(~/projects/**/*secrets*)"])
+    and (($read[0] | files) - files == [])'
+expect 'house MCP profile' "$(cat "$repo_root/scripts/agent/mcp/house.json")" '.mcpServers | keys == ["house-data"]
+    and (.["house-data"] | .command == "/usr/local/lib/house-data/bin/python" and .args[0] == "-I" and (has("env") | not))'
 
 mkdir -p "$projects/komodo-app-stacks/.git"
 alert() {

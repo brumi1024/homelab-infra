@@ -115,6 +115,15 @@
   loop_control:
     label: "{{ item.dest }}"
 
+- name: Install the Python packages of house-data
+  ansible.builtin.pip:
+    requirements: /usr/local/lib/agent-dispatch/house-requirements.txt
+    virtualenv: /usr/local/lib/house-data
+    virtualenv_command: python3 -m venv
+    extra_args: "--require-hashes --only-binary=:all:"
+    umask: "0022"
+  when: agent_box_mode == 'ops'
+
 - name: Create the key pair that opens the gate of the other box
   ansible.builtin.command:
     argv: [ssh-keygen, -q, -t, ed25519, -N, "", -C, "{{ agent_box_mode }}", -f, "/etc/agent-box/{{ agent_box_side.peer }}.key"]

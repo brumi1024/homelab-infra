@@ -115,7 +115,29 @@
       "Read(~/projects/**/.env)",
       "Read(~/projects/**/.env.*)",
       "Read(~/projects/**/secrets.yaml)",
-      "Read(~/projects/**/settings.local.json)"
+      "Read(~/projects/**/settings.local.json)",
+      "Read(**/*.env)",
+      "Read(**/.envrc)",
+      "Read(**/*.token)",
+      "Read(**/id_rsa*)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(**/*.db)",
+      "Read(**/.codex/**)",
+      "Read(**/.storage/**)",
+      "Read(**/.git/**)",
+      "Read(~/projects/**/*.env)",
+      "Read(~/projects/**/.envrc)",
+      "Read(~/projects/**/*.token)",
+      "Read(~/projects/**/id_rsa*)",
+      "Read(~/projects/**/*.pem)",
+      "Read(~/projects/**/*.key)",
+      "Read(~/projects/**/*.db)",
+      "Read(~/projects/**/.codex/**)",
+      "Read(~/projects/**/.storage/**)",
+      "Read(~/projects/**/.git/**)",
+      "Read(~/.local/share/**)",
+      "Read(//proc/**)"
     ]
   }
 }

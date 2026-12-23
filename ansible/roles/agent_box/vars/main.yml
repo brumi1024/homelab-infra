@@ -27,14 +27,18 @@ agent_box_files:
     - {src: agent/agent-dispatch, dest: /usr/local/bin/agent-dispatch}
     - {src: agent/ops-gate, dest: /usr/local/bin/ops-gate}
     - {src: deploy/merge_deploy.py, dest: /usr/local/bin/merge-deploy}
+    - {src: agent/analyze.settings.json, dest: /usr/local/lib/agent-dispatch/analyze.settings.json, mode: "0644"}
     - {src: agent/build_change.py, dest: /usr/local/lib/agent-dispatch/build_change.py}
     - {src: agent/diagnose-gather, dest: /usr/local/lib/agent-dispatch/diagnose-gather}
     - {src: agent/diagnose.schema.json, dest: /usr/local/lib/agent-dispatch/diagnose.schema.json, mode: "0644"}
     - {src: agent/diagnose.settings.json, dest: /usr/local/lib/agent-dispatch/diagnose.settings.json, mode: "0644"}
+    - {src: agent/house-requirements.txt, dest: /usr/local/lib/agent-dispatch/house-requirements.txt, mode: "0644"}
+    - {src: agent/house_data.py, dest: /usr/local/lib/agent-dispatch/house_data.py}
     - {src: agent/read.settings.json, dest: /usr/local/lib/agent-dispatch/read.settings.json, mode: "0644"}
     - {src: agent/result.schema.json, dest: /usr/local/lib/agent-dispatch/result.schema.json, mode: "0644"}
     - {src: agent/mcp/empty.json, dest: /usr/local/lib/agent-dispatch/mcp/empty.json, mode: "0644"}
     - {src: agent/mcp/ha-config.json, dest: /usr/local/lib/agent-dispatch/mcp/ha-config.json, mode: "0644"}
+    - {src: agent/mcp/house.json, dest: /usr/local/lib/agent-dispatch/mcp/house.json, mode: "0644"}
 
 # What `sudo -l` may say of each user.
 agent_box_sudo_rules:
