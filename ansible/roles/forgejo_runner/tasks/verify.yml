@@ -1,0 +1,131 @@
+---
+- name: Start with a clean runner failure list
+  ansible.builtin.set_fact:
+    forgejo_runner_failures: []
+  tags: forgejo_runner
+
+- name: Look for the engine's socket in the configuration of the jobs
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -qx
+      - '  docker_host: "-"'
+      - /etc/forgejo-runner/config.yaml
+  register: forgejo_runner_socket
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: forgejo_runner
+
+- name: Record a runner that hands its engine to jobs
+  ansible.builtin.set_fact:
+    forgejo_runner_failures: "{{ forgejo_runner_failures + [inventory_hostname ~ ' does not keep its container engine away from jobs.'] }}"
+  when: forgejo_runner_socket.rc != 0
+  tags: forgejo_runner
+
+- name: Look at the files that hold a secret
+  ansible.builtin.stat:
+    path: "/etc/forgejo-runner/{{ item }}"
+    get_checksum: false
+  loop: "{{ ['config.yaml', 'token'] + (['push.conf'] if forgejo_runner_push_item | length > 0 else []) }}"
+  register: forgejo_runner_secrets
+  tags: forgejo_runner
+
+- name: Record secrets that are missing or not for root alone
+  ansible.builtin.set_fact:
+    forgejo_runner_failures: "{{ forgejo_runner_failures + [inventory_hostname ~ ' needs ' ~ item.item ~ ' for root alone.'] }}"
+  loop: "{{ forgejo_runner_secrets.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not item.stat.exists or item.stat.mode != '0600' or item.stat.pw_name != 'root'
+  tags: forgejo_runner
+
+- name: Read the version of the runner
+  ansible.builtin.command: /usr/local/bin/forgejo-runner --version
+  register: forgejo_runner_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: forgejo_runner
+
+- name: Record another version than the pinned one
+  ansible.builtin.set_fact:
+    forgejo_runner_failures: "{{ forgejo_runner_failures + [inventory_hostname ~ ' does not run forgejo-runner ' ~ forgejo_runner_version ~ '.'] }}"
+  when: forgejo_runner_installed.stdout | default('') is not search('v' ~ (forgejo_runner_version | regex_escape) ~ '$')
+  tags: forgejo_runner
+
+- name: Run the checks of the watchdog without its ping
+  ansible.builtin.command: /usr/local/sbin/forgejo-runner-watchdog --check
+  environment:
+    RUNNER_JOB_ALERT_MINUTES: "{{ forgejo_runner_job_alert_minutes }}"
+    RUNNER_FORGEJO_PORT: "{{ forgejo_runner_port }}"
+  register: forgejo_runner_health
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: forgejo_runner
+
+- name: Record a runner that cannot work
+  ansible.builtin.set_fact:
+    forgejo_runner_failures: >-
+      {{ forgejo_runner_failures + [inventory_hostname ~ ' ' ~ (forgejo_runner_health.stderr | default(forgejo_runner_health.msg, true) | trim)] }}
+  when: forgejo_runner_health.rc != 0
+  tags: forgejo_runner
+
+- name: Check the watchdog timer  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl is-active forgejo-runner-watchdog.timer
+  register: forgejo_runner_timer
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: forgejo_runner
+
+- name: Record a watchdog that does not run
+  ansible.builtin.set_fact:
+    forgejo_runner_failures: "{{ forgejo_runner_failures + [inventory_hostname ~ ' does not run its watchdog.'] }}"
+  when: forgejo_runner_timer.stdout != 'active'
+  tags: forgejo_runner
+
+- name: Try what a job needs from the internet
+  ansible.builtin.uri:
+    url: "{{ item.url }}"
+    status_code: "{{ item.status }}"
+    timeout: 15
+  loop: "{{ forgejo_runner_must_reach }}"
+  loop_control:
+    label: "{{ item.url }}"
+  register: forgejo_runner_internet
+  failed_when: false
+  tags: forgejo_runner
+
+- name: Record addresses that jobs miss
+  ansible.builtin.set_fact:
+    forgejo_runner_failures: "{{ forgejo_runner_failures + [inventory_hostname ~ ' cannot use ' ~ item.item.url ~ '.'] }}"
+  loop: "{{ forgejo_runner_internet.results }}"
+  loop_control:
+    label: "{{ item.item.url }}"
+  when: item.status not in item.item.status
+  tags: forgejo_runner
+
+- name: List failed units
+  ansible.builtin.command: systemctl list-units --failed --plain --no-legend  # noqa: command-instead-of-module
+  register: forgejo_runner_failed_units
+  changed_when: false
+  check_mode: false
+  tags: forgejo_runner
+
+- name: Record failed units
+  ansible.builtin.set_fact:
+    forgejo_runner_failures: >-
+      {{
+        forgejo_runner_failures
+        + [inventory_hostname ~ ' has failed units: ' ~ (forgejo_runner_failed_units.stdout_lines | map('split') | map('first') | join(', '))]
+      }}
+  when: forgejo_runner_failed_units.stdout_lines | length > 0
+  tags: forgejo_runner
+
+- name: Require every runner check to have passed
+  ansible.builtin.assert:
+    that: forgejo_runner_failures | length == 0
+    fail_msg: "{{ forgejo_runner_failures }}"
+  tags: forgejo_runner

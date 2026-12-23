@@ -1,0 +1,40 @@
+---
+forgejo_runner_version: "12.13.3"
+forgejo_runner_sha256: 7f3cce915b922e6567272bf706d35c3b9cec6b69ed4d27340ace5cf52abdeefe
+
+# Address of the Forgejo server as the runner and its jobs reach it.
+forgejo_runner_url: ""
+forgejo_runner_port: "{{ forgejo_runner_url | urlsplit('port') or (80 if forgejo_runner_url is match('http:') else 443) }}"
+
+# 1Password item with the identity of the runner.
+forgejo_runner_op_vault: "{{ homelab_op_vault }}"
+forgejo_runner_op_item: "Forgejo"
+forgejo_runner_uuid_field: "RUNNER_UUID"
+forgejo_runner_token_field: "RUNNER_TOKEN"
+
+# A job whose runs-on matches no label waits forever instead of failing.
+forgejo_runner_labels:
+  - linux-amd64:docker://node:22-bookworm
+  - docker:docker://node:22-bookworm
+  - ubuntu-latest:docker://node:22-bookworm
+
+forgejo_runner_container_options: "--init"
+forgejo_runner_job_timeout: 90m
+# The watchdog reports a job that runs longer than this.
+forgejo_runner_job_alert_minutes: 60
+
+# 1Password item with the token of an Uptime Kuma push monitor. While it is
+# empty the watchdog checks the runner and tells nobody.
+forgejo_runner_push_item: ""
+forgejo_runner_push_field: "FORGEJO_RUNNER_PUSH_TOKEN"
+# For example https://uptime.example.org/api/push
+forgejo_runner_push_url: ""
+
+# What a job needs from the internet, with the statuses that prove it answers.
+forgejo_runner_must_reach:
+  - url: https://registry-1.docker.io/v2/
+    status: [200, 401]
+  - url: https://data.forgejo.org/
+    status: [200]
+  - url: https://github.com/
+    status: [200]

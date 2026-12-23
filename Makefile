@@ -1,4 +1,4 @@
-.PHONY: help setup known-hosts lint syntax maint-test agent-test builder-test rsync-push-test tailnet-ports-test undo-test ping verify bootstrap baseline upgrade guest periphery-uninstall run
+.PHONY: help setup known-hosts lint syntax maint-test agent-test builder-test forgejo-runner-test rsync-push-test tailnet-ports-test undo-test ping verify bootstrap baseline upgrade guest periphery-uninstall run
 
 ANSIBLE_DIR := ansible
 INVENTORY := inventory/hosts.yml
@@ -48,7 +48,7 @@ syntax: ## Syntax-check every playbook against hosts.example.yml
 		$(VENV_BIN)/ansible-playbook -i inventory/hosts.example.yml "$$playbook" --syntax-check || exit 1; \
 	done
 
-maint-test: agent-test builder-test rsync-push-test tailnet-ports-test undo-test ## Shellcheck and run the hermetic scheduled-maintenance, agent-dispatch, builder, rsync push notification, tailnet-only port and Renovate undo tests
+maint-test: agent-test builder-test forgejo-runner-test rsync-push-test tailnet-ports-test undo-test ## Shellcheck and run the hermetic scheduled-maintenance, agent-dispatch, builder, Forgejo runner, rsync push notification, tailnet-only port and Renovate undo tests
 	@shellcheck scripts/maint/*.sh tests/maint/*.sh
 	@bash tests/maint/run-test.sh
 	@bash tests/maint/interpret-test.sh
@@ -61,6 +61,10 @@ agent-test: ## Shellcheck and run the hermetic agent-dispatch tests
 builder-test: ## Shellcheck the builder's scripts and run the hermetic tests of what accepts its results
 	@shellcheck $(addprefix $(ANSIBLE_DIR)/roles/,isolated_guest/files/reachable $(addprefix builder/files/,build-job check-isolation finish-job run-job agents/*))
 	@python3 -m unittest discover -s tests/builder
+
+forgejo-runner-test: ## Shellcheck and run the hermetic Forgejo runner tests
+	@shellcheck $(ANSIBLE_DIR)/roles/forgejo_runner/files/forgejo-runner-watchdog tests/forgejo_runner/*.sh
+	@bash tests/forgejo_runner/watchdog-test.sh
 
 rsync-push-test: ## Shellcheck and run the hermetic rsync push failure notification test
 	@shellcheck tests/rsync_push/*.sh
@@ -76,7 +80,7 @@ undo-test: ## Run the hermetic Renovate undo tests
 ping: ## Check connectivity to all hosts
 	@cd ansible && $(VENV_BIN)/ansible all $(ANSIBLE_OPTS) $(EXTRA_VARS) -m ping
 
-verify: ## Run every read-only check (TAGS=security|tailnet_ports|reliability|tailscale|ssh_access|break_glass|dns|komodo|proxmox|zfs|isolated_guest|builder, LIMIT=host)
+verify: ## Run every read-only check (TAGS=security|tailnet_ports|reliability|tailscale|ssh_access|break_glass|dns|komodo|proxmox|zfs|isolated_guest|forgejo_runner|builder, LIMIT=host)
 	@cd ansible && $(VENV_BIN)/ansible-playbook $(ANSIBLE_OPTS) $(EXTRA_VARS) $(LIMIT_OPTS) $(TAGS_OPTS) playbooks/verify.yml
 
 bootstrap: ## Install Docker, Core, auth, Periphery, and GitOps. APPLY=1 to mutate, otherwise --check --diff

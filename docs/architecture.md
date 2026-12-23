@@ -50,6 +50,7 @@ No deployment state or secret needs to enter a committed file.
 | `file_servers` | optional unprivileged LXCs running Samba and Cockpit | baseline, verify |
 | `rsync_push` | optional hosts, typically the pool owner from `zfs_hosts`, that push datasets offsite over rsync | baseline, verify |
 | `isolated_guests` | optional Proxmox hosts that close guests off from the network at home | baseline, verify |
+| `forgejo_runners` | optional isolated guests that run Forgejo Actions jobs | baseline, verify |
 | `builders` | optional isolated guests that build changes for the agent box | baseline, verify |
 | `pve_exec` | optional guests reached through `pct exec` on their Proxmox host instead of SSH, so a Tailscale-only guest can be verified from itself; needs `paramiko` and any SSH key on the controller, because Tailscale SSH authorizes the node rather than the key | verify, and any play that targets the host |
 
@@ -57,7 +58,7 @@ Group defaults live in `group_vars/`; per-host overrides go in `hosts.yml`.
 
 ## Roles and playbooks
 
-Twelve roles, each one concern: `docker` (Docker Engine and daemon options), `komodo_core` (the Core compose stack and its config), `komodo_api` (the single Komodo API call mechanism every other role uses), `komodo_auth` (admin login, service user, API key), `komodo_gitops` (resource syncs and the komodo-op stack), `host_baseline` (SSH access, security, firewall, reliability, DNS, and their read-only verification), `proxmox_guest` (recurring LXC create, snapshot, and resize operations), `zfs_host` (ARC sizing, sanoid snapshot/prune, and pool property checks on Proxmox hosts that own a ZFS data pool), `file_server` (Samba shares and Cockpit on a file-serving LXC), `rsync_push` (rsync push jobs, timers, and failure notification, run by the host that owns the data rather than the container serving it), `isolated_guest` (Proxmox firewall rules that leave a container the internet and nothing at home), and `builder` (the unattended build jobs inside such a container).
+Thirteen roles, each one concern: `docker` (Docker Engine and daemon options), `komodo_core` (the Core compose stack and its config), `komodo_api` (the single Komodo API call mechanism every other role uses), `komodo_auth` (admin login, service user, API key), `komodo_gitops` (resource syncs and the komodo-op stack), `host_baseline` (SSH access, security, firewall, reliability, DNS, and their read-only verification), `proxmox_guest` (recurring LXC create, snapshot, and resize operations), `zfs_host` (ARC sizing, sanoid snapshot/prune, and pool property checks on Proxmox hosts that own a ZFS data pool), `file_server` (Samba shares and Cockpit on a file-serving LXC), `rsync_push` (rsync push jobs, timers, and failure notification, run by the host that owns the data rather than the container serving it), `isolated_guest` (Proxmox firewall rules that leave a container the internet and nothing at home), `forgejo_runner` (a Forgejo Actions runner and its watchdog inside such a container), and `builder` (the unattended build jobs inside another).
 
 Five playbooks compose them.
 The infrastructure reconciliation playbooks are designed to be idempotent and safe to re-run through their mutation gate.
@@ -66,7 +67,7 @@ The guest playbook is an imperative operation and must be reviewed for its exact
 | Playbook | Effect | Mutates by default |
 | --- | --- | --- |
 | `bootstrap.yml` | Docker on `komodo`, Core on `core`, auth on `localhost`, Core again to pick up the new API key, Periphery on `periphery`, GitOps on `localhost` | yes, `APPLY=1` required |
-| `baseline.yml` | applies `host_baseline` on `komodo`, applies only SSH access tasks to other `ssh_access` hosts, applies `zfs_host` on `zfs_hosts`, applies `file_server` on `file_servers`, applies `rsync_push` on `rsync_push`, applies `isolated_guest` on `isolated_guests`, applies `builder` on `builders`, and verifies Proxmox | yes, `APPLY=1` required |
+| `baseline.yml` | applies `host_baseline` on `komodo`, applies only SSH access tasks to other `ssh_access` hosts, applies `zfs_host` on `zfs_hosts`, applies `file_server` on `file_servers`, applies `rsync_push` on `rsync_push`, applies `isolated_guest` on `isolated_guests`, applies `forgejo_runner` on `forgejo_runners`, applies `builder` on `builders`, and verifies Proxmox | yes, `APPLY=1` required |
 | `verify.yml` | every read-only check, including explicitly managed SSH access | no |
 | `upgrade.yml` | Core with a fresh image pull, then Periphery tracking `komodo_periphery_version` | yes, `APPLY=1` required |
 | `guest.yml` | create or snapshot an LXC through the Proxmox API, or resize its rootfs through `pct` over SSH | yes, `APPLY=1` required |
@@ -150,4 +151,5 @@ Whatever has not been reviewed runs where it can reach neither a credential nor 
 - [Proxmox guest operations](guests.md) documents the create, snapshot, and resize contracts.
 - [Scheduled maintenance](maintenance.md) documents local runs, timer installation, backends, and every `MAINT_*` variable.
 - [agent-dispatch](agent-dispatch.md) documents the wrapper a chat router uses to run headless Claude Code workers.
+- [Forgejo runner](forgejo-runner.md) documents the isolated CI runner, what a job can still reach, and its watchdog.
 - [Builder](builder.md) documents the isolated container that builds changes, and what is checked before one becomes a pull request.

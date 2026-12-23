@@ -1,0 +1,175 @@
+---
+- name: Require the addresses of the Forgejo server and the push monitor
+  ansible.builtin.assert:
+    that:
+      - forgejo_runner_url is match('https?://')
+      - forgejo_runner_push_item | length == 0 or forgejo_runner_push_url is match('https?://.+[^/]$')
+    fail_msg: Set forgejo_runner_url, and forgejo_runner_push_url without a slash at its end when forgejo_runner_push_item is set.
+  tags: forgejo_runner
+
+- name: Install the container engine and what the watchdog uses
+  ansible.builtin.apt:
+    name:
+      - aardvark-dns
+      - ca-certificates
+      - catatonit
+      - curl
+      - iproute2
+      - netavark
+      - podman
+      - unattended-upgrades
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+  tags: forgejo_runner
+
+# The only way in is pct exec from the Proxmox host, and a job reaches whatever listens here.
+- name: Look for an SSH server from the container template
+  ansible.builtin.stat:
+    path: "/usr/lib/systemd/system/{{ item }}"
+  loop: [ssh.socket, ssh.service]
+  register: forgejo_runner_ssh_units
+  check_mode: false
+  tags: forgejo_runner
+
+- name: Switch the SSH server off
+  ansible.builtin.systemd:
+    name: "{{ item.item }}"
+    state: stopped
+    enabled: false
+    masked: true
+  loop: "{{ forgejo_runner_ssh_units.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.exists
+  tags: forgejo_runner
+
+- name: Install the runner
+  ansible.builtin.get_url:
+    url: "https://code.forgejo.org/forgejo/runner/releases/download/v{{ forgejo_runner_version }}/forgejo-runner-{{ forgejo_runner_version }}-linux-amd64"
+    checksum: "sha256:{{ forgejo_runner_sha256 }}"
+    dest: /usr/local/bin/forgejo-runner
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart the runner
+  tags: forgejo_runner
+
+- name: Create the configuration directory
+  ansible.builtin.file:
+    path: /etc/forgejo-runner
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  tags: forgejo_runner
+
+- name: Read the identity of the runner from 1Password
+  ansible.builtin.set_fact:
+    forgejo_runner_uuid: >-
+      {{
+        lookup('community.general.onepassword', forgejo_runner_op_item, field=forgejo_runner_uuid_field, vault=forgejo_runner_op_vault)
+        | trim
+      }}
+    forgejo_runner_token: >-
+      {{
+        lookup('community.general.onepassword', forgejo_runner_op_item, field=forgejo_runner_token_field, vault=forgejo_runner_op_vault)
+        | trim
+      }}
+  no_log: true
+  tags: forgejo_runner
+
+# The runner takes the file as it is, so a line break at the end would be part of the token.
+- name: Install the token of the runner
+  ansible.builtin.copy:
+    content: "{{ forgejo_runner_token }}"
+    dest: /etc/forgejo-runner/token
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart the runner
+  tags: forgejo_runner
+
+- name: Install the configuration of the runner
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: /etc/forgejo-runner/config.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart the runner
+  tags: forgejo_runner
+
+- name: Install the address of the push monitor
+  vars:
+    forgejo_runner_push_token: >-
+      {{ lookup('community.general.onepassword', forgejo_runner_push_item, field=forgejo_runner_push_field, vault=forgejo_runner_op_vault) }}
+  ansible.builtin.copy:
+    content: |
+      url = "{{ forgejo_runner_push_url }}/{{ forgejo_runner_push_token | trim }}?status=up&msg=OK"
+    dest: /etc/forgejo-runner/push.conf
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: forgejo_runner_push_item | length > 0
+  tags: forgejo_runner
+
+- name: Install the watchdog
+  ansible.builtin.copy:
+    src: forgejo-runner-watchdog
+    dest: /usr/local/sbin/forgejo-runner-watchdog
+    owner: root
+    group: root
+    mode: "0755"
+  tags: forgejo_runner
+
+- name: Install the runner unit
+  ansible.builtin.template:
+    src: forgejo-runner.service.j2
+    dest: /etc/systemd/system/forgejo-runner.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart the runner
+  tags: forgejo_runner
+
+- name: Install the watchdog unit
+  ansible.builtin.template:
+    src: forgejo-runner-watchdog.service.j2
+    dest: /etc/systemd/system/forgejo-runner-watchdog.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  tags: forgejo_runner
+
+- name: Install the watchdog timer
+  ansible.builtin.copy:
+    src: forgejo-runner-watchdog.timer
+    dest: /etc/systemd/system/forgejo-runner-watchdog.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  tags: forgejo_runner
+
+- name: Apply the changes before the units start
+  ansible.builtin.meta: flush_handlers
+
+- name: Keep the engine, the runner and its watchdog running
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - podman.socket
+    - forgejo-runner.service
+    - forgejo-runner-watchdog.timer
+  when: not ansible_check_mode
+  tags: forgejo_runner

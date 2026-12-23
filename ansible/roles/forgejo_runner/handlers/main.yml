@@ -1,0 +1,11 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+# A restart cancels a running job.
+- name: Restart the runner
+  ansible.builtin.systemd:
+    name: forgejo-runner.service
+    state: restarted
+  when: not ansible_check_mode

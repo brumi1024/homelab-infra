@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Pings the push monitor while the runner can take and finish jobs. It repairs nothing and reports nothing: the missing
+# ping is the alert, and the journal has the reason. With --check it leaves the ping out.
+
+set -Eeuo pipefail
+
+readonly push_config=${RUNNER_PUSH_CONFIG:-/etc/forgejo-runner/push.conf}
+readonly silent_ms=120000
+
+fail() {
+    printf 'forgejo-runner-watchdog: %s\n' "$1" >&2
+    exit 1
+}
+
+systemctl is-active --quiet forgejo-runner.service || fail 'the runner is not running'
+
+timeout -k 5 90 podman system check --quick >/dev/null \
+    || fail 'podman finds its storage damaged, or did not answer; "podman system check --quick" names the container'
+
+overdue=$(timeout -k 5 30 podman ps --filter "until=${RUNNER_JOB_ALERT_MINUTES}m" --format '{{.Names}}') \
+    || fail 'podman cannot list its containers'
+[[ -z "$overdue" ]] || fail "running for more than $RUNNER_JOB_ALERT_MINUTES minutes: ${overdue//$'\n'/, }"
+
+# The runner asks for work every two seconds and reports every second during a job, over one kept connection.
+# ss leaves lastrcv out when it is zero.
+ss -HOtinp state established "( dport = :$RUNNER_FORGEJO_PORT )" | awk -v limit="$silent_ms" '
+    /"forgejo-runner"/ {
+        age = match($0, /lastrcv:[0-9]+/) ? substr($0, RSTART + 8, RLENGTH - 8) : 0
+        if (age + 0 < limit) heard = 1
+    }
+    END { exit !heard }' \
+    || fail "nothing heard from Forgejo for $(( silent_ms / 1000 )) seconds"
+
+[[ "${1:-}" != --check ]] || exit 0
+if [[ ! -e "$push_config" ]]; then
+    printf 'the runner is healthy, and no push monitor is configured\n'
+    exit 0
+fi
+# The address holds the monitor's token, so curl reads it from the file.
+curl -fsS --max-time 10 --retry 2 -o /dev/null --config "$push_config" || fail 'the push monitor did not take the ping'
