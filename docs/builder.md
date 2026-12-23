@@ -46,7 +46,7 @@ Until you have read the diff, let CI run it and nothing else.
 A checkout of the branch on the agent box or a desktop machine would run unread code beside real credentials: `make`, a test, an editor that loads the project's settings, or an agent that reads its instructions is enough.
 Ask for a correction with `--resume <job>`, which gives the builder the open pull request with everything pushed to it since.
 
-CI runs the same unread code, so a self-hosted runner needs the same lock; [guests.md](guests.md#close-a-guest-off) has both halves of it.
+CI runs the same unread code, so a self-hosted runner needs the same lock; see [forgejo-runner.md](forgejo-runner.md).
 
 ## Set it up
 

@@ -175,9 +175,24 @@ all:
             - vmid: 112
               name: builder
               resolvers: ["192.0.2.53"]
+            - vmid: 113
+              name: runner
+              resolvers: ["192.0.2.53"]
           isolated_guest_canaries:
             - 192.0.2.1 443
             - public 443
+
+    # Optional. Isolated guests that run Forgejo Actions jobs; see
+    # docs/forgejo-runner.md. Reached through pct exec.
+    forgejo_runners:
+      hosts:
+        runner:
+          ansible_connection: community.proxmox.proxmox_pct_remote
+          ansible_host: pve-1
+          proxmox_vmid: 113
+          forgejo_runner_url: https://git.example.org
+          forgejo_runner_push_item: ""
+          forgejo_runner_push_url: https://uptime.example.org/api/push
 
     # Optional. Isolated guests that build changes for the agent box; see
     # docs/builder.md. Reached through pct exec, because nothing listens there.

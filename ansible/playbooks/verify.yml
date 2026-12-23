@@ -100,6 +100,16 @@
         tasks_from: verify
       tags: isolated_guest
 
+- name: Verify the Forgejo runner
+  hosts: forgejo_runners
+  gather_facts: false
+  tasks:
+    - name: Run forgejo_runner verify checks
+      ansible.builtin.include_role:
+        name: forgejo_runner
+        tasks_from: verify
+      tags: forgejo_runner
+
 - name: Verify the builder
   hosts: builders
   gather_facts: false

@@ -70,6 +70,13 @@
     - role: isolated_guest
       tags: [isolated_guest]
 
+- name: Apply the Forgejo runner role
+  hosts: forgejo_runners
+  gather_facts: false
+  roles:
+    - role: forgejo_runner
+      tags: [forgejo_runner]
+
 - name: Apply the builder role
   hosts: builders
   gather_facts: false

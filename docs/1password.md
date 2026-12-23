@@ -140,6 +140,17 @@ Create this item to have a failed rsync push raise a notification; leave `rsync_
 | `url` | Text | Endpoint a failed job posts to, for example an ntfy topic URL. |
 | `token` | Password | Optional ntfy access token with write access to that topic, read only when `rsync_push_failure_notify_token_field` names it; sent as a bearer header. |
 
+### `Forgejo` (or `forgejo_runner_op_item`)
+
+Create this item before applying the [`forgejo_runner`](forgejo-runner.md) role; `forgejo_runner_op_vault` names another vault than `homelab_op_vault` when the item lives there.
+
+| Field | Type | Purpose |
+| --- | --- | --- |
+| `RUNNER_UUID` | Text | UUID under which the runner is registered. |
+| `RUNNER_TOKEN` | Password | Token of that registration. |
+
+The item in `forgejo_runner_push_item`, in the same vault, holds the token of the runner's Uptime Kuma push monitor in the field `FORGEJO_RUNNER_PUSH_TOKEN`.
+
 ### `Builder Model Key` (or `builder_model_key_item`)
 
 Create an API Credential item for the [builder](builder.md) and put its name in `builder_model_key_item`; while that is empty, the builder refuses every job.

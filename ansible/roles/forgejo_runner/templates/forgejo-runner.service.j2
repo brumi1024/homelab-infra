@@ -1,0 +1,20 @@
+[Unit]
+Description=Forgejo Actions runner
+Documentation=https://forgejo.org/docs/latest/admin/actions/
+Wants=network-online.target
+After=network-online.target podman.socket
+Requires=podman.socket
+
+[Service]
+WorkingDirectory=/root
+Environment=DOCKER_HOST=unix:///run/podman/podman.sock
+# ifupdown2 does not hold network-online.target back, and a runner that starts without a route runs without its cache.
+ExecStartPre=/bin/sh -c 'until getent ahosts {{ forgejo_runner_url | urlsplit("hostname") }} >/dev/null; do sleep 2; done'
+ExecStart=/usr/local/bin/forgejo-runner daemon -c /etc/forgejo-runner/config.yaml
+Restart=always
+RestartSec=10
+TimeoutStartSec=5min
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

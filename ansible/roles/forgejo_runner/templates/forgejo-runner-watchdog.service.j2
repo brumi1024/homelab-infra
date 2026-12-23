@@ -1,0 +1,9 @@
+[Unit]
+Description=Check that the Forgejo runner can work
+
+[Service]
+Type=oneshot
+Environment=RUNNER_JOB_ALERT_MINUTES={{ forgejo_runner_job_alert_minutes }}
+Environment=RUNNER_FORGEJO_PORT={{ forgejo_runner_port }}
+ExecStart=/usr/local/sbin/forgejo-runner-watchdog
+TimeoutStartSec=4min

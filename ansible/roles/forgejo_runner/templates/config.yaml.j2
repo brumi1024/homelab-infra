@@ -1,0 +1,27 @@
+# Managed by Ansible (forgejo_runner).
+log:
+  level: info
+  job_level: info
+
+runner:
+  capacity: 1
+  timeout: {{ forgejo_runner_job_timeout }}
+  shutdown_timeout: 30s
+
+cache:
+  enabled: true
+
+container:
+  # "-" keeps the engine's socket out of the jobs; with it a job is root on this machine.
+  docker_host: "-"
+  options: "{{ forgejo_runner_container_options }}"
+  privileged: false
+  valid_volumes: []
+
+server:
+  connections:
+    forgejo:
+      url: {{ forgejo_runner_url }}
+      uuid: {{ forgejo_runner_uuid }}
+      token_url: file:/etc/forgejo-runner/token
+      labels: {{ forgejo_runner_labels | to_json }}
