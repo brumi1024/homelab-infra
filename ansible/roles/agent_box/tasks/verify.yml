@@ -95,6 +95,22 @@
     agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' ' ~ agent_box_side.gate_user ~ ' has no locked password.'] }}"
   when: agent_box_password.stdout.split()[1:2] != ['L']
 
+- name: Read the groups of the users that must have none but their own
+  ansible.builtin.command: "id -Gn {{ item }}"
+  loop: "{{ [agent_box_side.gate_user] + (['hermes'] if agent_box_mode == 'brain' else []) }}"
+  register: agent_box_groups
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record a user in a group of somebody else
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' has ' ~ item.item ~ ' in the groups: ' ~ item.stdout] }}"
+  loop: "{{ agent_box_groups.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stdout | trim != item.item
+
 - name: Ask sudo what each user may do
   ansible.builtin.command: "sudo -l -U {{ item }}"
   loop: "{{ agent_box_sudo_rules[agent_box_mode] | list }}"

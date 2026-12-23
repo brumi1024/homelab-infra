@@ -20,6 +20,6 @@ agent_box_mirror_repos: []
 # Brain: "<address> <port>" pairs at home that answer root and must refuse hermes.
 agent_box_canaries: []
 
-# Brain: delete the user agent with its home, and the rules that let hermes
-# call it here. Refused while agent has a process or an enabled timer.
+# Brain: remove the user agent and the rules that let hermes call it here, and
+# move its home to /root/agent-home. Refused while either still uses the other.
 agent_box_remove_agent: false

@@ -22,6 +22,33 @@
   check_mode: false
   when: agent_box_agent.rc == 0
 
+- name: Look for callers of agent-dispatch among the files of hermes
+  ansible.builtin.shell: |
+    cd /home/hermes || exit 0
+    grep -rlE 'sudo.*agent-dispatch' .hermes.md .hermes/.hermes.md .hermes/scripts .config/systemd/user .local/bin 2>/dev/null
+    test ! -e .config/systemd/user/board-dispatch.service || grep -rq ops-dispatch .config/systemd/user \
+        || echo .config/systemd/user/board-dispatch.service
+  register: agent_box_callers
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Look for two copies of the home of agent
+  ansible.builtin.command: ls -d /home/agent /root/agent-home
+  register: agent_box_homes
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Refuse while hermes calls agent, or an earlier home is in the way
+  ansible.builtin.assert:
+    that:
+      - agent_box_callers.stdout | length == 0
+      - agent_box_homes.stdout_lines | length < 2
+    fail_msg: >-
+      {{ 'These files in /home/hermes still call agent-dispatch through sudo: ' ~ (agent_box_callers.stdout_lines | join(', '))
+         if agent_box_callers.stdout else 'Both /home/agent and /root/agent-home exist; delete the one you do not need.' }}
+
 - name: Refuse to remove a user that is still at work
   ansible.builtin.assert:
     that:

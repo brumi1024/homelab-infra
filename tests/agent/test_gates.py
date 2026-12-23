@@ -80,7 +80,7 @@ class OpsGateTest(GateTest):
             seen = json.loads(done.stdout)
             self.assertEqual(["-n", "-u", "agent", "/usr/local/bin/agent-dispatch", *words], seen["words"])
             self.assertEqual("look\n", seen["stdin"])
-            self.assertEqual(set(), set(seen["env"]) - {"PATH", "LANG", "LC_CTYPE", "PWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"})
+            self.assertEqual(set(), {name for name in seen["env"] if not name.startswith("__MISE_")} - {"PATH", "LANG", "LC_CTYPE", "PWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"})
 
     def test_hostile_requests_reach_nothing(self):
         for request in (None, "", " ", "   ", "read; id", "read\nid", "read\n", "a\tb", "$(id)", "`id`", "a|b", "a&b", "a>b", "*", "?", "[a]",
@@ -217,6 +217,12 @@ class PublishTest(GateTest):
         member.pax_headers = {"GNU.sparse.major": "1", "GNU.sparse.minor": "0", "GNU.sparse.name": "big", "GNU.sparse.realsize": str(1 << 40)}
         self.assert_refused(self.publish((member, f"1\n{1 << 40}\n0\n".encode().ljust(512, b"\0"))), "")
 
+    def test_an_archive_cut_between_two_files_is_refused(self):
+        whole = archive(entry("a", b"x"), entry("b", b"y"))
+        for size in (1024, 2048, 2560):
+            self.assert_refused(self.publish(raw=whole[:size]), "cut short")
+        self.assertEqual(0, self.publish(raw=whole[:3072]).returncode)
+
     def test_what_is_no_archive_is_refused(self):
         for raw in (b"", b"no archive", archive(entry("a", b"x" * 4096))[:2048]):
             with self.subTest(size=len(raw)):
@@ -253,12 +259,18 @@ class CardTest(GateTest):
         self.assertEqual(0, self.send({"key": "k" * 120, "title": "é" * 120, "body": "b" * 8000}).returncode)
         self.assertEqual(0, self.send({"key": "-k", "title": "t", "body": ""}).returncode)
 
+    def test_hidden_signs_leave_the_body(self):
+        body = "a\u202eb\U000e0041c\u200bd\u2028e\u2029f\x00g\r\n\th é"
+        self.assertEqual(0, self.send({"key": "k", "title": "t", "body": body}).returncode)
+        self.assertEqual("abcdefg\n\th é", self.cards()["k"]["body"])
+
     def test_hostile_cards_reach_no_board(self):
         good = {"key": "k", "title": "t", "body": "b"}
         for card in ([], "x", None, 1, {}, {"key": "k", "title": "t"}, good | {"status": "ready"}, good | {"assignee": "x"},
                      good | {"key": ""}, good | {"key": "K"}, good | {"key": "a b"}, good | {"key": "k\n"}, good | {"key": "k" * 121}, good | {"key": 1},
                      good | {"title": ""}, good | {"title": " \n"}, good | {"title": "--initial-status=running"}, good | {"title": "a\nb"},
-                     good | {"title": "a\x00b"}, good | {"title": "a\u202eb"}, good | {"title": "t" * 121}, good | {"title": ["t"]},
+                     good | {"title": "a\x00b"}, good | {"title": "a\u202eb"}, good | {"title": "a\U000e0041b"}, good | {"title": "a\u200bb"}, good | {"title": "a\u2028b"},
+                     good | {"title": "t\u2029"}, good | {"title": "t" * 121}, good | {"title": ["t"]},
                      good | {"title": "\ud800"}, good | {"body": "b" * 8001}, good | {"body": None}):
             with self.subTest(card=card):
                 self.assertEqual((2, b""), ((done := self.send(card)).returncode, done.stdout))

@@ -12,6 +12,8 @@ import unicodedata
 from pathlib import Path
 
 MAX_BYTES = 16384
+# Invisible or reordering signs, and the two that some readers take for a line break.
+HIDDEN = ("C", "Zl", "Zp")
 MAX_TITLE = 120
 MAX_BODY = 8000
 KEY = re.compile(r"[a-z0-9:._-]{1,120}")
@@ -24,15 +26,14 @@ def parse(raw: bytes) -> tuple[str, str, str]:
     card = json.loads(raw.decode())
     if not isinstance(card, dict) or set(card) != {"key", "title", "body"} or not all(isinstance(text, str) for text in card.values()):
         raise ValueError("a card is an object with the texts key, title and body")
-    key, title, body = card["key"], card["title"].strip(), card["body"]
+    key, title, body = card["key"], card["title"], card["body"]
     if not KEY.fullmatch(key):
         raise ValueError("the key is 1 to 120 of a-z, 0-9, colon, dot, underscore and dash")
-    if not 0 < len(title) <= MAX_TITLE or title.startswith("-") or any(unicodedata.category(sign)[0] == "C" for sign in title):
+    if any(unicodedata.category(sign).startswith(HIDDEN) for sign in title) or not 0 < len(title := title.strip()) <= MAX_TITLE or title.startswith("-"):
         raise ValueError(f"the title is one line of 1 to {MAX_TITLE} characters that starts with no dash")
     if len(body) > MAX_BODY:
         raise ValueError(f"the body is longer than {MAX_BODY} characters")
-    # Log lines bring terminal colours along.
-    body = "".join(sign for sign in body if sign in "\n\t" or unicodedata.category(sign) not in ("Cc", "Cs"))
+    body = "".join(sign for sign in body if sign in "\n\t" or not unicodedata.category(sign).startswith(HIDDEN))
     return key, title, body
 
 

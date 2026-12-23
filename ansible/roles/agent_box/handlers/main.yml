@@ -3,12 +3,8 @@
   ansible.builtin.systemd:
     daemon_reload: true
 
-- name: Reload the SSH server
+# Not reloaded: beside an active ssh.socket, sshd loses its listener on SIGHUP and dies. Open sessions survive a restart.
+- name: Restart the SSH server
   ansible.builtin.systemd:
     name: ssh.service
-    state: reloaded
-
-- name: Reload the firewall of the brain
-  ansible.builtin.systemd:
-    name: agent-box-firewall.service
-    state: reloaded
+    state: restarted

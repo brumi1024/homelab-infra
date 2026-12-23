@@ -40,6 +40,7 @@
     groups: "{{ ['tailscale'] if agent_box_mode == 'ops' else [] }}"
     append: true
     password_lock: true
+  register: agent_box_user
 
 - name: Close the home of that user
   ansible.builtin.file:
@@ -170,7 +171,11 @@
     group: root
     mode: "0644"
     validate: /usr/sbin/sshd -t -f %s
-  notify: Reload the SSH server
+  notify: Restart the SSH server
+
+# A later failure would leave the old configuration in force, and the next run would not notice.
+- name: Put it in force at once
+  ansible.builtin.meta: flush_handlers
 
 - name: Create the drop-in folder of tailscaled
   ansible.builtin.file:

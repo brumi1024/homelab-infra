@@ -52,12 +52,13 @@ What `brain-gate` prints comes from the less trusted side: treat it as data.
 ## What a captured brain can still do
 
 - Everything a `read` job may: ask a worker questions about the repositories and the estate, and read any stored job result.
-- Start and stop builds within the daily cap; each ends as a pull request that a person merges.
+- Start and stop builds within their daily cap; each ends as a pull request that a person merges.
 - Send false alerts, which can restart a stack on the auto-heal list within the limits of `agent-dispatch`.
 - Use up the plan's usage limits and the daily caps.
 
 It cannot open a shell, choose another command, or reach another machine at home.
-The gate bounds what all its connections run together at 512 tasks.
+Everything its open connections run, a job without `--detach` included, shares a limit of 512 tasks.
+A detached job runs under `agent` instead, where the job limits and daily caps of `agent-dispatch` are the bound.
 
 ## What the role manages
 
@@ -65,9 +66,21 @@ The role manages the system layer: users, sudo rules, SSH, the firewall of the b
 `agent_box_files` in the role's `vars/main.yml` lists those programs; a new one is one more line there.
 What lives in a home stays with its user: Hermes itself, Claude Code, logins, checkouts, credentials and user units.
 
-On the brain, the firewall table applies to `hermes` alone and is loaded by `agent-box-firewall.service`.
+On the brain, the firewall table applies to `hermes` alone: over IPv4 it reaches the internet, its resolvers and the gate, and over IPv6 nothing.
+`agent-box-firewall.service` loads it at every start, and each run of the role loads it again.
+The units of `hermes` wait for it: when the rules do not load, or that unit is stopped, `hermes` does not run.
+Load rules by hand with `systemctl reload agent-box-firewall`, which does not touch `hermes`.
 Debian's `nftables.service` is masked, because each start, stop and reload of it flushes every table.
+The role removes Postfix, whose daemon would connect to port 25 of any address at home that `hermes` names as a recipient.
 On both boxes only root and the group `tailscale` reach the socket of `tailscaled`, which would otherwise dial past that table for any user.
+
+## When the firewall does not load
+
+Root's way in does not depend on `hermes` or its rules: use `pct exec <vmid> -- bash` on the Proxmox host, or SSH as root.
+
+1. `systemctl status agent-box-firewall` and `nft -c -f /etc/nftables.d/agent-box.nft` name the fault.
+2. Correct the inventory and apply the role, which refuses rules that do not parse.
+3. `systemctl start agent-box-firewall`, then `systemctl start user@$(id -u hermes)`.
 
 ## Set it up
 
@@ -96,15 +109,16 @@ On both boxes only root and the group `tailscale` reach the socket of `tailscale
 
 7. Run `make verify TAGS=agent_box`.
    It sends a harmless request through both gates, tries `agent_box_canaries` as `hermes`, lists the `sudo` rules of the users, and looks for credentials on the brain.
+   It fails for as long as a user `agent` or its home is there.
 
 ## Split a box that has both users
 
 The role can run on a brain where `agent` still works: it keeps the rules that let `hermes` call `agent-dispatch` there, and leaves the programs of `agent` alone.
 
 1. Set up the ops box, and stop the timers of `agent` on the brain before those on the ops box start.
-2. Stop `mirror-sync` of `agent` on the brain before its entry gets `agent_box_peer_gate_key`, because that run hands the mirrors to `mirror`.
-3. Point every caller of `agent-dispatch` on the brain at `ops-dispatch`.
-4. Take what you still need out of `/home/agent`, disable every timer and service of `agent` with `systemctl --user disable --now`, then end its session as root:
+2. Stop `mirror-sync.timer` and `mirror-check.timer` of `agent` on the brain before its entry gets `agent_box_peer_gate_key`, because that run hands the mirrors to `mirror`.
+3. Point every caller of `agent-dispatch` on the brain at `ops-dispatch`: scripts, briefs and the unit of `board-dispatch`.
+4. Disable every timer and service of `agent` with `systemctl --user disable --now`, then end its session as root:
 
    ```bash
    loginctl disable-linger agent
@@ -112,7 +126,10 @@ The role can run on a brain where `agent` still works: it keeps the rules that l
    ```
 
 5. Set `agent_box_remove_agent: true` and apply.
-   This deletes `agent`, its home and `agent-dispatch` from the brain for good; it refuses while `agent` has a process or an enabled timer.
+   This removes `agent` and `agent-dispatch` from the brain, moves the home to `/root/agent-home`, and names files of `agent` that lie elsewhere.
+   It refuses while `agent` has a process or an enabled timer, or a file of `hermes` still calls `agent-dispatch` through `sudo`.
+6. Take what you still need out of `/root/agent-home` and delete it by hand, because it holds credentials.
+   `verify` fails until it is gone.
 
 ## Rotate a gate key
 

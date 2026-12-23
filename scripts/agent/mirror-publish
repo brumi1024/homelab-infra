@@ -27,8 +27,13 @@ previous=$(readlink "$root/$repo" 2>/dev/null || true)
 
 if [[ ! -d "$root/$target" ]]; then
     staging=$(mktemp -d "$snapshots/.staging.$repo@XXXXXX")
-    trap 'discard "$staging"' EXIT
-    tar -x -f - --no-same-owner --no-same-permissions -C "$staging"
+    trap 'discard "$staging" "$staging.tar"' EXIT
+    cat > "$staging.tar"
+    # tar takes an archive that was cut between two files for a whole one.
+    (( $(stat -c %s "$staging.tar") >= 1024 && $(tail -c 1024 "$staging.tar" | tr -d '\0' | wc -c) == 0 )) \
+        || { echo "mirror-publish: $repo@${commit:0:12} refused: the archive is cut short" >&2; exit 3; }
+    tar -x -f "$staging.tar" --no-same-owner --no-same-permissions -C "$staging"
+    rm -f "$staging.tar"
     chmod -R u+rwX "$staging"
 
     [[ -z "$(find "$staging" ! -type f ! -type d ! -type l -print -quit)" ]] \

@@ -6,8 +6,10 @@
   failed_when: false
   check_mode: false
 
-- name: Read the firewall table in force
-  ansible.builtin.command: nft list table inet agent_box
+- name: Compare the table in force with what the file loads into an empty network
+  ansible.builtin.shell: >-
+    test "$(nft -s list table inet agent_box)" =
+    "$(unshare -n sh -c 'nft -f /etc/nftables.d/agent-box.nft && nft -s list table inet agent_box')"
   register: agent_box_table
   changed_when: false
   failed_when: false
@@ -21,11 +23,36 @@
 
 - name: Record a firewall that differs from this repository or could be flushed
   ansible.builtin.set_fact:
-    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' has no firewall table, other rules, or an nftables.service that is not masked.'] }}"
+    agent_box_failures: >-
+      {{ agent_box_failures + [inventory_hostname ~ ' has other firewall rules on disk or in force, or an nftables.service that is not masked.'] }}
   when: >-
     agent_box_rules_on_disk.stdout | trim != lookup('ansible.builtin.template', 'agent-box.nft.j2') | trim
     or agent_box_table.rc != 0
     or agent_box_nftables_unit.stdout | trim != 'masked'
+
+- name: Read what the user manager of hermes waits for
+  ansible.builtin.shell: systemctl show "user@$(id -u hermes).service" --property Requires --value  # noqa: command-instead-of-module
+  register: agent_box_manager
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record a hermes that would start without the firewall
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' starts hermes without its firewall when the rules do not load.'] }}"
+  when: "'agent-box-firewall.service' not in agent_box_manager.stdout.split()"
+
+- name: Look for a mail server
+  ansible.builtin.command: ls /usr/sbin/sendmail
+  register: agent_box_mail
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record a mail server
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' has a mail server, which connects home for hermes.'] }}"
+  when: agent_box_mail.rc == 0
 
 # An address that is down refuses everybody, so it proves something only while it answers root.
 - name: Try the addresses at home as root
@@ -85,7 +112,7 @@
 
 - name: Look for credentials of the ops box
   ansible.builtin.command:
-    argv: "{{ ['bash', '-s', '--'] + ([] if agent_box_remove_agent else ['/home/agent']) }}"
+    cmd: bash -s
     stdin: "{{ lookup('ansible.builtin.file', 'find-credentials') }}"
   register: agent_box_credentials
   changed_when: false
@@ -97,14 +124,17 @@
   loop: "{{ agent_box_credentials.stdout_lines }}"
 
 - name: Look for what is left of agent
-  ansible.builtin.command: sh -c 'getent passwd agent; ls -d /home/agent /usr/local/bin/agent-dispatch /usr/local/lib/agent-dispatch 2>/dev/null'
+  ansible.builtin.shell: |
+    id -un agent 2>/dev/null
+    ls -d /home/agent /root/agent-home /usr/local/bin/agent-dispatch /usr/local/lib/agent-dispatch 2>/dev/null
+    find / /tmp -xdev -path /root/agent-home -prune -o -nouser -print 2>/dev/null
   register: agent_box_leftovers
   changed_when: false
   failed_when: false
   check_mode: false
-  when: agent_box_remove_agent
 
 - name: Record what is left of agent
   ansible.builtin.set_fact:
-    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' still has the user agent or its files.'] }}"
-  when: agent_box_remove_agent and agent_box_leftovers.stdout | length > 0
+    agent_box_failures: >-
+      {{ agent_box_failures + [inventory_hostname ~ ' still has the user agent or its files: ' ~ (agent_box_leftovers.stdout_lines | join(', '))] }}
+  when: agent_box_leftovers.stdout | length > 0
