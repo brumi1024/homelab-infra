@@ -19,6 +19,7 @@ help: ## Show this help message
 setup: ## Install Python deps into .venv, Ansible collections and roles, create inventory/hosts.yml if missing
 	@python3 -m venv $(VENV)
 	@$(VENV_BIN)/pip install -q -r requirements.txt
+	@$(VENV_BIN)/pip install -q --require-hashes --only-binary=:all: -r scripts/agent/house-requirements.txt
 	@if [ -d ~/.ansible/collections/ansible_collections/community/general ] && \
 		[ ! -f ~/.ansible/collections/ansible_collections/community/general/MANIFEST.json ]; then \
 		quarantine=~/.local/state/homelab-infra/ansible-quarantine/community-general-$$(date -u +%Y%m%dT%H%M%SZ); \
@@ -58,7 +59,7 @@ agent-test: ## Shellcheck and run the hermetic agent-dispatch and agent box test
 	@shellcheck $(addprefix scripts/agent/,agent-dispatch brain-gate mirror-publish ops-dispatch ops-gate) $(ANSIBLE_DIR)/roles/agent_box/files/find-credentials tests/agent/*.sh
 	@bash tests/agent/dispatch-test.sh
 	@bash tests/agent/ssh-test.sh
-	@python3 -m unittest discover -s tests/agent
+	@$(VENV_BIN)/python3 -m unittest discover -s tests/agent
 
 builder-test: ## Shellcheck the builder's scripts and run the hermetic tests of what accepts its results
 	@shellcheck tests/builder/*.sh $(addprefix $(ANSIBLE_DIR)/roles/,isolated_guest/files/reachable $(addprefix builder/files/,build-job check-isolation finish-job run-job agents/*))

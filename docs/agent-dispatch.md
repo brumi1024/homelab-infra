@@ -5,13 +5,14 @@ The router reaches it through a single sudoers rule, so the wrapper, not either 
 
 ```
 sudo -u agent /usr/local/bin/agent-dispatch <repo> <mode> [--resume <job>] [--detach] < prompt.txt
+sudo -u agent /usr/local/bin/agent-dispatch house analyze [--resume <job>] [--detach] < question.txt
 sudo -u agent /usr/local/bin/agent-dispatch --job|--stop <job>
 ```
 
 A router on another machine calls `ops-dispatch` with the same words; see [agent-boxes.md](agent-boxes.md).
 
 The prompt is read from standard input, so it never shows in the sudo log or the process list.
-A `read` worker gets it below a fixed first line, because Claude Code runs a prompt that starts with `/` as a command of its own.
+A `read` or `analyze` worker gets it below a fixed first line, because Claude Code runs a prompt that starts with `/` as a command of its own.
 `--job` prints a stored result, `status: running` while a detached job is still going, or `failed` when it was interrupted, for example by a reboot.
 `--stop` ends a running `change` job, which then reports `stop_reason: stopped`.
 
@@ -19,6 +20,7 @@ A `read` worker gets it below a fixed first line, because Claude Code runs a pro
 | --- | --- | --- | --- | --- |
 | `read` | `dontAsk` with `read.settings.json` | the main checkout | $1, 15 min | Read-only commands only |
 | `change` | the builder's own | a container without credentials or a way home | $15, 2 h | Build one change, which `build_change.py` checks and opens as a pull request |
+| `analyze`, on `house` only | `dontAsk`, `--restricted` with `analyze.settings.json` | the notes checkout | $2, 15 min | Read the notes and parts of `ha-config`, and compute on Home Assistant's statistics; see [House analysis](#house-analysis) |
 | `diagnose` | `--restricted --tools ""` | an empty directory | $1, 5 min | Nothing: it reads the gathered evidence and returns a root cause and a remedy from a fixed list |
 
 `change` always runs detached, one job at a time and at most eight a day.
@@ -59,11 +61,11 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
 - Web access is off, with one exception: a `read` job on `ha-config` may fetch `www.home-assistant.io` and `contributors.home-assistant.io`.
   Claude Code also allows its built-in set of documentation hosts wherever `WebFetch` exists, so the wrapper removes the tool from `read` jobs on every other repository.
   `read` jobs on any repository can read GitHub release notes with `gh release view` and `gh release list`.
-- At most three `read` and `diagnose` jobs run at once, beside one `change` job.
-  The router's `read` jobs, which are those that arrive through sudo, get two of the three slots and at most sixty starts a day, so they hold up neither an alert nor a timer of the worker user.
+- At most three `read`, `analyze` and `diagnose` jobs run at once, beside one `change` job.
+  The router's `read` and `analyze` jobs, which are those that arrive through sudo, get two of the three slots and at most sixty starts a day, so they hold up neither an alert nor a timer of the worker user.
 - A request that finds no slot or meets a daily cap is refused before the self-test; it leaves no job folder and sends no push.
 - `read` jobs run in the main checkout, which the wrapper fast-forwards first together with `~/projects/agentic-notes`, so the worker reads current code and compares against current notes; a failed pull only leaves a warning in the job's `stderr`.
-- A rule such as `Read(**/.env)` is anchored at the job's working directory, so the profile also denies `.env`, `secrets.yaml` and `settings.local.json` under `~/projects/**`.
+- A rule such as `Read(**/.env)` is anchored at the job's working directory, so the profile also denies `.env`, `secrets.yaml`, `settings.local.json`, keys, tokens, databases and `.git` under `~/projects/**`, and the pages of house jobs under `~/.local/share`.
 - `change` jobs start no worker here: `build_change.py` sends the request to the builder and runs nothing that comes back; [builder.md](builder.md) says what it checks and refuses.
 - The worker answers with `--json-schema` against `result.schema.json`, and the wrapper checks the shape again before printing it.
 
@@ -91,10 +93,88 @@ A command that fails leaves a line in the job's `stderr` and changes neither the
 Home Assistant alerts never get a remedy.
 An empty or missing `autoheal-stacks` file means diagnosis only, everywhere.
 
+## House analysis
+
+`house analyze` answers a question about the house, such as heat demand against outside temperature before and after a change.
+`house` is no repository: the worker starts in `~/projects/agentic-notes`.
+Beside the notes it can read `instances`, `docs` and `tools/hactl/policy` of `~/projects/ha-config`, without `.env`, `secrets.yaml` and the other files that `analyze.settings.json` denies.
+The registries under `state` are left out, because they name devices and people.
+It has Read, Grep and Glob, no shell, no web, no skills and nothing that writes, and four tools of the MCP server `house_data.py`:
+
+| Tool | Does |
+| --- | --- |
+| `list_statistics` | Lists ids with name and unit, filtered by text and unit |
+| `fetch_statistics` | Puts up to 20 ids of a period into a table, by hour, day, week or month |
+| `query` | Runs one `SELECT` over those tables |
+| `render_chart` | Draws a line, bar or scatter chart from one `SELECT` as a page |
+
+What the server enforces, whatever the model asks:
+
+- It reads the address and the token from `house.env` itself, and neither is in the worker's environment, in an answer or in an error.
+- Home Assistant gets `recorder/list_statistic_ids` or `recorder/statistics_during_period`, one per connection, and no other command.
+- Ids whose name suggests where a person is or how they live, such as presence, motion, sleep, health and body values, or a phone, tablet or watch, are neither listed nor fetched, and a request for one is answered like one for an id that does not exist.
+  The temperature and humidity of a presence sensor pass, as `..._presence_sensor_temperature` or `..._presence_sensor_humidity`, unless another word refuses them.
+  That filter goes by words and is best effort: it rather refuses a harmless id, but does not know a sensor with a name that says nothing.
+  `DENY_STATISTICS` adds words of your own, such as names; an id or name that contains one is refused.
+  Case and accents do not count, and a word that leaves fewer than three letters or digits is a setup error.
+- The tables are in the memory of the job.
+  DuckDB runs without files, network and extensions, with its configuration locked, 512 MB of memory and 20 seconds for a query; a query that ignores the interrupt ends the server.
+- A query answers with at most 300 rows and 40 kB.
+- A page is one HTML file with inline SVG, no script and nothing from elsewhere, and every text in it is escaped.
+  Its name is the job id and a number, it has at most 1 MB, and a job makes at most ten.
+
+Consumption comes from the `change` of a statistic, in which Home Assistant has handled the resets of the meter.
+The artifacts of the result are the pages that the server wrote; the wrapper makes that list, and drops whatever the worker names.
+Before the worker starts, the wrapper has the server check `house.env`, and an answer that came without the server is refused; both end with `stop_reason: setup`.
+The push carries the status and the job id alone, so the router reads the answer with `--job`.
+The summary, the query results that the worker read and the stream of the job lie in the job's folder, like those of every job.
+
+### Set it up
+
+1. In Home Assistant, create a user for this without administrator rights, log in as that user, and create a long-lived access token.
+   A token can do what its user can: the server is what limits it to two commands.
+2. As `agent`, create the file and fill it with an editor.
+   The server refuses a file that others can read.
+
+   ```
+   install -m 0600 /dev/null ~/.config/agent-dispatch/house.env
+   ```
+
+   ```
+   HOUSE_HOME_URL=http://homeassistant.example:8123
+   HOUSE_HOME_TOKEN=<token>
+   HOUSE_HOME_TIMEZONE=Europe/Paris
+   REPORTS_URL=https://ops.example.ts.net/house
+   DENY_STATISTICS=<name>,<name>
+   ```
+
+   `HOME` is the name of the instance; another one is three more lines, such as `HOUSE_CABIN_URL`.
+   The time zone is the one that Home Assistant is set to, because its days and months begin there.
+   Without `REPORTS_URL` the result names only the file.
+3. Keep a data catalogue in the notes, under `Estate/`, that says what an id measures and since when it can be trusted; the worker reports any other id as unverified.
+4. Have a job list every statistic, and look through that list for what should not leave the house; add it to `DENY_STATISTICS`.
+   One listing shows at most 300, so ask for it by unit or by a word.
+
+### Serve the pages
+
+Pages and an `index.html` by date lie in `~/.local/share/house-reports`, readable by `agent` alone.
+Each job first deletes the pages that are older than 30 days.
+As root, publish the folder to the tailnet under a path:
+
+```
+tailscale serve --bg --set-path /house /home/agent/.local/share/house-reports
+tailscale serve status
+```
+
+Check that the status says `tailnet only` and names no other path that you did not expect, that no Funnel is on, and that the tailnet policy lets only your own devices reach port 443 of this box, because the brain may not read the pages.
+The pages show when the house uses power, and so when somebody is at home.
+To stop it, run `tailscale serve --https=443 --set-path /house off`.
+
 ## Detached jobs
 
 `--detach` runs the same checks and self-test, records the job, starts it as a transient `systemd-run --user` unit named `agent-dispatch-<job>`, and returns `status: running` at once.
 When the job ends, the wrapper posts the summary, artifacts and job id to ntfy, with a tap opening the pull request, using `NTFY_URL` and `NTFY_TOKEN` from `~/.config/agent-hub/ntfy.env` (mode 0600).
+A `house` job posts only its status and id.
 The token reaches `curl` through a file descriptor, never its arguments, and never enters the worker's environment.
 A detached run needs lingering enabled for the user, so its user manager exists without a login.
 
@@ -142,4 +222,5 @@ Each job keeps its prompt, raw stream and result under `~/.local/state/agent-dis
 
 ## Tests
 
-`make agent-test` (also run by `make maint-test` and so by CI) runs shellcheck and `tests/agent/dispatch-test.sh`, which drives the wrapper against a fake `claude` and never starts a real worker, `tests/agent/test_board_dispatch.py`, which moves cards on a fake board, and the tests of the [gates](agent-boxes.md#tests).
+`make agent-test` (also run by `make maint-test` and so by CI) runs shellcheck and `tests/agent/dispatch-test.sh`, which drives the wrapper against a fake `claude` and never starts a real worker, `tests/agent/test_board_dispatch.py`, which moves cards on a fake board, `tests/agent/test_house_data.py`, which sends hostile and ordinary requests to `house_data.py` beside a fake Home Assistant, and the tests of the [gates](agent-boxes.md#tests).
+It needs the packages that `make setup` installs.

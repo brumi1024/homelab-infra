@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "house-data": {
+      "type": "stdio",
+      "command": "/usr/local/lib/house-data/bin/python",
+      "args": [
+        "-I",
+        "/usr/local/lib/agent-dispatch/house_data.py",
+        "--config",
+        "${HOME}/.config/agent-dispatch/house.env",
+        "--reports",
+        "${HOME}/.local/share/house-reports",
+        "--job",
+        "${HOUSE_JOB}"
+      ],
+      "alwaysLoad": true
+    }
+  }
+}
