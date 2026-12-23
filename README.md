@@ -63,6 +63,7 @@ The ones you will reach for most:
 | `make upgrade` | Upgrade Core, then Periphery. |
 | `make guest` | Create, snapshot, or resize a Proxmox LXC. |
 | `make lint` / `make syntax` | Checks that also run in CI. |
+| `make maint-test` | All hermetic tests of the scripts, which lint and syntax leave out. Parts of it need Linux. |
 | `make run` | Run any playbook directly. |
 
 The `verify` tags are `security`, `tailnet_ports`, `reliability`, `tailscale`, `ssh_access`, `break_glass`, `dns`, `komodo`, `proxmox`, `zfs`, `isolated_guest`, `forgejo_runner`, and `builder`.
