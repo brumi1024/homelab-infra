@@ -57,6 +57,7 @@ maint-test: agent-test builder-test forgejo-runner-test rsync-push-test tailnet-
 agent-test: ## Shellcheck and run the hermetic agent-dispatch tests
 	@shellcheck scripts/agent/agent-dispatch tests/agent/*.sh
 	@bash tests/agent/dispatch-test.sh
+	@python3 -m unittest discover -s tests/agent
 
 builder-test: ## Shellcheck the builder's scripts and run the hermetic tests of what accepts its results
 	@shellcheck $(addprefix $(ANSIBLE_DIR)/roles/,isolated_guest/files/reachable $(addprefix builder/files/,build-job check-isolation finish-job run-job agents/*))

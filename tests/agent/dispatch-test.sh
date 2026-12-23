@@ -370,6 +370,21 @@ mkdir -p "$state/jobs/20260101T000000Z-aaaaaa"
 printf '{"repo":"homelab-infra","mode":"change"}' > "$state/jobs/20260101T000000Z-aaaaaa/request.json"
 out=$(query 20260101T000000Z-aaaaaa)
 expect 'running job query' "$out" '.status == "running" and .repo == "homelab-infra"'
+# A detached job that is minutes old with no result is lost once its unit is gone, and only then.
+printf '{"repo":"homelab-infra","mode":"change","detached":true,"created":"2026-01-01T00:00:00Z"}' \
+    > "$state/jobs/20260101T000000Z-aaaaaa/request.json"
+fake_bin=$tmp_dir/fake-bin
+mkdir "$fake_bin"
+cat > "$fake_bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$FAKE_UNIT_STATE"
+EOF
+chmod 755 "$fake_bin/systemctl"
+for unit_state in active:running deactivating:running :running inactive:failed failed:failed; do
+    out=$(FAKE_UNIT_STATE=${unit_state%:*} PATH="$fake_bin:$PATH" query 20260101T000000Z-aaaaaa)
+    expect "job whose unit is '${unit_state%:*}'" "$out" ".status == \"${unit_state#*:}\""
+done
+expect 'lost job' "$out" '.stop_reason == "error" and .job_id == "20260101T000000Z-aaaaaa"'
 out=$(query 20260101T000000Z-bbbbbb) && fail 'unknown job query accepted'
 expect 'unknown job query' "$out" '.status == "blocked"'
 out=$(query '../x') && fail 'malformed job query accepted'

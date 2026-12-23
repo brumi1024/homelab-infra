@@ -9,7 +9,7 @@ sudo -u agent /usr/local/bin/agent-dispatch --job|--stop <job>
 ```
 
 The prompt is read from standard input, so it never shows in the sudo log or the process list.
-`--job` prints a stored result, or `status: running` while a detached job is still going.
+`--job` prints a stored result, `status: running` while a detached job is still going, or `failed` when it was interrupted, for example by a reboot.
 `--stop` ends a running `change` job, which then reports `stop_reason: stopped`.
 
 | Mode | Permission mode | Works in | Budget, timeout | Can do |
@@ -97,6 +97,33 @@ When the job ends, the wrapper posts the summary, artifacts and job id to ntfy, 
 The token reaches `curl` through a file descriptor, never its arguments, and never enters the worker's environment.
 A detached run needs lingering enabled for the user, so its user manager exists without a login.
 
+## Builds from the board
+
+`scripts/agent/board_dispatch.py` turns cards of the Hermes Kanban board into `change` jobs.
+A timer runs it as the router's user, and each pass does two things:
+
+1. A card whose build has ended goes to Review with the summary and the pull request, or to Blocked with the reason; Hermes puts a card that is blocked a second time in Triage instead.
+2. When no card is building, the oldest card in Ready that is assigned to `builder` starts.
+   Its title, its body and the comments since it was last handed back are the request, and a line `Repo: <repository>` names where.
+
+A card starts when a person has moved it to Ready on the board's page, because only the page records that move as a change of status.
+Each hand-back uses the approval up, so a build that failed waits for the next move.
+A card that a model created in Ready gets a comment and does not start.
+That catches a mistake of a model; it is no lock, because the router's user could also call `agent-dispatch` itself.
+The locks are the builder's isolation, the daily cap and the person who merges.
+
+Moving a card from Review back to Ready continues its pull request; once that is merged or closed, the card is blocked, and the next move starts anew.
+While the builder is busy or the daily cap is reached, a card waits in Ready.
+Keep `kanban.auto_decompose` and `kanban.dispatch_in_gateway` off, so that Hermes neither rewrites a card in Triage nor works on one itself.
+
+Install it as root, and give the router's user a timer for it:
+
+```
+install -o root -g root -m 0755 scripts/agent/board_dispatch.py /usr/local/bin/board-dispatch
+```
+
+`BOARD_DISPATCH_COMMAND` replaces `sudo -n -u agent /usr/local/bin/agent-dispatch` where the dispatcher runs on another host, for example with `ssh`.
+
 ## Result
 
 Standard output is always one JSON object, also on errors:
@@ -117,4 +144,4 @@ Each job keeps its prompt, raw stream and result under `~/.local/state/agent-dis
 
 ## Tests
 
-`make agent-test` (also run by `make maint-test` and so by CI) runs shellcheck and `tests/agent/dispatch-test.sh`, which drives the wrapper against a fake `claude` and never starts a real worker.
+`make agent-test` (also run by `make maint-test` and so by CI) runs shellcheck and `tests/agent/dispatch-test.sh`, which drives the wrapper against a fake `claude` and never starts a real worker, and `tests/agent/test_board_dispatch.py`, which moves cards on a fake board.
