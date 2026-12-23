@@ -65,7 +65,7 @@ The ones you will reach for most:
 | `make lint` / `make syntax` | Checks that also run in CI. |
 | `make run` | Run any playbook directly. |
 
-The `verify` tags are `security`, `reliability`, `tailscale`, `ssh_access`, `break_glass`, `dns`, `komodo`, `proxmox`, `zfs`, `isolated_guest`, and `builder`.
+The `verify` tags are `security`, `tailnet_ports`, `reliability`, `tailscale`, `ssh_access`, `break_glass`, `dns`, `komodo`, `proxmox`, `zfs`, `isolated_guest`, and `builder`.
 
 `verify` is the source of live truth.
 Reach for it before you change anything, and again afterwards to confirm the result.

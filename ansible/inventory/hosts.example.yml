@@ -77,6 +77,13 @@ all:
               homelab_security_forbidden_public_tcp_ports:
                 - 2019   # Caddy admin
               homelab_docker_proxy_firewall_enabled: true
+              # Published ports without a login of their own.
+              homelab_tailnet_only_ports:
+                - port: 4000
+                  sources: ["192.0.2.14"]
+                - port: 5514
+                  protocols: [tcp, udp]
+              homelab_tailnet_only_probe_host: pve-1
               # A reverse proxy container here sees tailnet client addresses.
               homelab_tailscale_forward_snat_managed: true
               homelab_tailscale_forward_snat: false

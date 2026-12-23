@@ -1,0 +1,15 @@
+[Unit]
+Description=Close selected ports to everything but the tailnet
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target docker.service shutdown.target
+Conflicts=shutdown.target
+
+# No ExecStop: stopping the unit leaves the ports closed, and a start replaces the table in one transaction.
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/homelab-tailnet-ports.nft
+
+[Install]
+WantedBy=sysinit.target

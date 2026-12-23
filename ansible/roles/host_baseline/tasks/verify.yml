@@ -145,6 +145,16 @@
       or ('--dport ' ~ homelab_docker_proxy_container_port ~ ' -j DROP') not in host_baseline_verify_docker_proxy_rules.stdout
   tags: security
 
+- name: Verify the tailnet-only ports
+  ansible.builtin.include_tasks:
+    file: verify_tailnet_ports.yml
+    apply:
+      tags: [security, tailnet_ports]
+  when:
+    - inventory_hostname in groups['komodo']
+    - homelab_tailnet_only_ports | length > 0
+  tags: [security, tailnet_ports]
+
 # --- reliability ----------------------------------------------------------
 
 - name: Check Docker service state

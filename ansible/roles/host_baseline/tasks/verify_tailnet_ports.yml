@@ -1,0 +1,79 @@
+---
+- name: Read the loaded tailnet-only port rules
+  ansible.builtin.command: nft list table inet homelab_tailnet_ports
+  register: host_baseline_verify_tailnet_ports
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record tailnet-only port rules that differ from the inventory
+  vars:
+    expected: >-
+      {{
+        lookup('ansible.builtin.template', 'homelab-tailnet-ports.nft.j2').splitlines()
+        | map('trim') | reject('match', '#|$|delete ') | list
+      }}
+  ansible.builtin.set_fact:
+    host_baseline_verify_failures: >-
+      {{ host_baseline_verify_failures + [inventory_hostname ~ ' does not have the tailnet-only port rules of the inventory loaded.'] }}
+  when: host_baseline_verify_tailnet_ports.stdout_lines | map('trim') | reject('equalto', '') | list != expected[1:]
+
+- name: Check that the tailnet-only port rules return at boot  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl is-enabled homelab-tailnet-ports.service
+  register: host_baseline_verify_tailnet_ports_enabled
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record tailnet-only port rules that a reboot would drop
+  ansible.builtin.set_fact:
+    host_baseline_verify_failures: >-
+      {{ host_baseline_verify_failures + [inventory_hostname ~ ' homelab-tailnet-ports.service is not enabled.'] }}
+  when: host_baseline_verify_tailnet_ports_enabled.stdout != 'enabled'
+
+- name: Try the ports from the probe host over the local network
+  when: homelab_tailnet_only_probe_host | length > 0
+  vars:
+    host_baseline_verify_lan_interface: "{{ ansible_facts[ansible_facts.default_ipv4.interface | replace('-', '_')] }}"
+    host_baseline_verify_lan_addresses: >-
+      {{
+        [ansible_facts.default_ipv4.address]
+        + (host_baseline_verify_lan_interface.ipv6 | default([]) | selectattr('scope', 'equalto', 'global') | map(attribute='address') | list)
+      }}
+    host_baseline_verify_tailnet_tcp_ports: >-
+      {{
+        (homelab_tailnet_only_ports | rejectattr('protocols', 'defined') | map(attribute='port') | list)
+        + (homelab_tailnet_only_ports | selectattr('protocols', 'defined') | selectattr('protocols', 'contains', 'tcp') | map(attribute='port') | list)
+      }}
+  block:
+    # A refusal proves something only from a host that reaches the same address on another port.
+    - name: Try SSH and the tailnet-only ports
+      ansible.builtin.wait_for:
+        host: "{{ item.0 }}"
+        port: "{{ item.1 }}"
+        connect_timeout: 3
+        timeout: 3
+      delegate_to: "{{ homelab_tailnet_only_probe_host }}"
+      register: host_baseline_verify_tailnet_probe
+      loop: "{{ host_baseline_verify_lan_addresses | product([ansible_port | default(22)] + host_baseline_verify_tailnet_tcp_ports) | list }}"
+      loop_control:
+        label: "{{ item.0 }} {{ item.1 }}"
+      failed_when: false
+
+    - name: Record ports that answer the local network and addresses that prove nothing
+      vars:
+        control: "{{ item.item.1 | int == ansible_port | default(22) | int }}"
+        answers: "{{ item.state | default('') == 'started' }}"
+      ansible.builtin.set_fact:
+        host_baseline_verify_failures: >-
+          {{
+            host_baseline_verify_failures
+            + [inventory_hostname ~ ' port ' ~ item.item.1
+               ~ (' does not answer ' if control else ' answers ')
+               ~ homelab_tailnet_only_probe_host ~ ' over the local network at ' ~ item.item.0
+               ~ (', so that address proves nothing.' if control else '.')]
+          }}
+      loop: "{{ host_baseline_verify_tailnet_probe.results }}"
+      loop_control:
+        label: "{{ item.item.0 }} {{ item.item.1 }}"
+      when: control != answers

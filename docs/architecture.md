@@ -97,6 +97,23 @@ Pool import and export stay a supervised, live step outside this role: `zfs_host
 - **Version coupling.** `komodo_periphery_version: "core"` follows the version Core reports, so a Core bump plus `make upgrade` keeps the fleet aligned.
 - **Compose project name.** Stacks are named by `komodo_compose_project_name`, so manual `docker compose` calls need `-p` and `--env-file compose.env` to find them.
 
+## Tailnet-only ports
+
+Docker publishes a port on every address of the host and forwards it before the `INPUT` chain, so a published port answers the whole local network.
+`homelab_tailnet_only_ports` closes the listed ports to everything but the tailnet interface, the host itself and the `sources` of each entry.
+
+- **The published port is what counts.** The rules sit in an nftables table of their own, in `prerouting` ahead of Docker's DNAT, so an entry names the port on the host and not the one in the container.
+- **IPv6 is covered.** Without an IPv6 container network, `docker-proxy` accepts IPv6 connections itself, and those never pass `DOCKER-USER`.
+- **Containers are outside.** A container that calls the host's address is refused like any other machine; traffic inside a Docker network is untouched.
+- **The table only drops.** It opens nothing that another firewall closes, and the Docker proxy rules in `DOCKER-USER` keep working beside it.
+- **It is there before Docker.** The unit loads ahead of the network and `docker.service`, a Docker restart does not touch the table, and an invalid list never replaces a loaded one.
+  If loading fails at boot the ports are open, the unit is failed, and `verify` reports both.
+- **A source is an address, not a proof.** Another machine on the network can take it, so keep a login on what `sources` opens.
+
+`make baseline TAGS=tailnet_ports` applies it alone.
+`make verify TAGS=tailnet_ports` compares the loaded table with the inventory and, with `homelab_tailnet_only_probe_host` set, tries every TCP port from that host over the local network.
+Emptying the list removes the table at the next apply.
+
 ## File serving
 
 `file_server` targets an unprivileged Debian LXC that replaces a general-purpose NAS VM's SMB shares.

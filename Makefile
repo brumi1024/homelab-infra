@@ -1,4 +1,4 @@
-.PHONY: help setup known-hosts lint syntax maint-test agent-test builder-test rsync-push-test undo-test ping verify bootstrap baseline upgrade guest periphery-uninstall run
+.PHONY: help setup known-hosts lint syntax maint-test agent-test builder-test rsync-push-test tailnet-ports-test undo-test ping verify bootstrap baseline upgrade guest periphery-uninstall run
 
 ANSIBLE_DIR := ansible
 INVENTORY := inventory/hosts.yml
@@ -48,7 +48,7 @@ syntax: ## Syntax-check every playbook against hosts.example.yml
 		$(VENV_BIN)/ansible-playbook -i inventory/hosts.example.yml "$$playbook" --syntax-check || exit 1; \
 	done
 
-maint-test: agent-test builder-test rsync-push-test undo-test ## Shellcheck and run the hermetic scheduled-maintenance, agent-dispatch, builder, rsync push notification and Renovate undo tests
+maint-test: agent-test builder-test rsync-push-test tailnet-ports-test undo-test ## Shellcheck and run the hermetic scheduled-maintenance, agent-dispatch, builder, rsync push notification, tailnet-only port and Renovate undo tests
 	@shellcheck scripts/maint/*.sh tests/maint/*.sh
 	@bash tests/maint/run-test.sh
 	@bash tests/maint/interpret-test.sh
@@ -66,13 +66,17 @@ rsync-push-test: ## Shellcheck and run the hermetic rsync push failure notificat
 	@shellcheck tests/rsync_push/*.sh
 	@bash tests/rsync_push/notify-test.sh
 
+tailnet-ports-test: ## Shellcheck and run the tailnet-only port test, which needs Linux, nft and sudo for its packets
+	@shellcheck tests/host_baseline/*.sh
+	@bash tests/host_baseline/tailnet-ports-test.sh
+
 undo-test: ## Run the hermetic Renovate undo tests
 	@python3 -m unittest discover -s tests/undo
 
 ping: ## Check connectivity to all hosts
 	@cd ansible && $(VENV_BIN)/ansible all $(ANSIBLE_OPTS) $(EXTRA_VARS) -m ping
 
-verify: ## Run every read-only check (TAGS=security|reliability|tailscale|ssh_access|break_glass|dns|komodo|proxmox|zfs|isolated_guest|builder, LIMIT=host)
+verify: ## Run every read-only check (TAGS=security|tailnet_ports|reliability|tailscale|ssh_access|break_glass|dns|komodo|proxmox|zfs|isolated_guest|builder, LIMIT=host)
 	@cd ansible && $(VENV_BIN)/ansible-playbook $(ANSIBLE_OPTS) $(EXTRA_VARS) $(LIMIT_OPTS) $(TAGS_OPTS) playbooks/verify.yml
 
 bootstrap: ## Install Docker, Core, auth, Periphery, and GitOps. APPLY=1 to mutate, otherwise --check --diff
