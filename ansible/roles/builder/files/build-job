@@ -42,18 +42,20 @@ case "$action" in
         find "$jobs_dir" -mindepth 1 -maxdepth 1 -mmin "+$keep_minutes" -exec rm -rf {} +
         install -d -o root -g builder -m 0750 "$dir" "$dir/in"
         install -d -o builder -g builder -m 0700 "$dir/work" "$dir/out"
+        install -d -o root -g root -m 0700 "$dir/state"
         tar -x -C "$dir/in" --no-same-owner --no-same-permissions request.json prompt.md repo.bundle
         chgrp builder "$dir"/in/*
+        chmod 0640 "$dir"/in/*
         systemctl start "$unit" 9>&- 2>/dev/null \
-            || die "the job did not start: $(jq -r '.detail' "$dir/state.json" 2>/dev/null || printf 'no reason recorded')"
+            || die "the job did not start: $(jq -r '.detail' "$dir/state/state.json" 2>/dev/null || printf 'no reason recorded')"
         ;;
     status)
         [[ -d "$dir" ]] || die 'unknown job' 2
         # Asked in this order, because the state is written just before the unit goes away.
         state=lost
         ! is_running "$unit" || state=running
-        if [[ -r "$dir/state.json" ]]; then
-            cat "$dir/state.json"
+        if [[ -r "$dir/state/state.json" ]]; then
+            cat "$dir/state/state.json"
         else
             printf '{"state": "%s"}\n' "$state"
         fi
