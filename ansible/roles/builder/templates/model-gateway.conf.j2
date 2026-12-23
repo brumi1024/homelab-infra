@@ -1,4 +1,4 @@
-# Passes the builder's model requests on with the key added, so no process of a build ever holds it.
+# Managed by Ansible (builder): passes model requests on with the credential added, so no process of a build ever holds it.
 daemon off;
 user www-data;
 worker_processes 1;
@@ -18,8 +18,19 @@ http {
     uwsgi_temp_path /run/model-gateway/uwsgi;
     scgi_temp_path /run/model-gateway/scgi;
 
+    proxy_ssl_server_name on;
+    proxy_ssl_verify on;
+    proxy_ssl_verify_depth 4;
+    proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 15m;
+    proxy_send_timeout 15m;
+
+{% for lane in builder_lanes %}
     server {
-        listen 127.0.0.1:8400;
+        listen 127.0.0.1:{{ builder_lane_ports[lane] }};
 
         location / {
             return 404;
@@ -27,19 +38,10 @@ http {
 
         location ~ ^/v1/messages(/count_tokens)?$ {
             proxy_pass https://api.anthropic.com;
-            proxy_ssl_server_name on;
-            proxy_ssl_verify on;
-            proxy_ssl_verify_depth 4;
-            proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
-            proxy_http_version 1.1;
             proxy_set_header Host api.anthropic.com;
             proxy_set_header Connection "";
-            proxy_set_header Authorization "";
-            include /etc/builder/model-key.conf;
-            proxy_buffering off;
-            proxy_request_buffering off;
-            proxy_read_timeout 15m;
-            proxy_send_timeout 15m;
+            include /etc/builder/{{ lane }}.conf;
         }
     }
+{% endfor %}
 }

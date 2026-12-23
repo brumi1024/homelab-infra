@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs Claude Code on the checked-out branch: claude <prompt> <instructions> <schema> <answer> <log>.
 # Exits 0 with the structured answer, or non-zero with {"stop_reason", "summary"} in its place.
+# When the first of BUILD_LANES refuses to go on, the same session continues on the next.
 
 set -Eeuo pipefail
 
@@ -11,35 +12,77 @@ stop() {
     exit 1
 }
 
-# The gateway swaps the placeholder for the real key; Claude Code only needs to find one.
-export ANTHROPIC_BASE_URL=http://127.0.0.1:8400 ANTHROPIC_API_KEY=added-by-the-model-gateway
+# The gateway swaps the placeholder for the real credential; Claude Code only needs to find one.
+use_lane() {
+    unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
+    case "$1" in
+        plan) export ANTHROPIC_BASE_URL=http://127.0.0.1:8400 CLAUDE_CODE_OAUTH_TOKEN=added-by-the-model-gateway ;;
+        api) export ANTHROPIC_BASE_URL=http://127.0.0.1:8401 ANTHROPIC_API_KEY=added-by-the-model-gateway ;;
+        *) stop setup "no such lane: $1" ;;
+    esac
+}
+
+run_claude() {
+    claude -p \
+        --model "$BUILD_MODEL" \
+        --permission-mode auto \
+        --permission-prompts none \
+        --settings /usr/local/lib/builder/claude.settings.json \
+        --strict-mcp-config --mcp-config '{"mcpServers": {}}' \
+        --output-format stream-json --verbose \
+        --json-schema "$(jq -c 'del(."$schema", .title)' "$schema")" \
+        --max-budget-usd "$budget" \
+        --max-turns "$BUILD_MAX_TURNS" \
+        --append-system-prompt-file "$instructions" \
+        "$@"
+}
+
+# The spent plan, a revoked token or an empty account, which another lane does not share.
+is_refused() {
+    jq -e '.is_error == true and (.api_error_status | IN(401, 402, 403, 429))' <<<"$1" >/dev/null
+}
+
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 
-rc=0
-claude -p \
-    --model "$BUILD_MODEL" \
-    --permission-mode auto \
-    --permission-prompts none \
-    --settings /usr/local/lib/builder/claude.settings.json \
-    --strict-mcp-config --mcp-config '{"mcpServers": {}}' \
-    --output-format stream-json --verbose \
-    --json-schema "$(jq -c 'del(."$schema", .title)' "$schema")" \
-    --max-budget-usd "$BUILD_BUDGET_USD" \
-    --max-turns "$BUILD_MAX_TURNS" \
-    --append-system-prompt-file "$instructions" \
-    < "$prompt" > "$log" 2>&1 || rc=$?
+read -ra lanes <<<"$BUILD_LANES"
+(( ${#lanes[@]} > 0 )) || stop setup 'no model credential is installed'
+budget=$BUILD_BUDGET_USD
+spent=0
+session=
+switched=
+: > "$log"
+for lane in "${lanes[@]}"; do
+    use_lane "$lane"
+    from=$(( $(wc -c < "$log") + 1 ))
+    rc=0
+    if [[ -z "$session" ]]; then
+        run_claude < "$prompt" >> "$log" 2>&1 || rc=$?
+    else
+        run_claude --resume "$session" <<<'You were cut off by a limit of the model service. Go on where you stopped.' >> "$log" 2>&1 || rc=$?
+    fi
+    result=$(tail -c "+$from" "$log" | jq -cR 'fromjson? | select(.type? == "result")' | tail -n 1)
+    # Auto mode refuses every action when the model service does not run its safety check.
+    [[ -z "$(tail -c "+$from" "$log" | jq -R 'fromjson? | select(.decision_reason_code? == "auto_mode_no_check_in_session")')" ]] \
+        || stop no_safety_check "the model service did not run auto mode's safety check, so the agent could do nothing"
+    [[ -n "$result" ]] || stop no_output "the agent ended without a result (exit $rc): $(tail -n 3 "$log" | cut -c1-500)"
 
-# Auto mode refuses every action when the model service does not run its safety check.
-[[ -z "$(jq -R 'fromjson? | select(.decision_reason_code? == "auto_mode_no_check_in_session")' "$log")" ]] \
-    || stop no_safety_check "the model service did not run auto mode's safety check, so the agent could do nothing"
+    # The total of a resumed session includes what it cost before.
+    spent=$(jq --argjson before "$spent" '[$before, .total_cost_usd // 0] | max' <<<"$result")
+    is_refused "$result" || break
+    session=$(jq -r '.session_id // empty' <<<"$result")
+    reason=$(jq -r '.result // "no reason given"' <<<"$result" | tr '\n' ' ' | cut -c1-200 | sed 's/ *$//')
+    switched+="The $lane lane refused to go on: $reason"$'\n'
+    budget=$(jq -n --argjson all "$BUILD_BUDGET_USD" --argjson spent "$spent" '[$all - $spent, 0.01] | max')
+done
 
-result=$(jq -cR 'fromjson? | select(.type? == "result")' "$log" | tail -n 1)
-[[ -n "$result" ]] || stop no_output "the agent ended without a result (exit $rc): $(tail -n 3 "$log" | cut -c1-500)"
-case "$(jq -r '.subtype // ""' <<<"$result")" in
+is_refused "$result" && stop refused_by_model "every lane refused to go on. $switched"
+case "$(jq -r 'if .is_error == true and .subtype == "success" then "api_error" else .subtype // "" end' <<<"$result")" in
     success) ;;
     error_max_budget_usd) stop budget "the agent used up its budget of $BUILD_BUDGET_USD USD" ;;
     error_max_turns) stop max_turns 'the agent reached its limit of turns' ;;
     *) stop error "the agent failed: $(jq -r '.result // .subtype // "no reason given"' <<<"$result" | cut -c1-500)" ;;
 esac
 jq -e '.structured_output | type == "object"' <<<"$result" >/dev/null || stop invalid_output 'the agent gave no structured answer'
-jq '.structured_output + {cost_usd: (.total_cost_usd // null)}' <<<"$result" > "$answer"
+jq --argjson spent "$spent" --arg switched "$switched" \
+    '.structured_output + {cost_usd: $spent} | if $switched == "" then . else .summary += "\n" + ($switched | rtrimstr("\n")) end' \
+    <<<"$result" > "$answer"

@@ -21,12 +21,29 @@ The builder's own commits stay behind, so no author, message or hook of theirs r
 - **Network.** The Proxmox firewall lets the container reach the internet and its resolvers, and rejects every private, tailnet and multicast address and all of IPv6.
   The `isolated_guest` role writes those rules on the Proxmox host, so root inside the container cannot lift them.
 - **No way in.** Nothing listens beyond the loopback interface: the role masks SSH and the packaged web server, and `pct exec` from the Proxmox host is the only entrance.
-- **No credential for a job.** The model key belongs to root and is read by `model-gateway`, a local proxy that adds it to requests for the Messages API alone.
+- **No credential for a job.** The model credentials belong to root and are read by `model-gateway`, a local proxy that adds them to requests for the Messages API alone.
   The agent and everything it starts see a placeholder.
 - **Nothing left for the next job.** A job runs as the `builder` user, sees only its own directory and starts with an empty home and no shared cache, and its working copy is deleted when it ends.
 - **A check before every job.** `check-isolation` tries the addresses in `builder_must_not_reach`; when one answers, or the internet does not, the job does not start.
-- **Limits.** One job at a time, two hours, 15 USD and 300 turns per job, and 90 percent of the container's memory.
-  A spending limit on the key's workspace is the backstop.
+- **Limits.** One job at a time, two hours and 15 USD per job, 300 turns per lane, and 90 percent of the container's memory.
+  The agent keeps the budget itself, so code that a build runs could spend past it through `model-gateway` for as long as the job lasts.
+  The backstop is a spending limit on the API key's workspace, and on a plan its own usage limits.
+
+## What pays for a build
+
+The builder has two lanes, each with a credential and a port of `model-gateway` of its own:
+
+| Lane | Credential | Paid by |
+| --- | --- | --- |
+| `plan` | a token from `claude setup-token` | the limits of a Claude plan, which your own sessions share |
+| `api` | an API key | the account of that key |
+
+With both, a build starts on `plan`.
+When the service refuses it because the limit is reached or the token is no longer valid, the same session goes on with `api`, in the same working copy and within the same budget, and the summary says so.
+With one, a refusal ends the job with `stop_reason: refused_by_model`.
+Turn usage credits off on the plan: with them on, a spent plan is billed further and never refuses.
+
+Both lanes call Anthropic, so neither helps while the service itself is down.
 
 ## What is refused before anything is pushed
 
@@ -53,7 +70,7 @@ CI runs the same unread code, so a self-hosted runner needs the same lock; see [
 1. Create an unprivileged Debian container with a static address, as in [guests.md](guests.md#create); 4 cores, 8 GiB of memory and 32 GiB of disk carry a repository with browser tests.
    Give it no Tailscale, and leave it out of the backup, because it holds nothing worth keeping.
 2. Close it off with `isolated_guest`, as in [guests.md](guests.md#close-a-guest-off), and add it to the `builders` group as in `hosts.example.yml`.
-3. Create the model key item from [1password.md](1password.md#builder-model-key-or-builder_model_key_item) and name it in `builder_model_key_item`.
+3. Create the items for one or both lanes from [1password.md](1password.md#builder-credentials-builder_plan_token_item-and-builder_api_key_item) and name them in `builder_plan_token_item` and `builder_api_key_item`.
 4. Apply the role, then check it:
 
    ```bash
@@ -83,11 +100,11 @@ Protect `main` on both, so that neither path can end there.
 
 `builder_agent` names a script in `roles/builder/files/agents/`.
 It is called with five paths - the request, the standing instructions, the answer's schema, the answer and the log - in the checked-out copy, and exits 0 once it has written an answer that fits the schema.
-Another vendor's agent needs a script of its own, a location in `model-gateway.conf` for its API, and its key there.
+Another vendor's agent needs a script of its own, and a lane in `vars/main.yml` and `model-gateway.conf.j2` for its API and key.
 
 `claude` runs Claude Code in auto mode, whose safety check happens in the Messages API.
 If the service ever answers without that check, every action is refused and the job ends with `stop_reason: no_safety_check`.
 
 ## Tests
 
-`make builder-test` (also run by `make maint-test` and so by CI) runs shellcheck on the builder's scripts and `tests/builder`, which gives `build_change.py` hostile and broken results from a fake builder.
+`make builder-test` (also run by `make maint-test` and so by CI) runs shellcheck on the builder's scripts and `tests/builder`, which gives `build_change.py` hostile and broken results from a fake builder and drives the agent script through both lanes with a fake `claude`.

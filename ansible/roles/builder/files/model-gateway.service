@@ -1,5 +1,5 @@
 [Unit]
-Description=Adds the model key to the builder's requests
+Description=Adds the model credential to the builder's requests
 StopWhenUnneeded=yes
 
 [Service]
