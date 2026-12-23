@@ -162,9 +162,19 @@ if [[ -n "$query_job" ]]; then
         cat "$stored/result.json"
         exit 0
     fi
-    jq -c --arg job "$query_job" '{status: "running", summary: "job \($job) is still running", artifacts: [], approval: null,
-        followups: [], job_id: $job, session_id: null, repo: .repo, mode: .mode, cost_usd: null, duration_ms: null,
-        stop_reason: null}' "$stored/request.json"
+    # A reboot or a kill ends the unit without a result; the first minute belongs to the start.
+    lost=false
+    if jq -e '.detached and (.created | fromdateiso8601) < now - 60' "$stored/request.json" >/dev/null 2>&1; then
+        unit_state=$(XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user show --property ActiveState --value \
+            "agent-dispatch-$query_job.service" 2>/dev/null || true)
+        [[ "$unit_state" != inactive && "$unit_state" != failed ]] || lost=true
+        # It may have ended between the two looks.
+        [[ ! -r "$stored/result.json" ]] || { cat "$stored/result.json"; exit 0; }
+    fi
+    jq -c --arg job "$query_job" --argjson lost "$lost" '{status: (if $lost then "failed" else "running" end),
+        summary: "job \($job) \(if $lost then "was interrupted and left no result" else "is still running" end)",
+        artifacts: [], approval: null, followups: [], job_id: $job, session_id: null, repo: .repo, mode: .mode,
+        cost_usd: null, duration_ms: null, stop_reason: (if $lost then "error" else null end)}' "$stored/request.json"
     exit 0
 fi
 

@@ -339,17 +339,18 @@ class Remote:
     def fetch_head(self, repo: Git, delivery: dict[str, str]) -> str:
         """The current commit of an open pull request, with whatever a person has pushed to it since."""
         url = delivery["url"]
-        head = f"refs/heads/{delivery['branch']}" if self.github else f"refs/pull/{url.rsplit('/', 1)[1]}/head"
-        repo("fetch", "--quiet", "origin", head)
-        commit = repo.text("rev-parse", "FETCH_HEAD")
+        gone = Stop("usage", f"{url} is no longer open; ask for a new change instead", "blocked")
+        # Asked before the fetch, because a merge may have deleted the branch.
         if self.github:
             state = subprocess.run(["gh", "pr", "view", url, "--json", "state", "--jq", ".state"], capture_output=True,
                                    timeout=120, check=True).stdout.strip()
-            closed = state != b"OPEN"
-        else:
-            closed = repo.text("merge-base", commit, "refs/remotes/origin/main") == commit
-        if closed:
-            raise Stop("usage", f"{url} is no longer open; ask for a new change instead", "blocked")
+            if state != b"OPEN":
+                raise gone
+        head = f"refs/heads/{delivery['branch']}" if self.github else f"refs/pull/{url.rsplit('/', 1)[1]}/head"
+        repo("fetch", "--quiet", "origin", head)
+        commit = repo.text("rev-parse", "FETCH_HEAD")
+        if not self.github and repo.text("merge-base", commit, "refs/remotes/origin/main") == commit:
+            raise gone
         return commit
 
     def deliver(self, scratch: Git, commit: str, branch: str, title: str, body: str, url: str | None) -> str:

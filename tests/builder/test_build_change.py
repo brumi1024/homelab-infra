@@ -466,6 +466,7 @@ class GitHub(Case):
             self.assertIn("continues an open pull request", parcel.extractfile("prompt.md").read().decode())
 
         (self.world.fake / "gh-state").write_text("MERGED\n")
+        self.world.git("update-ref", "-d", f"refs/heads/{branch}", cwd=self.world.origin)
         result = self.world.run(job=NEXT_JOB, resume=JOB)
         self.assertEqual((result["status"], result["stop_reason"]), ("blocked", "usage"))
 
