@@ -13,7 +13,6 @@ import io
 import json
 import math
 import os
-import posixpath
 import re
 import subprocess
 import sys
@@ -39,6 +38,8 @@ MAX_PICTURE = 4 * 1024 * 1024
 MAX_FILES = 200
 MAX_FILE = 2 * 1024 * 1024
 MAX_CHANGE = 20 * 1024 * 1024
+# A few bytes of a binary patch can unpack into gigabytes, so Git applies it with 2 GiB of memory and 32 MiB per file.
+LIMITED = ("prlimit", "--as=2147483648", "--fsize=33554432") if sys.platform == "linux" else ()
 # Forgejo takes the description as one push option, which Git limits to 64 KiB after base64.
 MAX_BODY = 40_000
 PNG = b"\x89PNG\r\n\x1a\n"
@@ -155,8 +156,9 @@ class Git:
     def __init__(self, directory: Path):
         self.directory = directory
 
-    def __call__(self, *words: str, stdin: bytes = b"", env: dict[str, str] | None = None, stderr: bool = False) -> bytes:
-        done = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", *words],
+    def __call__(self, *words: str, stdin: bytes = b"", env: dict[str, str] | None = None, stderr: bool = False,
+                 under: tuple[str, ...] = ()) -> bytes:
+        done = subprocess.run([*under, "git", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", *words],
                               cwd=self.directory, input=stdin, capture_output=True, env={**os.environ, **(env or {})},
                               timeout=600, check=True)
         return done.stderr if stderr else done.stdout
@@ -221,6 +223,11 @@ def inert(markdown: str) -> str:
     return re.sub(r"<(?=[A-Za-z/!?])", "<\u200b", markdown).replace("![", "!\u200b[")
 
 
+def code(text: str) -> str:
+    """Text in code marks, which it cannot end."""
+    return "`" + text.replace("`", "'") + "`"
+
+
 @dataclass
 class Change:
     tree: str
@@ -232,6 +239,18 @@ def refuse(place: str, reason: str) -> Stop:
     return Stop("refused", f"the change was built but not published: {one_line(place, 200)} {reason}")
 
 
+def too_many(files: int) -> Stop:
+    return refuse(f"{files} files", f"are more than the {MAX_FILES} one review can take; ask for less at a time")
+
+
+def stays_inside(path: str, target: str) -> bool:
+    """Whether a link climbs only at its start and not past the top, so no other link on its way can lead it out."""
+    parts = target.split("/")
+    climb = next((place for place, part in enumerate(parts) if part != ".."), len(parts))
+    down = {part.lower() for part in parts[climb:]}
+    return target.isprintable() and parts[0] != "" and climb <= path.count("/") and not down & {"..", ".git"}
+
+
 def reason_of(error: subprocess.SubprocessError) -> str:
     if isinstance(error, subprocess.TimeoutExpired):
         return f"{error.cmd[0]} took too long"
@@ -239,10 +258,14 @@ def reason_of(error: subprocess.SubprocessError) -> str:
 
 
 def apply_patch(scratch: Git, start: str, patch: bytes) -> str:
+    # Counted before anything is unpacked, because each of these can fill the limits below.
+    files = len(re.findall(rb"^diff --git ", patch, re.MULTILINE))
+    if files > MAX_FILES:
+        raise too_many(files)
     index = {"GIT_INDEX_FILE": str(scratch.directory / "change.index")}
     scratch("read-tree", start, env=index)
     try:
-        scratch("apply", "--cached", "--whitespace=nowarn", "-", stdin=patch, env=index)
+        scratch("apply", "--cached", "--whitespace=nowarn", "-", stdin=patch, env=index, under=LIMITED)
         return scratch.text("write-tree", env=index)
     except subprocess.CalledProcessError as error:
         raise Stop("invalid_output", f"the builder's patch does not apply: {reason_of(error)}") from error
@@ -252,7 +275,7 @@ def check_tree(scratch: Git, start: str, tree: str) -> Change:
     fields = scratch("diff-tree", "-r", "-z", "--raw", "--no-renames", start, tree).decode(errors="surrogateescape").split("\0")
     entries = [(meta.split()[1], meta.split()[3], path) for meta, path in zip(fields[::2], fields[1::2], strict=False)]
     if len(entries) > MAX_FILES:
-        raise refuse(f"{len(entries)} files", f"are more than the {MAX_FILES} one review can take; ask for less at a time")
+        raise too_many(len(entries))
     change, total = Change(tree), 0
     for mode, blob, path in entries:
         parts = path.lower().split("/")
@@ -267,14 +290,15 @@ def check_tree(scratch: Git, start: str, tree: str) -> Change:
             total += size
             if size > MAX_FILE or total > MAX_CHANGE:
                 raise refuse(path, "makes the change too large")
-        if mode == "120000":
-            target = scratch("cat-file", "blob", blob).decode(errors="replace")
-            inside = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
-            if target.startswith("/") or inside.split("/")[0] in ("..", ".git"):
-                raise refuse(path, "is a link that leaves the repository")
         change.paths.append(path)
         if READ_FIRST.search(path):
             change.read_first.append(path)
+    # Every link of the tree, because a change next to an old one can alter where that leads.
+    for entry in scratch("ls-tree", "-r", "-z", tree).decode(errors="surrogateescape").split("\0"):
+        if entry.startswith("120000 "):
+            meta, path = entry.split("\t", 1)
+            if not stays_inside(path, scratch("cat-file", "blob", meta.split()[2]).decode(errors="surrogateescape")):
+                raise refuse(path, "is a link that could lead out of the repository")
     return change
 
 
@@ -361,13 +385,13 @@ class Remote:
 
 def write_body(answer: Answer, change: Change, pictures: list[str], job: str) -> str:
     sections = {
-        "Read these first": [f"- `{path}` steers an agent, runs by itself or hides part of a diff" for path in change.read_first],
+        "Read these first": [f"- {code(path)} steers an agent, runs by itself or hides part of a diff" for path in change.read_first],
         "Pictures": pictures,
-        "Checks the builder ran": [f"- `{command}`: {inert(outcome)}" for command, outcome in answer.checks],
+        "Checks the builder ran": [f"- {code(command)}: {inert(outcome)}" for command, outcome in answer.checks],
         "To check on the live system after merging": [f"- [ ] {inert(line)}" for line in answer.check_live],
         "Undo": [inert(answer.undo)] if answer.undo else [],
         "Left for later": [f"- {inert(line)}" for line in answer.followups],
-        "Changed by the builder but not committed": [f"- `{path}`" for path in answer.uncommitted],
+        "Changed by the builder but not committed": [f"- {code(path)}" for path in answer.uncommitted],
     }
     text = inert(answer.description or answer.summary)
     for title, lines in sections.items():

@@ -20,7 +20,7 @@ ExecStopPost=+/usr/local/lib/builder/finish-job %i
 RuntimeMaxSec={{ builder_job_timeout }}
 TimeoutStopSec=30
 
-# A job writes to its own directory and nowhere else, so nothing it does reaches the next one.
+# A job sees and writes its own directory alone, so nothing passes from one job to the next.
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 RestrictSUIDSGID=yes
@@ -28,7 +28,9 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 RemoveIPC=yes
-ReadWritePaths=/var/lib/builder/%i/work /var/lib/builder/%i/out
+TemporaryFileSystem=/var/lib/builder:ro
+BindReadOnlyPaths=/var/lib/builder/%i
+BindPaths=/var/lib/builder/%i/work /var/lib/builder/%i/out
 InaccessiblePaths=/etc/builder
 
 # A build that outgrows its memory loses one process, not the container.

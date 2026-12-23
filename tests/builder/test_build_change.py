@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -175,6 +176,12 @@ class Case(unittest.TestCase):
         self.enterContext(mock.patch.object(bc, "POLL_SECONDS", 0))
         self.main = self.world.git("rev-parse", "main", cwd=self.world.origin)
 
+    def link(self, path, target):
+        """Stage a link, also one that this file system would not take."""
+        text = self.world.root / "target"
+        text.write_text(target)
+        self.world.git("update-index", "--add", "--cacheinfo", f"120000,{self.world.git('hash-object', '-w', str(text))},{path}")
+
     def assert_refused(self, words, reason="refused"):
         before = self.world.refs()
         result = self.world.run()
@@ -244,6 +251,16 @@ class GitHub(Case):
             self.assertNotIn(part, body)
         self.assertEqual(self.world.recorded("gh-create")[9], "Greet @\u200bsomeone")
 
+    def test_names_and_commands_stay_inside_their_code_marks(self):
+        self.world.write({"docs/`x`/AGENTS.md": "Rules.\n"})
+        self.world.hand_over(self.world.patch(), checks=[{"command": "true` ![x](http://192.0.2.1/off) `", "outcome": "fine"}],
+                             uncommitted=["a`<img src=http://192.0.2.1/off>`"])
+        self.world.run()
+        body = (self.world.fake / "gh-body").read_text()
+        for line in ("- `docs/'x'/AGENTS.md` steers an agent", "- `true' ![x](http://192.0.2.1/off) '`: fine",
+                     "- `a'<img src=http://192.0.2.1/off>'`"):
+            self.assertIn(line, body)
+
     def test_files_that_act_on_their_own_are_named_first(self):
         self.world.write({"AGENTS.md": "New rules.\n", ".claude/settings.json": "{}\n", "docs/.gitattributes": "* -diff\n"})
         self.world.hand_over(self.world.patch())
@@ -265,13 +282,22 @@ class GitHub(Case):
         self.assert_refused("belongs to CI")
 
     def test_links_out_of_the_repository_are_refused(self):
-        for target in ("/etc/passwd", "../../outside", "../.git/config"):
+        # The third climbs out through another link, which its text alone does not show.
+        for target in ("/etc/passwd", "../../outside", "top/../outside", "../.git/config", "../.GIT/config", "../..\0/x", ""):
             with self.subTest(target):
                 self.world.git("reset", "-q", "--hard")
-                (self.world.copy / "app/link").symlink_to(target)
-                self.world.git("add", "-A")
+                self.link("app/top", "..")
+                self.link("app/link", target)
                 self.world.hand_over(self.world.patch())
-                self.assert_refused("is a link that leaves the repository")
+                self.assert_refused("app/link is a link that could lead out of the repository")
+
+    def test_a_link_that_was_there_before_is_followed_too(self):
+        self.link("app/link", "up/../outside")
+        self.world.git("commit", "-q", "-m", "A link that is harmless while up is missing")
+        self.world.git("push", "-q", "origin", "HEAD:main")
+        self.link("app/up", "..")
+        self.world.hand_over(self.world.patch())
+        self.assert_refused("app/link is a link that could lead out of the repository")
 
     def test_a_link_inside_the_repository_is_fine(self):
         (self.world.copy / "app/link").symlink_to("../AGENTS.md")
@@ -352,6 +378,15 @@ class GitHub(Case):
         self.assert_refused("handed over no change", "invalid_output")
         self.world.hand_over(b"diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-nothing\n+like this\n")
         self.assert_refused("does not apply", "invalid_output")
+
+    @unittest.skipUnless(bc.LIMITED, "the limits come from prlimit, which only Linux has")
+    def test_a_patch_cannot_unpack_into_gigabytes(self):
+        # A delta for the 15 bytes of app/main.py that announces three GiB: both sizes in groups of seven bits.
+        data = zlib.compress(bytes([15, 0x80, 0x80, 0x80, 0x80, 0x0c, 1, 0]))
+        old = self.world.git("rev-parse", "HEAD:app/main.py")
+        self.world.hand_over(b"diff --git a/app/main.py b/app/main.py\nindex %s..%s 100644\nGIT binary patch\ndelta 8\n%s%s\n\n" % (
+            old.encode(), b"1" * 40, bytes([ord("A") + len(data) - 1]), base64.b85encode(data, pad=True)))
+        self.assertIn("ut of memory", self.assert_refused("does not apply", "invalid_output")["summary"])
 
     def test_a_patch_cannot_leave_the_repository(self):
         for name in ("../outside", ".git/hooks/pre-push", "/etc/cron.d/job"):
