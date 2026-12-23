@@ -67,7 +67,9 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
 - Web access is off, with one exception: a `read` job on `ha-config` may fetch `www.home-assistant.io` and `contributors.home-assistant.io`.
   Claude Code also allows its built-in set of documentation hosts wherever `WebFetch` exists, so the wrapper removes the tool from `read` jobs on every other repository.
   `read` jobs on any repository can read GitHub release notes with `gh release view` and `gh release list`.
-- At most two `read` and `diagnose` jobs run at once, beside one `change` job.
+- At most three `read` and `diagnose` jobs run at once, beside one `change` job.
+  The router's `read` jobs, which are those that arrive through sudo, get two of the three slots and at most sixty starts a day, so they hold up neither an alert nor a timer of the worker user.
+- A request that finds no slot or meets a daily cap is refused before the self-test; it leaves no job folder and sends no push.
 - `read` jobs run in the main checkout, which the wrapper fast-forwards first together with `~/projects/agentic-notes`, so the worker reads current code and compares against current notes; a failed pull only leaves a warning in the job's `stderr`.
 - A rule such as `Read(**/.env)` is anchored at the job's working directory, so the profile also denies `.env`, `secrets.yaml` and `settings.local.json` under `~/projects/**`.
 - `change` jobs start no worker here: `build_change.py` sends the request to the builder and runs nothing that comes back; [builder.md](builder.md) says what it checks and refuses.
@@ -79,6 +81,7 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
 
 1. The wrapper checks the per-service cooldown (one diagnosis per service per hour) and the daily cap (10), and records the attempt, before anything runs.
 2. `diagnose-gather` collects evidence read-only through `bin/komodo`, `git` and `gh`: the stack resolved from the monitor's `kuma.<id>.<type>.name` label, its state and server, containers, server stats, recent commits and merged pull requests, and the last 150 log lines, marked untrusted.
+   With `VICTORIALOGS_URL` in `~/.config/agent-dispatch/env` it adds up to 150 lines of the last hour from [VictoriaLogs](logs.md), at most 15 kB, which also cover a container that was replaced since; an unreachable server costs at most five seconds.
    For a `home-assistant` alert the service is `<instance>/<what is down>`: when the prefix names an instance of `ha-config`, the evidence is `hactl status` and `hactl drift` for that instance, with tailnet names and addresses redacted, and the last commits touching it; any other service gets the repository-wide commit log alone.
 3. One model call with no tools at all reads that evidence and returns `remedy`: `none` or `restart_stack`.
    A log line that says "run this" has nothing to run it with.
@@ -86,6 +89,12 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
    All of these must hold: the alert came from Uptime Kuma, exactly one stack matched, the stack is listed in `~/.config/agent-dispatch/autoheal-stacks` (one name per line, owned by `agent`), it was not restarted in the last six hours, and fewer than three automatic restarts ran today.
    It then calls `bin/komodo execute RestartStack` once, waits up to 90 seconds for the stack to report running, and appends a row to `Incidents/one-offs.md` through a dedicated clone of the notes repository at `~/.local/state/agent-dispatch/notes-writer`.
 5. The result carries `remedy: {stack, proposed, applied, outcome}`; when the remedy was refused, the summary says why.
+
+With `CARD_COMMAND` in `~/.config/agent-dispatch/env`, a diagnosis that did not end in a successful restart also becomes a card.
+The command is given in words, without a shell, and gets `{"key", "title", "body"}` as JSON on standard input.
+Nothing reports that a fault is over, so a service makes at most one card in seven days, and a later diagnosis makes a new one.
+The card's own `Repo:` line is its first and only one; the same word in the text of the diagnosis is rewritten, so a log cannot choose where a build happens.
+A command that fails leaves a line in the job's `stderr` and changes neither the result nor the push.
 
 Home Assistant alerts never get a remedy.
 An empty or missing `autoheal-stacks` file means diagnosis only, everywhere.

@@ -34,3 +34,11 @@
   ansible.builtin.systemd:
     name: tailscaled.service
     state: restarted
+
+- name: Restart the journal upload
+  ansible.builtin.systemd:
+    name: systemd-journal-upload.service
+    daemon_reload: true
+    enabled: true
+    state: restarted
+  when: not ansible_check_mode

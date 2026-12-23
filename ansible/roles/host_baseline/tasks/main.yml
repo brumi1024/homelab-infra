@@ -26,3 +26,7 @@
 
 - name: Include dns tasks
   ansible.builtin.include_tasks: dns.yml
+
+- name: Include log shipping tasks
+  ansible.builtin.include_tasks: log_shipping.yml
+  tags: log_shipping

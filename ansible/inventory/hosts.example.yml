@@ -84,6 +84,9 @@ all:
                 - port: 5514
                   protocols: [tcp, udp]
               homelab_tailnet_only_probe_host: pve-1
+              # docs/logs.md says what each of these does to a running host.
+              # homelab_log_shipping_url: http://logs:9428
+              # homelab_docker_log_driver: journald
               # A reverse proxy container here sees tailnet client addresses.
               homelab_tailscale_forward_snat_managed: true
               homelab_tailscale_forward_snat: false

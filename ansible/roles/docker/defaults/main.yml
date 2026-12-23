@@ -1,9 +1,8 @@
 ---
 docker_daemon_options:
-  log-driver: local
-  log-opts:
-    max-size: 10m
-    max-file: "3"
+  log-driver: "{{ homelab_docker_log_driver }}"
+  # journald rejects these options, and Docker then does not start; the journal has limits of its own.
+  log-opts: "{{ {} if homelab_docker_log_driver == 'journald' else {'max-size': '10m', 'max-file': '3'} }}"
   storage-driver: overlay2
   features:
     buildkit: true

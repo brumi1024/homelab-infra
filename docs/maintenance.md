@@ -33,6 +33,23 @@ The first successful run establishes the comparison baseline and does not call a
 With `MAINT_SKIP_VAULT_PUBLISH=1`, the index and any report stay inside that run's raw state directory.
 Remove the three gather skips only after the corresponding repositories and commands are available.
 
+## Backup age
+
+With `MAINT_BACKUP_HOST` set, the run asks that Proxmox host over SSH, read-only through `pvesh`, for the last backup of each guest.
+Every guest that a backup job names gets a check of its own, `backup-<vmid>`, which fails when its last backup is missing or older than `MAINT_BACKUP_MAX_AGE_HOURS`.
+A guest that no job covers is left out unless `MAINT_BACKUP_GUESTS` names it.
+A disabled job still counts as covering its guests, so their backups are reported once they are too old.
+
+## Cards for findings
+
+With `CARD_COMMAND` set, each check that starts to fail becomes one card on a board.
+The value is a command in words separated by spaces, without a shell; it gets `{"key", "title", "body"}` as JSON on standard input.
+The key is `maint:<check>:<day it started to fail>`, so a check that stays broken makes no second card.
+The card names no repository, and a `Repo:` line in the text of the report is rewritten, so a person adds one before a build.
+Once it has passed, its next failure makes a new one.
+A card that could not be made is tried again on the next run; the report and the ntfy message do not depend on it.
+A verdict of `attention` without a failed check stays with the report and ntfy, because nothing in it names the same finding twice.
+
 ## Notes publication
 
 Set `MAINT_VAULT_DIR` to an operator-owned Git checkout that has a `Reports/` directory or permits the runner to create it.
@@ -190,6 +207,7 @@ systemctl --user enable --now claude-auth-check.timer
 | `MAINT_SCHEMA_FILE` | `scripts/maint/verdict.schema.json` | JSON Schema used for backend output validation. |
 | `MAINT_NTFY_URL` | Unset | Full ntfy publish URL used only for `attention` or `failed` outcomes. |
 | `MAINT_NTFY_TOKEN` | Unset | ntfy access token, sent as a bearer header through a file descriptor rather than curl's arguments. |
+| `CARD_COMMAND` | Unset | Command that takes one card as JSON on standard input; see [Cards for findings](#cards-for-findings). |
 | `MAINT_SKIP_VAULT_PUBLISH` | `0` | Set to `1` to keep reports under raw state and avoid all notes Git operations. |
 
 ### Gather variables
@@ -199,6 +217,10 @@ systemctl --user enable --now claude-auth-check.timer
 | `MAINT_PROJECTS_DIR` | `$HOME/projects` | Parent directory used for named repository defaults. |
 | `MAINT_VERIFY_TAGS` | Unset | Space-separated extra `make verify TAGS=<tag>` passes after the untagged verify run, which already covers every tag; set it only to give one tag its own evidence file. |
 | `MAINT_REPOS` | `homelab-infra:komodo-app-stacks:komodo-resource-syncs:deploy-komodo-op` | Colon-separated repository names below `MAINT_PROJECTS_DIR` or absolute repository paths. |
+| `MAINT_BACKUP_HOST` | Unset | SSH destination of the Proxmox host, such as `root@pve-1`; turns the backup age checks on. |
+| `MAINT_BACKUP_STORAGE` | `pbs` | Name of the Proxmox storage that holds the backups; it is case-sensitive. |
+| `MAINT_BACKUP_MAX_AGE_HOURS` | `26` | Age at which a guest's last backup becomes a finding. |
+| `MAINT_BACKUP_GUESTS` | Unset | Space-separated VMIDs that need a backup although no job covers them. |
 | `MAINT_SKIP_REPOS` | `0` | Set to `1` to omit Git fetch, status, and Renovate PR checks. |
 | `MAINT_SKIP_DASHBOARD` | `0` | Set to `1` to omit the Renovate dashboard issue check. |
 | `MAINT_DASHBOARD_REPO` | `$MAINT_PROJECTS_DIR/komodo-app-stacks` | Repository in which the dashboard issue is queried. |

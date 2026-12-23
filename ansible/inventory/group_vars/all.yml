@@ -116,6 +116,12 @@ homelab_tailnet_only_ports: []
 # Inventory host on the same local network, in no sources list, from which
 # verify checks that these ports stay closed. Empty skips that check.
 homelab_tailnet_only_probe_host: ""
+# Base URL of a VictoriaLogs that receives this host's journal, such as
+# http://logs:9428. Empty ships nothing; see docs/logs.md.
+homelab_log_shipping_url: ""
+# Docker's default for new containers. "journald" puts their output in the
+# journal, and so in what is shipped; changing it restarts every container.
+homelab_docker_log_driver: local
 homelab_swap_size_mb: 0
 # TCP BBR is opt-in because the useful setting depends on the network
 # namespace that sends traffic. "module" loads and persists the host kernel
