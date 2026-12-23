@@ -23,7 +23,7 @@ The builder's own commits stay behind, so no author, message or hook of theirs r
 - **No way in.** Nothing listens beyond the loopback interface: the role masks SSH and the packaged web server, and `pct exec` from the Proxmox host is the only entrance.
 - **No credential for a job.** The model key belongs to root and is read by `model-gateway`, a local proxy that adds it to requests for the Messages API alone.
   The agent and everything it starts see a placeholder.
-- **Nothing left for the next job.** A job runs as the `builder` user, writes only to its own directory and starts with an empty home and no shared cache, and its working copy is deleted when it ends.
+- **Nothing left for the next job.** A job runs as the `builder` user, sees only its own directory and starts with an empty home and no shared cache, and its working copy is deleted when it ends.
 - **A check before every job.** `check-isolation` tries the addresses in `builder_must_not_reach`; when one answers, or the internet does not, the job does not start.
 - **Limits.** One job at a time, two hours, 15 USD and 300 turns per job, and 90 percent of the container's memory.
   A spending limit on the key's workspace is the backstop.
@@ -31,8 +31,8 @@ The builder's own commits stay behind, so no author, message or hook of theirs r
 ## What is refused before anything is pushed
 
 - A change to `.github/`, `.forgejo/` or `.gitea/`, because a CI definition decides what runs and with which rights.
-- A submodule, a link that leaves the repository, or a file name with characters that cannot be shown.
-- More than 200 files, 2 MB in one file or 20 MB in all.
+- A submodule, a link that could lead out of the repository, or a file name with characters that cannot be shown.
+- More than 200 files, 2 MB in one file or 20 MB in all; Git unpacks the patch under a memory limit.
 - Anything shaped like an API key, a private key or an access token, in the change or in the text of the pull request.
 - For a repository on GitHub also tailnet names and addresses, and whatever `private-patterns` on the agent box lists.
 
