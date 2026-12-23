@@ -743,4 +743,30 @@ grep -q '^BODY Adapter host unreachable' "$curl_log" || fail 'a failing card com
 : > "$env_file"
 pass=$((pass + 8))
 
+# Every `date` call is a minute earlier than the one before; the durations must not notice.
+clock_bin=$tmp_dir/clock-bin
+mkdir "$clock_bin"
+cat > "$clock_bin/date" <<EOF
+#!/usr/bin/env bash
+[[ " \$* " != *" -d "* ]] || exec "$(command -v date)" "\$@"
+printf x >> "$tmp_dir/date-calls"
+exec "$(command -v date)" -d "\$(stat -c %s "$tmp_dir/date-calls") minutes ago" "\$@"
+EOF
+chmod 755 "$clock_bin/date"
+[[ $("$clock_bin/date" +%s) -gt $("$clock_bin/date" +%s) ]] || fail 'the fake date does not go back'
+on_backwards_clock() { PATH="$clock_bin:$PATH" state="$tmp_dir/clock-state" "$@"; }
+sane_duration='(.duration_ms | type == "number" and . >= 0 and . < 60000)'
+echo valid > "$scenario_file"
+out=$(on_backwards_clock dispatch 'check the estate' homelab-infra read)
+expect 'read duration on a backwards clock' "$out" ".status == \"ok\" and $sane_duration"
+out=$(on_backwards_clock dispatch 'make a change' homelab-infra change)
+out=$(on_backwards_clock await "$(jq -r .job_id <<<"$out")")
+expect 'change duration on a backwards clock' "$out" ".status == \"ok\" and $sane_duration"
+echo diag-none > "$scenario_file"
+out=$(on_backwards_clock dispatch "$(alert uptime-kuma clock)" komodo-app-stacks diagnose)
+expect 'diagnose duration on a backwards clock' "$out" ".status == \"ok\" and $sane_duration"
+echo invalid > "$scenario_file"
+out=$(on_backwards_clock dispatch 'check the estate' homelab-infra read) && fail 'invalid output accepted on a backwards clock'
+expect 'failure duration on a backwards clock' "$out" ".status == \"failed\" and $sane_duration"
+
 printf 'dispatch-test: %d checks passed\n' "$pass"
