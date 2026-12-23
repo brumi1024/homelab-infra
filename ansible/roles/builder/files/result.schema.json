@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Answer of a build job",
+  "type": "object",
+  "properties": {
+    "status": {"type": "string", "enum": ["ok", "blocked", "failed"]},
+    "summary": {"type": "string", "minLength": 1, "maxLength": 1500},
+    "title": {"type": "string", "maxLength": 100},
+    "description": {"type": "string", "maxLength": 6000},
+    "checks": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "properties": {
+          "command": {"type": "string", "minLength": 1, "maxLength": 200},
+          "outcome": {"type": "string", "minLength": 1, "maxLength": 300}
+        },
+        "required": ["command", "outcome"],
+        "additionalProperties": false
+      }
+    },
+    "check_live": {"type": "array", "maxItems": 12, "items": {"type": "string", "minLength": 1, "maxLength": 400}},
+    "undo": {"type": "string", "maxLength": 600},
+    "pictures": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": {"type": "string", "minLength": 1, "maxLength": 100},
+          "caption": {"type": "string", "minLength": 1, "maxLength": 200}
+        },
+        "required": ["file", "caption"],
+        "additionalProperties": false
+      }
+    },
+    "followups": {"type": "array", "maxItems": 12, "items": {"type": "string", "minLength": 1, "maxLength": 400}}
+  },
+  "required": ["status", "summary", "title", "description", "checks", "check_live", "undo", "pictures", "followups"],
+  "additionalProperties": false
+}

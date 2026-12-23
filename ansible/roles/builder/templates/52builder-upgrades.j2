@@ -1,0 +1,6 @@
+// Added to the Debian origins that unattended-upgrades already covers.
+Unattended-Upgrade::Origins-Pattern {
+{% for source in builder_package_sources %}
+        "site={{ source.uri | urlsplit('hostname') }}";
+{% endfor %}
+};

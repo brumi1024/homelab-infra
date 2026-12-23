@@ -1,0 +1,77 @@
+---
+# Guest rules do nothing while the datacenter firewall is off, and turning it
+# on touches the host and every guest, so that stays a decision of its own.
+- name: Read the firewall settings of the datacenter
+  ansible.builtin.command: pvesh get /cluster/firewall/options --output-format json
+  register: isolated_guest_datacenter
+  changed_when: false
+  check_mode: false
+  tags: isolated_guest
+
+- name: Require the datacenter firewall to be on
+  ansible.builtin.assert:
+    that: (isolated_guest_datacenter.stdout | from_json).enable | default(0) | int == 1
+    fail_msg: The firewall is off at datacenter level, so no guest rule would apply.
+  tags: isolated_guest
+
+- name: Read the configuration of each guest
+  ansible.builtin.command: "pct config {{ item.vmid }}"
+  register: isolated_guest_configs
+  loop: "{{ isolated_guest_containers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: false
+  check_mode: false
+  tags: isolated_guest
+
+# ipfilter allows the addresses in the configuration alone, so DHCP would leave the guest without one.
+- name: Require one network interface with a fixed address
+  ansible.builtin.assert:
+    that:
+      - item.stdout is search('^net0:.*,ip=[0-9]', multiline=True)
+      - item.stdout is not search('^net[1-9]', multiline=True)
+    fail_msg: "{{ item.item.name }} needs exactly one interface, net0, with a static ip= and gw=."
+    quiet: true
+  loop: "{{ isolated_guest_configs.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  tags: isolated_guest
+
+# /etc/pve refuses the mode that Ansible gives a new file on the way, so an empty one comes first.
+- name: Create the rule file of each guest
+  ansible.builtin.command:
+    cmd: "touch /etc/pve/firewall/{{ item.vmid }}.fw"
+    creates: "/etc/pve/firewall/{{ item.vmid }}.fw"
+  loop: "{{ isolated_guest_containers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  tags: isolated_guest
+
+- name: Install the rules of each guest
+  ansible.builtin.template:
+    src: guest.fw.j2
+    dest: "/etc/pve/firewall/{{ item.vmid }}.fw"
+    owner: root
+    group: www-data
+    mode: "0640"
+  loop: "{{ isolated_guest_containers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  tags: isolated_guest
+
+- name: Put the interface of each guest behind the firewall
+  vars:
+    isolated_guest_net0: "{{ item.stdout | regex_search('^net0: (.+)$', '\\1', multiline=True) | first }}"
+  ansible.builtin.command:
+    argv:
+      - pct
+      - set
+      - "{{ item.item.vmid }}"
+      - --net0
+      - "{{ isolated_guest_net0 | regex_replace(',firewall=[01]', '') }},firewall=1"
+  loop: "{{ isolated_guest_configs.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: "',firewall=1' not in isolated_guest_net0"
+  changed_when: true
+  tags: isolated_guest

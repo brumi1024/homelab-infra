@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Runs one headless Claude Code worker as `agent` for the router and prints a JSON result.
+# Runs one headless Claude Code worker as `agent`, or a build on the isolated builder, for the router and prints a JSON result.
 # Usage: agent-dispatch <repo> <mode> [--resume <job>] [--detach], prompt on standard input.
 #        For diagnose the prompt is an alert: {"source": "uptime-kuma"|"home-assistant", "service": ..., "detail": ...}.
-#        agent-dispatch --job <job> prints a stored or running job's result.
+#        agent-dispatch --job <job> prints a stored or running job's result; --stop <job> ends a running change job.
 
 set -Eeuo pipefail
 
@@ -16,6 +16,7 @@ readonly diagnose_cooldown=3600
 readonly diagnose_daily_cap=10
 readonly restart_cooldown=21600
 readonly restart_daily_cap=3
+readonly change_daily_cap=8
 
 repo=
 mode=
@@ -23,9 +24,9 @@ resume_job=
 detach=0
 run_job=
 query_job=
+stop_job=
 job_id=
 job_dir=
-worktree_dir=
 started_ms=$(date +%s%3N)
 
 # Overrides are for the hermetic tests; a sudo caller never gets them.
@@ -35,7 +36,7 @@ if [[ -n ${SUDO_USER:-} ]]; then
         AGENT_DISPATCH_NTFY_FILE AGENT_DISPATCH_CURL_BIN AGENT_DISPATCH_DETACH_INLINE \
         AGENT_DISPATCH_GATHER AGENT_DISPATCH_KOMODO_BIN AGENT_DISPATCH_AUTOHEAL_FILE \
         AGENT_DISPATCH_NOTES_WRITER AGENT_DISPATCH_RESTART_WAIT AGENT_DISPATCH_REPO_ENV_DIR \
-        AGENT_DISPATCH_SETUP_TIMEOUT AGENT_DISPATCH_MODEL AGENT_DISPATCH_ALLOW_CHANGE
+        AGENT_DISPATCH_MODEL AGENT_DISPATCH_BUILD_CHANGE
 fi
 
 home_dir=$(getent passwd "$(id -un)" | cut -d: -f6)
@@ -53,7 +54,7 @@ projects_dir=${AGENT_DISPATCH_PROJECTS:-$home_dir/projects}
 state_dir=${AGENT_DISPATCH_STATE:-$home_dir/.local/state/agent-dispatch}
 env_file=${AGENT_DISPATCH_ENV_FILE:-$home_dir/.config/agent-dispatch/env}
 repo_env_dir=${AGENT_DISPATCH_REPO_ENV_DIR:-$home_dir/.config/agent-dispatch}
-setup_timeout=${AGENT_DISPATCH_SETUP_TIMEOUT:-900}
+build_change=${AGENT_DISPATCH_BUILD_CHANGE:-$lib_dir/build_change.py}
 # Named here because the budgets are sized for it: the account's default model can change under a worker.
 worker_model=${AGENT_DISPATCH_MODEL:-claude-opus-5-6}
 ntfy_file=${AGENT_DISPATCH_NTFY_FILE:-$home_dir/.config/agent-hub/ntfy.env}
@@ -70,7 +71,7 @@ notify() {
     local result=$1
     (( ${#run_job} > 0 )) || return 0
     [[ -r "$ntfy_file" ]] || return 0
-    local url token status title priority body
+    local url token status title priority body click=()
     url=$(sed -n 's/^NTFY_URL=//p' "$ntfy_file" | tail -n1)
     token=$(sed -n 's/^NTFY_TOKEN=//p' "$ntfy_file" | tail -n1)
     [[ -n "$url" && -n "$token" ]] || return 0
@@ -81,9 +82,10 @@ notify() {
         *) priority=4 ;;
     esac
     body=$(jq -r '[.summary, (.artifacts[]? | "\(.kind): \(.ref)"), "job \(.job_id)"] | join("\n")' <<<"$result")
+    mapfile -t click < <(jq -r 'first(.artifacts[]? | select(.kind == "pull_request")) | "-H", "Click: \(.ref)"' <<<"$result")
     "$curl_bin" --fail --silent --show-error --max-time 20 \
         --config <(printf 'header = "Authorization: Bearer %s"\n' "$token") \
-        -H "Title: $title" -H "Priority: $priority" -H 'Tags: robot' \
+        -H "Title: $title" -H "Priority: $priority" -H 'Tags: robot' "${click[@]}" \
         --data-binary @- "$url" <<<"$body" >/dev/null 2>&1 || true
 }
 
@@ -108,7 +110,7 @@ finish() {
 }
 
 usage() {
-    finish failed "usage: agent-dispatch <repo> <mode> [--resume <job>] [--detach], prompt on standard input; agent-dispatch --job <job>; repos: ${repos[*]}; modes: read diagnose" usage 2
+    finish failed "usage: agent-dispatch <repo> <mode> [--resume <job>] [--detach], prompt on standard input; agent-dispatch --job|--stop <job>; repos: ${repos[*]}; modes: read change diagnose" usage 2
 }
 
 command -v jq >/dev/null 2>&1 || { printf '{"status":"failed","summary":"agent-dispatch: jq is required"}\n'; exit 1; }
@@ -118,6 +120,10 @@ case "$1" in
     --job)
         (( $# == 2 )) || usage
         query_job=$2
+        ;;
+    --stop)
+        (( $# == 2 )) || usage
+        stop_job=$2
         ;;
     --run-job)
         (( $# == 2 )) || usage
@@ -162,6 +168,18 @@ if [[ -n "$query_job" ]]; then
     exit 0
 fi
 
+if [[ -n "$stop_job" ]]; then
+    [[ "$stop_job" =~ $job_pattern ]] || finish blocked "malformed job id: $stop_job" usage 2
+    stored=$state_dir/jobs/$stop_job
+    jq -e '.mode == "change"' "$stored/request.json" >/dev/null 2>&1 && [[ ! -e "$stored/result.json" ]] \
+        || finish blocked "no running change job: $stop_job" usage 2
+    # The job itself then ends with stop_reason stopped, and says so through ntfy.
+    job_id=$stop_job
+    output=$("$build_change" stop "$stored" "$projects_dir" --config "$repo_env_dir" 2>>"$stored/stderr") \
+        || finish failed "the stop did not go through; see $stored/stderr" error
+    finish "$(jq -r .status <<<"$output")" "$(jq -r .summary <<<"$output")" "$(jq -r '.stop_reason // ""' <<<"$output")" 0
+fi
+
 if [[ -n "$run_job" ]]; then
     [[ "$run_job" =~ $job_pattern ]] || finish blocked "malformed job id: $run_job" usage 2
     job_dir=$state_dir/jobs/$run_job
@@ -187,13 +205,11 @@ case "$mode" in
         max_turns=40
         ;;
     change)
-        # Its worker runs files it just edited with nobody watching, so it may not be the user with the infrastructure credentials.
-        [[ ${AGENT_DISPATCH_ALLOW_CHANGE:-} == 1 ]] \
-            || finish blocked 'change jobs are switched off: one would run unreviewed code unattended with the infrastructure credentials; make the change in a Remote Control session' usage 2
-        permission_mode=auto
-        default_timeout=1800
-        default_budget=3.00
-        max_turns=80
+        # Built on a machine without credentials, because the work runs code nobody has read; this user only publishes the result.
+        [[ "$repo" != agentic-notes ]] || finish blocked 'the notes are not built; change them in a Remote Control session' usage 2
+        [[ -r "$repo_env_dir/builder.env" ]] \
+            || finish blocked 'no builder is configured; make the change in a Remote Control session' usage 2
+        detach=1
         ;;
     diagnose)
         [[ "$repo" == komodo-app-stacks || "$repo" == ha-config ]] \
@@ -210,25 +226,28 @@ case "$mode" in
         usage
         ;;
 esac
-timeout_seconds=${AGENT_DISPATCH_TIMEOUT:-$default_timeout}
-budget_usd=${AGENT_DISPATCH_BUDGET_USD:-$default_budget}
-
 repo_dir=$projects_dir/$repo
 [[ -d "$repo_dir/.git" ]] || finish failed "no checkout at $repo_dir" setup
-schema_file=$lib_dir/result.schema.json
-settings_file=$lib_dir/$mode.settings.json
-# A repository's MCP servers and its own credentials reach only read and change jobs on that repository;
-# a diagnose worker has no tools and gets neither.
-mcp_file=$lib_dir/mcp/empty.json
 repo_env_file=
-if [[ "$mode" != diagnose ]]; then
-    [[ ! -r "$lib_dir/mcp/$repo.json" ]] || mcp_file=$lib_dir/mcp/$repo.json
-    repo_env_file=$repo_env_dir/$repo.env
+if [[ "$mode" == change ]]; then
+    [[ -x "$build_change" ]] || finish failed "missing support file: $build_change" setup
+else
+    timeout_seconds=${AGENT_DISPATCH_TIMEOUT:-$default_timeout}
+    budget_usd=${AGENT_DISPATCH_BUDGET_USD:-$default_budget}
+    schema_file=$lib_dir/result.schema.json
+    settings_file=$lib_dir/$mode.settings.json
+    # A repository's MCP servers and its own credentials reach only read jobs on that repository;
+    # a diagnose worker has no tools and gets neither.
+    mcp_file=$lib_dir/mcp/empty.json
+    if [[ "$mode" == read ]]; then
+        [[ ! -r "$lib_dir/mcp/$repo.json" ]] || mcp_file=$lib_dir/mcp/$repo.json
+        repo_env_file=$repo_env_dir/$repo.env
+    fi
+    for required in "$schema_file" "$settings_file" "$mcp_file"; do
+        [[ -r "$required" ]] || finish failed "missing support file: $required" setup
+    done
+    [[ -x "$claude_bin" ]] || finish failed "claude is not executable at $claude_bin" setup
 fi
-for required in "$schema_file" "$settings_file" "$mcp_file"; do
-    [[ -r "$required" ]] || finish failed "missing support file: $required" setup
-done
-[[ -x "$claude_bin" ]] || finish failed "claude is not executable at $claude_bin" setup
 command -v timeout >/dev/null 2>&1 || finish failed 'timeout is required' setup
 command -v flock >/dev/null 2>&1 || finish failed 'flock is required' setup
 
@@ -257,19 +276,15 @@ if [[ "$mode" == diagnose ]]; then
 fi
 
 resume_session=
-resume_worktree=
 if [[ -n "$resume_job" ]]; then
     [[ "$resume_job" =~ $job_pattern ]] || finish blocked "malformed job id: $resume_job" usage 2
     previous=$state_dir/jobs/$resume_job/result.json
     [[ -r "$previous" ]] || finish blocked "unknown job: $resume_job" usage 2
-    jq -e --arg repo "$repo" --arg mode "$mode" '.repo == $repo and .mode == $mode and (.session_id | type) == "string"' \
+    # A read job goes on in its own session, a change job on the pull request it opened.
+    jq -e --arg repo "$repo" --arg mode "$mode" '.repo == $repo and .mode == $mode
+        and (if $mode == "change" then any(.artifacts[]; .kind == "pull_request") else (.session_id | type) == "string" end)' \
         "$previous" >/dev/null || finish blocked "job $resume_job is not a resumable $mode job on $repo" usage 2
-    resume_session=$(jq -r '.session_id' "$previous")
-    resume_worktree=$(jq -r '.worktree // ""' "$state_dir/jobs/$resume_job/request.json")
-    if [[ "$mode" == change ]]; then
-        [[ -n "$resume_worktree" && -d "$resume_worktree" ]] \
-            || finish blocked "the worktree of job $resume_job no longer exists" usage 2
-    fi
+    resume_session=$(jq -r '.session_id // ""' "$previous")
 fi
 
 # The worker sees only this environment: no ANTHROPIC_*, so it can only use the plan login.
@@ -308,11 +323,13 @@ run_worker_env() {
     env -i "${worker_env[@]}" "$@"
 }
 
-# Self-test before spending anything: the worker must be on the claude.ai login.
-auth_json=$(cd "$repo_dir" && run_worker_env timeout 30 "$claude_bin" auth status 2>/dev/null) \
-    || finish failed 'self-test: claude auth status failed; the plan login is missing or expired' self_test
-jq -e '.loggedIn == true and .authMethod == "claude.ai"' <<<"$auth_json" >/dev/null 2>&1 \
-    || finish failed 'self-test: claude is not on the claude.ai plan login' self_test
+# Self-test before spending anything: a worker on this machine must be on the claude.ai login.
+if [[ "$mode" != change ]]; then
+    auth_json=$(cd "$repo_dir" && run_worker_env timeout 30 "$claude_bin" auth status 2>/dev/null) \
+        || finish failed 'self-test: claude auth status failed; the plan login is missing or expired' self_test
+    jq -e '.loggedIn == true and .authMethod == "claude.ai"' <<<"$auth_json" >/dev/null 2>&1 \
+        || finish failed 'self-test: claude is not on the claude.ai plan login' self_test
+fi
 
 mkdir -p "$state_dir/jobs" "$state_dir/locks" "$state_dir/limits"
 
@@ -340,65 +357,30 @@ if [[ "$mode" == diagnose && -z "$run_job" ]]; then
     exec {limits_fd}>&-
 fi
 
-# True when a stamp written by the checkout's own setup names the SHA-256 of this lock file.
-stamp_matches() {
-    local stamp=$1 lock=$2
-    [[ -f "$stamp" && -f "$lock" ]] || return 1
-    [[ "$(<"$stamp")" == "$(sha256sum "$lock" | cut -d' ' -f1)" ]]
-}
-
-# Gives a fresh change worktree the untracked tooling its checks need.
-# The inventory and pinned host keys are linked. An unstamped .venv is linked as it is.
-# A checkout whose setup stamps its environments (.venv/.uv.lock.sha256, node_modules/.package-lock.sha256)
-# lends them only while the stamps name this branch's lock files, .venv as a link and node_modules as a
-# directory of links marked .borrowed; otherwise the worktree builds its own with make setup, so a job
-# never re-syncs the main checkout's environment.
-share_tooling() {
-    local shared entry
-    for shared in ansible/inventory/hosts.yml ansible/known_hosts; do
-        if [[ -e "$repo_dir/$shared" && ! -e "$worktree_dir/$shared" && -d "$(dirname "$worktree_dir/$shared")" ]]; then
-            ln -s "$(readlink -f "$repo_dir/$shared")" "$worktree_dir/$shared"
-        fi
-    done
-    [[ -e "$repo_dir/.venv" && ! -e "$worktree_dir/.venv" ]] || return 0
-    if [[ ! -f "$repo_dir/.venv/.uv.lock.sha256" ]]; then
-        ln -s "$(readlink -f "$repo_dir/.venv")" "$worktree_dir/.venv"
-        return 0
-    fi
-    if stamp_matches "$repo_dir/.venv/.uv.lock.sha256" "$worktree_dir/uv.lock" \
-        && { [[ ! -f "$worktree_dir/package-lock.json" ]] \
-            || stamp_matches "$repo_dir/node_modules/.package-lock.sha256" "$worktree_dir/package-lock.json"; }; then
-        ln -s "$(readlink -f "$repo_dir/.venv")" "$worktree_dir/.venv"
-        if [[ -f "$worktree_dir/package-lock.json" && ! -e "$worktree_dir/node_modules" ]]; then
-            mkdir "$worktree_dir/node_modules"
-            for entry in "$repo_dir"/node_modules/* "$repo_dir"/node_modules/.bin; do
-                [[ -e "$entry" ]] || continue
-                ln -s "$entry" "$worktree_dir/node_modules/$(basename -- "$entry")"
-            done
-            printf '%s\n' "$repo_dir/node_modules" > "$worktree_dir/node_modules/.borrowed"
-        fi
-        return 0
-    fi
-    run_worker_env timeout "$setup_timeout" make -C "$worktree_dir" setup >>"$job_dir/stderr" 2>&1 \
-        || finish failed "the main checkout's environment does not match this branch's lock files and make setup failed in the worktree; see $job_dir/stderr" setup
-}
-
+# The builder takes one job at a time; workers on this machine share the numbered slots.
 take_slot() {
     slot_fd=
-    local slot
-    for slot in $(seq 1 "$max_jobs"); do
-        exec {slot_fd}>"$state_dir/locks/slot-$slot"
+    local slot slots=(builder)
+    [[ "$mode" == change ]] || mapfile -t slots < <(seq -f 'slot-%g' "$max_jobs")
+    for slot in "${slots[@]}"; do
+        exec {slot_fd}>"$state_dir/locks/$slot"
         if flock -n "$slot_fd"; then
             return 0
         fi
         exec {slot_fd}>&-
         slot_fd=
     done
-    return 1
+    finish blocked "${#slots[@]} $mode job(s) already running; try again later" busy
 }
 
+take_slot
 if [[ -z "$run_job" ]]; then
-    take_slot || finish blocked "$max_jobs jobs are already running; try again later" busy
+    if [[ "$mode" == change ]]; then
+        log=$state_dir/limits/change.log
+        (( $(count_since "$log" "$day_start") < change_daily_cap )) \
+            || finish blocked "the daily cap of $change_daily_cap builds is reached" daily_cap
+        printf '%s\t%s\n' "$(date +%s)" "$repo" >> "$log"
+    fi
     job_id=$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
     job_dir=$state_dir/jobs/$job_id
     mkdir "$job_dir"
@@ -425,8 +407,19 @@ if [[ -z "$run_job" ]]; then
               cost_usd: null, duration_ms: null, stop_reason: null}' <<<'null'
         exit 0
     fi
-else
-    take_slot || finish blocked "$max_jobs jobs are already running; try again later" busy
+fi
+
+if [[ "$mode" == change ]]; then
+    output=$(run_worker_env "$build_change" build "$job_dir" "$repo_dir" --config "$repo_env_dir" 2>>"$job_dir/stderr") || true
+    jq -e '.status and .summary' <<<"$output" >/dev/null 2>&1 \
+        || finish failed "the build ended without a result; see $job_dir/stderr" no_output
+    now_ms=$(date +%s%3N)
+    result=$(jq -c --arg job "$job_id" --arg repo "$repo" --arg mode "$mode" --argjson duration "$(( now_ms - started_ms ))" \
+        '. + {job_id: $job, session_id: null, repo: $repo, mode: $mode, duration_ms: $duration}' <<<"$output")
+    printf '%s\n' "$result" > "$job_dir/result.json"
+    notify "$result"
+    printf '%s\n' "$result"
+    exit 0
 fi
 
 work_dir=$repo_dir
@@ -444,23 +437,6 @@ $event
 Evidence gathered read-only by a fixed script:
 $(tail -n +2 <<<"$gather_out")"
     work_dir=$(mktemp -d "$job_dir/empty.XXXXXX")
-elif [[ "$mode" == change ]]; then
-    if [[ -n "$resume_worktree" ]]; then
-        worktree_dir=$resume_worktree
-    else
-        # A fresh branch from the remote default branch, so a stale local main never leaks into the change.
-        worktree_dir=$projects_dir/.dispatch/$repo/$job_id
-        mkdir -p "$projects_dir/.dispatch/$repo"
-        run_worker_env timeout 120 git -C "$repo_dir" fetch --quiet origin >>"$job_dir/stderr" 2>&1 \
-            || finish failed "git fetch failed in $repo; see $job_dir/stderr" setup
-        base=$(git -C "$repo_dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || printf 'origin/main')
-        run_worker_env git -C "$repo_dir" worktree add --quiet -b "dispatch/$job_id" "$worktree_dir" "$base" \
-            >>"$job_dir/stderr" 2>&1 || finish failed "could not create a worktree for $repo; see $job_dir/stderr" setup
-        share_tooling
-    fi
-    work_dir=$worktree_dir
-    jq --arg worktree "$worktree_dir" '. + {worktree: $worktree}' "$job_dir/request.json" > "$job_dir/request.json.tmp"
-    mv "$job_dir/request.json.tmp" "$job_dir/request.json"
 elif [[ "$mode" == read ]]; then
     # A read worker cannot pull, so the checkout it reads and the notes it compares against are fast-forwarded here; a failure only warns.
     for dir in "$repo_dir" "$projects_dir/agentic-notes"; do
@@ -490,21 +466,6 @@ You run unattended: nobody can answer a question or approve a prompt, and any to
 In read mode you change nothing; if the request needs a change, say so in summary and followups with status blocked.
 Never return needs_approval in read mode.
 Write summary for a phone chat: short, plain, with the facts the operator asked for."
-        ;;
-    change)
-        branch=$(git -C "$work_dir" branch --show-current 2>/dev/null || printf 'dispatch/%s' "$job_id")
-        system_prompt="You are a change worker dispatched by agent-dispatch on behalf of a chat router.
-You run unattended: nobody can answer a question or approve a prompt, and anything that would need one is denied.
-You work in a fresh git worktree on branch $branch, made from the remote default branch.
-Make the requested change, run the checks the repository's AGENTS.md asks for, commit, push this branch and open a pull request.
-If a check refuses the worktree's borrowed environment because you changed a lock file, run make setup once and repeat the check.
-On GitHub repositories use gh pr create; ha-config and agentic-notes live on Forgejo, where you open the pull request with git push origin HEAD:refs/for/main/$branch.
-The operator merging the pull request is the approval: never merge, never push to main, never force-push.
-Never change a live system: no APPLY=1, no --apply, no deploy, no ssh, no docker, no Komodo or Home Assistant write.
-Commit messages follow the repository's style and carry no Co-Authored-By trailer.
-Return status ok with the pull request in artifacts (kind pull_request), or blocked with the reason if you could not finish.
-Never return needs_approval.
-Write summary for a phone chat: what changed and why, in a few lines."
         ;;
 esac
 

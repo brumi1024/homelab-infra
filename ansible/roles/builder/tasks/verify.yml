@@ -1,0 +1,79 @@
+---
+- name: Start with a clean builder failure list
+  ansible.builtin.set_fact:
+    builder_failures: []
+  tags: builder
+
+- name: List what listens beyond the loopback interface
+  ansible.builtin.command: ss -H -t -u -l -n
+  register: builder_listeners
+  changed_when: false
+  check_mode: false
+  tags: builder
+
+- name: Record listeners the network could reach
+  vars:
+    builder_open_listeners: >-
+      {{ builder_listeners.stdout_lines | map('split') | map(attribute=4) | reject('match', '127[.]|\[::1\]') | list }}
+  ansible.builtin.set_fact:
+    builder_failures: "{{ builder_failures + [inventory_hostname ~ ' listens on ' ~ (builder_open_listeners | join(', ')) ~ '.'] }}"
+  when: builder_open_listeners | length > 0
+  tags: builder
+
+- name: Run the check that starts every job
+  ansible.builtin.command: /usr/local/lib/builder/check-isolation
+  register: builder_isolation
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: builder
+
+- name: Record a container that is not closed off
+  ansible.builtin.set_fact:
+    builder_failures: "{{ builder_failures + [inventory_hostname ~ ' ' ~ (builder_isolation.stderr | trim)] }}"
+  when: builder_isolation.rc != 0
+  tags: builder
+
+- name: Look for the model key
+  ansible.builtin.stat:
+    path: /etc/builder/model-key.conf
+    get_checksum: false
+  register: builder_model_key
+  tags: builder
+
+- name: Record a model key that a build could read
+  ansible.builtin.set_fact:
+    builder_failures: "{{ builder_failures + [inventory_hostname ~ ' has a model key that is not for root alone.'] }}"
+  when:
+    - builder_model_key.stat.exists
+    - builder_model_key.stat.mode != '0600' or builder_model_key.stat.pw_name != 'root'
+  tags: builder
+
+- name: Say when there is no model key
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} has no model key, so it refuses every job. Set builder_model_key_item and run make baseline."
+  when: not builder_model_key.stat.exists
+  tags: builder
+
+- name: List failed units
+  ansible.builtin.command: systemctl list-units --failed --plain --no-legend  # noqa: command-instead-of-module
+  register: builder_failed_units
+  changed_when: false
+  check_mode: false
+  tags: builder
+
+- name: Record failed units
+  ansible.builtin.set_fact:
+    builder_failures: >-
+      {{
+        builder_failures
+        + [inventory_hostname ~ ' has failed units: ' ~ (builder_failed_units.stdout_lines | map('split') | map('first') | join(', '))]
+      }}
+  when: builder_failed_units.stdout_lines | length > 0
+  tags: builder
+
+- name: Require every builder check to have passed
+  ansible.builtin.assert:
+    that: builder_failures | length == 0
+    fail_msg: "{{ builder_failures }}"
+  tags: builder

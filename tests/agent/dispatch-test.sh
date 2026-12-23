@@ -59,7 +59,7 @@ env > "$env_capture"
 pwd > "$tmp_dir/cwd"
 git branch --show-current > "$tmp_dir/branch" 2>/dev/null || true
 prompt=\$(cat)
-[[ "\$prompt" == *"check the estate"* || "\$prompt" == *"make a change"* || "\$prompt" == *"Alert from"* ]]
+[[ "\$prompt" == *"check the estate"* || "\$prompt" == *"Alert from"* ]]
 init='{"type":"system","subtype":"init","apiKeySource":"none"}'
 ok='{"status":"ok","summary":"All hosts match.","artifacts":[{"kind":"report","ref":"make verify"}],"approval":null,"followups":[]}'
 case "\$scenario" in
@@ -82,9 +82,6 @@ case "\$scenario" in
     timeout)
         sleep 5
         ;;
-    pr)
-        printf '%s\n' "\$init" '{"type":"result","subtype":"success","session_id":"sess-2","total_cost_usd":0.4,"structured_output":{"status":"ok","summary":"Opened a pull request.","artifacts":[{"kind":"pull_request","ref":"https://example.test/pr/1"}],"approval":null,"followups":[]}}'
-        ;;
     diag-none)
         printf '%s\n' "\$init" '{"type":"result","subtype":"success","session_id":"sess-4","total_cost_usd":0.05,"structured_output":{"status":"ok","summary":"Adapter host unreachable.","remedy":"none","followups":[]}}'
         ;;
@@ -97,6 +94,21 @@ case "\$scenario" in
 esac
 EOF
 chmod 755 "$fake"
+
+# Stands in for build_change.py, whose own tests are in tests/builder.
+fake_build=$tmp_dir/build_change
+build_log=$tmp_dir/build.log
+cat > "$fake_build" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$build_log"
+env > "$env_capture"
+scenario=\$(cat "$scenario_file")
+[[ "\$1" == build ]] || { printf '%s\n' '{"status":"ok","summary":"the build was stopped","stop_reason":null}'; exit 0; }
+[[ "\$scenario" != build-hangs ]] || sleep 3
+[[ "\$scenario" != build-crashes ]] || { printf 'Traceback\n' >&2; exit 1; }
+printf '%s\n' '{"status":"ok","summary":"Opened a pull request.","artifacts":[{"kind":"pull_request","ref":"https://example.test/pulls/1"}],"approval":null,"followups":[],"cost_usd":2.5,"stop_reason":null}'
+EOF
+chmod 755 "$fake_build"
 
 fake_gather=$tmp_dir/gather
 fake_komodo=$tmp_dir/komodo
@@ -140,13 +152,29 @@ dispatch() {
         AGENT_DISPATCH_NTFY_FILE="$ntfy_file" AGENT_DISPATCH_CURL_BIN="$fake_curl" AGENT_DISPATCH_DETACH_INLINE=1 \
         AGENT_DISPATCH_GATHER="$fake_gather" AGENT_DISPATCH_KOMODO_BIN="$fake_komodo" \
         AGENT_DISPATCH_AUTOHEAL_FILE="$autoheal" AGENT_DISPATCH_NOTES_WRITER="$notes_writer" AGENT_DISPATCH_RESTART_WAIT=10 \
-        AGENT_DISPATCH_TIMEOUT="${test_timeout:-30}" AGENT_DISPATCH_ALLOW_CHANGE="${allow_change-1}" \
+        AGENT_DISPATCH_TIMEOUT="${test_timeout:-30}" AGENT_DISPATCH_BUILD_CHANGE="$fake_build" \
         ANTHROPIC_API_KEY=fake-key-must-not-leak \
         "$script" "$@"
 }
 
 query() {
     AGENT_DISPATCH_STATE="$state" "$script" --job "$1"
+}
+
+# Prints a detached job's result once it is there.
+await() {
+    local out
+    for _ in $(seq 1 50); do
+        out=$(query "$1")
+        [[ "$(jq -r .status <<<"$out")" == running ]] || break
+        sleep 0.2
+    done
+    printf '%s\n' "$out"
+}
+
+stop() {
+    AGENT_DISPATCH_STATE="$state" AGENT_DISPATCH_PROJECTS="$projects" AGENT_DISPATCH_REPO_ENV_DIR="$repo_env_dir" \
+        AGENT_DISPATCH_BUILD_CHANGE="$fake_build" "$script" --stop "$1"
 }
 
 has_pair() {
@@ -261,64 +289,82 @@ out=$(dispatch 'check the estate' homelab-infra read) && fail 'third concurrent 
 expect 'concurrency limit' "$out" '.stop_reason == "busy"'
 exec {lock_a}>&- {lock_b}>&-
 
-echo pr > "$scenario_file"
-out=$(dispatch 'make a change' homelab-infra change)
-expect 'change result' "$out" '.status == "ok" and .mode == "change" and .artifacts[0].kind == "pull_request"'
-change_job=$(jq -r .job_id <<<"$out")
-worktree=$(jq -r .worktree "$state/jobs/$change_job/request.json")
-[[ "$worktree" == "$projects/.dispatch/homelab-infra/$change_job" && -d "$worktree" ]] || fail "change worktree not recorded: $worktree"
-[[ "$(cat "$tmp_dir/cwd")" == "$worktree" ]] || fail 'change worker did not run in its worktree'
-[[ "$(cat "$tmp_dir/branch")" == "dispatch/$change_job" ]] || fail 'change worker not on its own branch'
-has_pair --permission-mode auto || fail 'change mode not in auto'
-grep -qx -- "$repo_root/scripts/agent/change.settings.json" "$args_file" || fail 'change settings not passed'
-has_pair --max-budget-usd 3.00 || fail 'change budget not passed'
-[[ "$(git -C "$projects/homelab-infra" branch --show-current)" == main ]] || fail 'main checkout moved'
-[[ -L "$worktree/.venv" ]] || fail 'virtualenv not linked into the worktree'
-[[ ! -s "$curl_log" ]] || fail 'attached job notified'
-pass=$((pass + 1))
+out=$(dispatch 'make a change' homelab-infra change) && fail 'change accepted without a builder'
+expect 'change needs a builder' "$out" '.status == "blocked" and .stop_reason == "usage" and .job_id == null and (.summary | contains("no builder"))'
+mkdir -p "$repo_env_dir"
+printf 'BUILDER_HOST=pve\nBUILDER_VMID=112\n' > "$repo_env_dir/builder.env"
+out=$(dispatch 'make a change' agentic-notes change) && fail 'change on the notes accepted'
+expect 'the notes are not built' "$out" '.status == "blocked"'
+[[ ! -e "$build_log" ]] || fail 'a refused change reached the builder'
 
-out=$(dispatch 'make a change' homelab-infra change --resume "$change_job")
-expect 'change resume' "$out" '.status == "ok"'
-[[ "$(cat "$tmp_dir/cwd")" == "$worktree" ]] || fail 'change resume left the worktree'
-has_pair --resume sess-2 || fail 'change resume session not passed'
-
-jobs_before=$(ls "$state/jobs")
+# A build runs detached without being asked to, and needs no plan login on this machine.
+echo api-login > "$scenario_file"
 : > "$args_file"
-for value in '' 0; do
-    out=$(allow_change=$value dispatch 'make a change' homelab-infra change) && fail "change job accepted with the switch at '$value'"
-    expect 'change switched off' "$out" '.status == "blocked" and .stop_reason == "usage" and .job_id == null and (.summary | contains("switched off"))'
-done
-out=$(allow_change='' dispatch 'make a change' homelab-infra change --detach) && fail 'detached change job accepted while switched off'
-expect 'detached change switched off' "$out" '.summary | contains("switched off")'
-out=$(allow_change='' dispatch 'make a change' homelab-infra change --resume "$change_job") && fail 'change resume accepted while switched off'
-expect 'change resume switched off' "$out" '.summary | contains("switched off")'
-[[ "$(ls "$state/jobs")" == "$jobs_before" && ! -s "$args_file" ]] || fail 'a refused change job was recorded or started'
-pass=$((pass + 1))
-
-out=$(dispatch 'check the estate' homelab-infra read --resume "$change_job") && fail 'cross-mode resume accepted'
-expect 'cross-mode resume' "$out" '.status == "blocked"'
-
-echo asks-approval > "$scenario_file"
-out=$(dispatch 'make a change' homelab-infra change) && fail 'approval request accepted'
-expect 'no approval without apply' "$out" '.status == "blocked" and .approval == null'
-
-echo pr > "$scenario_file"
-out=$(dispatch 'make a change' homelab-infra change --detach)
-expect 'detach accepted' "$out" '.status == "running" and (.job_id | test("^[0-9]{8}T"))'
-detached_job=$(jq -r .job_id <<<"$out")
-for _ in $(seq 1 50); do
-    [[ -s "$curl_log" ]] && break
-    sleep 0.2
-done
-out=$(query "$detached_job")
-expect 'detached result' "$out" '.status == "ok" and .artifacts[0].ref == "https://example.test/pr/1"'
+out=$(dispatch 'make a change' homelab-infra change)
+expect 'change runs detached' "$out" '.status == "running" and .mode == "change"'
+change_job=$(jq -r .job_id <<<"$out")
+out=$(await "$change_job")
+expect 'change result' "$out" '.status == "ok" and .mode == "change" and .repo == "homelab-infra" and .cost_usd == 2.5
+    and .artifacts[0].ref == "https://example.test/pulls/1" and .session_id == null and .duration_ms >= 0'
+[[ "$(cat "$build_log")" == "build $state/jobs/$change_job $projects/homelab-infra --config $repo_env_dir" ]] || fail "build call: $(cat "$build_log")"
+[[ "$(cat "$state/jobs/$change_job/prompt")" == 'make a change' ]] || fail 'prompt not stored for the build'
+[[ ! -s "$args_file" ]] || fail 'a change started a worker on this machine'
+! grep -qE '^(ANTHROPIC_|AGENT_DISPATCH_)' "$env_capture" || fail 'the environment of the caller reached the build'
+for _ in $(seq 1 25); do [[ ! -s "$curl_log" ]] || break; sleep 0.2; done
 grep -q '^BODY Opened a pull request\.' "$curl_log" || fail 'detached result not pushed'
-grep -q 'pull_request: https://example.test/pr/1' "$curl_log" || fail 'pull request missing from push'
+grep -q 'pull_request: https://example.test/pulls/1' "$curl_log" || fail 'pull request missing from push'
+grep -q -- '-H Click: https://example.test/pulls/1' "$curl_log" || fail 'a tap does not open the pull request'
 grep -q '^CONFIG header = "Authorization: Bearer tk_testtoken"' "$curl_log" || fail 'token not sent'
 ! grep -q tk_testtoken < <(grep '^ARGS' "$curl_log") || fail 'token on the curl command line'
 grep -q -- 'Title: homelab-infra change: ok' "$curl_log" || fail 'push title'
-! grep -q 'tk_testtoken' "$env_capture" || fail 'ntfy token reached the worker'
+! grep -q 'tk_testtoken' "$env_capture" || fail 'ntfy token reached the build'
 pass=$((pass + 1))
+echo valid > "$scenario_file"
+
+out=$(dispatch 'go on' homelab-infra change --resume "$change_job")
+expect 'change resume' "$out" '.status == "running"'
+resumed_job=$(jq -r .job_id <<<"$out")
+out=$(await "$resumed_job")
+expect 'change resume result' "$out" '.status == "ok"'
+# shellcheck disable=SC2016  # $job is a jq variable
+expect 'change resume recorded' "$(cat "$state/jobs/$resumed_job/request.json")" --arg job "$change_job" '.resume_of == $job'
+out=$(dispatch 'go on' homelab-infra read --resume "$change_job") && fail 'cross-mode resume accepted'
+expect 'cross-mode resume' "$out" '.status == "blocked"'
+out=$(dispatch 'go on' homelab-infra change --resume "$job") && fail 'change resume of a read job accepted'
+expect 'change resume needs a pull request' "$out" '.status == "blocked"'
+
+echo build-crashes > "$scenario_file"
+out=$(dispatch 'make a change' homelab-infra change)
+out=$(await "$(jq -r .job_id <<<"$out")")
+expect 'a crashed build' "$out" '.status == "failed" and .stop_reason == "no_output"'
+
+echo build-hangs > "$scenario_file"
+out=$(dispatch 'make a change' homelab-infra change)
+hanging_job=$(jq -r .job_id <<<"$out")
+for _ in $(seq 1 25); do ! grep -q "$hanging_job" "$build_log" || break; sleep 0.2; done
+out=$(dispatch 'make a change' homelab-infra change) && fail 'second concurrent build accepted'
+expect 'one build at a time' "$out" '.status == "blocked" and .stop_reason == "busy"'
+echo valid > "$scenario_file"
+out=$(dispatch 'check the estate' homelab-infra read)
+expect 'a build leaves the worker slots free' "$out" '.status == "ok"'
+out=$(stop "$hanging_job")
+# shellcheck disable=SC2016  # $job is a jq variable
+expect 'stop' "$out" --arg job "$hanging_job" '.status == "ok" and .job_id == $job'
+grep -qxF "stop $state/jobs/$hanging_job $projects --config $repo_env_dir" "$build_log" || fail "stop call: $(tail -n1 "$build_log")"
+await "$hanging_job" > /dev/null
+for bad in "$hanging_job" "$job" '../x' 20260101T000000Z-cccccc; do
+    out=$(stop "$bad") && fail "stop of $bad accepted"
+    expect 'stop needs a running build' "$out" '.status == "blocked" and .stop_reason == "usage"'
+done
+
+for _ in $(seq 1 8); do printf '%s\thomelab-infra\n' "$(date +%s)" >> "$state/limits/change.log"; done
+out=$(dispatch 'make a change' homelab-infra change) && fail 'build over the daily cap accepted'
+expect 'build daily cap' "$out" '.status == "blocked" and .stop_reason == "daily_cap"'
+
+echo asks-approval > "$scenario_file"
+out=$(dispatch 'check the estate' homelab-infra read) && fail 'approval request accepted'
+expect 'no approval without apply' "$out" '.status == "blocked" and .approval == null'
+echo valid > "$scenario_file"
 
 mkdir -p "$state/jobs/20260101T000000Z-aaaaaa"
 printf '{"repo":"homelab-infra","mode":"change"}' > "$state/jobs/20260101T000000Z-aaaaaa/request.json"
@@ -328,29 +374,14 @@ out=$(query 20260101T000000Z-bbbbbb) && fail 'unknown job query accepted'
 expect 'unknown job query' "$out" '.status == "blocked"'
 out=$(query '../x') && fail 'malformed job query accepted'
 expect 'malformed job query' "$out" '.status == "blocked"'
-out=$(SUDO_USER=hermes "$script" --run-job "$detached_job") && fail 'run-job under sudo accepted'
+out=$(SUDO_USER=hermes "$script" --run-job "$change_job") && fail 'run-job under sudo accepted'
 expect 'run-job is internal' "$out" '.status == "blocked"'
-printf 'make a change' > "$state/jobs/20260101T000000Z-aaaaaa/prompt"
-: > "$args_file"
-out=$(allow_change='' dispatch '' --run-job 20260101T000000Z-aaaaaa) && fail 'recorded change job started while switched off'
-expect 'recorded change job switched off' "$out" '.summary | contains("switched off")'
-[[ ! -s "$args_file" ]] || fail 'a recorded change job reached a worker while switched off'
-echo valid > "$scenario_file"
 
-# A repository with its own MCP profile and env file, and a setup that stamps its environments.
+# A repository with its own MCP profile and env file.
 git init --quiet --bare --initial-branch=main "$tmp_dir/ha-origin.git"
 git clone --quiet "$tmp_dir/ha-origin.git" "$projects/ha-config" 2>/dev/null
-printf 'lock-1\n' > "$projects/ha-config/uv.lock"
-printf 'npm-lock-1\n' > "$projects/ha-config/package-lock.json"
-printf 'setup:\n\t@mkdir -p .venv node_modules && touch .venv/own-setup\n' > "$projects/ha-config/Makefile"
-printf '.venv\nnode_modules\n' > "$projects/ha-config/.gitignore"
-git -C "$projects/ha-config" add .
-git -C "$projects/ha-config" -c user.name=t -c user.email=t@t commit --quiet -m init
+git -C "$projects/ha-config" -c user.name=t -c user.email=t@t commit --quiet --allow-empty -m init
 git -C "$projects/ha-config" push --quiet origin main
-mkdir -p "$projects/ha-config/.venv" "$projects/ha-config/node_modules/.bin" "$projects/ha-config/node_modules/esbuild"
-sha256sum "$projects/ha-config/uv.lock" | cut -d' ' -f1 > "$projects/ha-config/.venv/.uv.lock.sha256"
-sha256sum "$projects/ha-config/package-lock.json" | cut -d' ' -f1 > "$projects/ha-config/node_modules/.package-lock.sha256"
-mkdir -p "$repo_env_dir"
 printf '# only ha-config jobs get this\nHA_HOME_MCP_URL="https://ha.test/private_abc"\n' > "$repo_env_dir/ha-config.env"
 
 echo valid > "$scenario_file"
@@ -370,34 +401,7 @@ out=$(dispatch 'check the estate' ha-config read) && fail 'API key in a reposito
 expect 'API key in repository env file' "$out" '.status == "failed" and .stop_reason == "setup"'
 sed -i '/^ANTHROPIC_/d' "$repo_env_dir/ha-config.env"
 
-echo pr > "$scenario_file"
-out=$(dispatch 'make a change' ha-config change)
-expect 'change with a matching stamped environment' "$out" '.status == "ok"'
-worktree=$(jq -r .worktree "$state/jobs/$(jq -r .job_id <<<"$out")/request.json")
-[[ -L "$worktree/.venv" ]] || fail 'matching stamped .venv not linked'
-[[ -L "$worktree/node_modules/esbuild" && -L "$worktree/node_modules/.bin" ]] || fail 'node_modules entries not linked'
-[[ "$(cat "$worktree/node_modules/.borrowed")" == "$projects/ha-config/node_modules" ]] || fail 'node_modules not marked borrowed'
-[[ ! -L "$worktree/node_modules" ]] || fail 'node_modules is a link, so a setup in the worktree would write into the main checkout'
-grep -qx 'HA_HOME_MCP_URL=https://ha.test/private_abc' "$env_capture" || fail 'repository env file not passed to its change job'
-
-echo 'another-lock' > "$projects/ha-config/.venv/.uv.lock.sha256"
-out=$(dispatch 'make a change' ha-config change)
-expect 'change with a stale stamped environment' "$out" '.status == "ok"'
-worktree=$(jq -r .worktree "$state/jobs/$(jq -r .job_id <<<"$out")/request.json")
-[[ -d "$worktree/.venv" && ! -L "$worktree/.venv" && -e "$worktree/.venv/own-setup" ]] || fail 'stale environment was borrowed instead of built in the worktree'
-[[ ! -e "$projects/ha-config/.venv/own-setup" ]] || fail 'worktree setup wrote into the main checkout'
-
-printf 'setup:\n\t@false\n' > "$tmp_dir/broken-makefile"
-git clone --quiet "$tmp_dir/ha-origin.git" "$tmp_dir/pusher" 2>/dev/null
-cp "$tmp_dir/broken-makefile" "$tmp_dir/pusher/Makefile"
-git -C "$tmp_dir/pusher" -c user.name=t -c user.email=t@t commit --quiet -am 'break setup'
-git -C "$tmp_dir/pusher" push --quiet origin main
-rm -rf "$tmp_dir/pusher"
-out=$(dispatch 'make a change' ha-config change) && fail 'failed worktree setup accepted'
-expect 'failed worktree setup' "$out" '.status == "failed" and .stop_reason == "setup"'
-echo valid > "$scenario_file"
-
-# The profiles themselves: Home Assistant write tools are denied in both, and no profile carries a URL or a wildcard MCP allow.
+# The read profile itself: Home Assistant write tools are denied, and it carries no URL or wildcard MCP allow.
 # shellcheck disable=SC2016  # $s, $w and $p are jq variables
 profile_filter='[("ha-home", "ha-sequoia") as $s
     | ("ha_call_write_tool", "ha_call_delete_tool", "ha_config_set_automation", "ha_manage_backup", "ha_report_issue")
@@ -408,22 +412,14 @@ profile_filter='[("ha-home", "ha-sequoia") as $s
     and (["Bash(*APPLY*)", "Bash(*--apply*)", "Bash(*drift*--pull*)", "Bash(*drift*--accept*)", "Bash(ssh *)",
           "Read(**/.env)", "Read(**/secrets.yaml)",
           "Read(~/projects/**/.env)", "Read(~/projects/**/secrets.yaml)", "Read(~/projects/**/settings.local.json)"] - $p.deny == [])'
-for profile in read change; do
-    expect "$profile profile denies HA writes" "$(cat "$repo_root/scripts/agent/$profile.settings.json")" "$profile_filter"
-done
+expect 'read profile denies HA writes' "$(cat "$repo_root/scripts/agent/read.settings.json")" "$profile_filter"
 # A worker must not reach past its own job: no schedules, cloud sessions, messages to other sessions or background monitors.
-for profile in read change; do
-    expect "$profile profile denies session-control tools" "$(cat "$repo_root/scripts/agent/$profile.settings.json")" \
-        '["Workflow", "RemoteTrigger", "CronCreate", "CronDelete", "ScheduleWakeup", "SendMessage", "PushNotification", "SavePlugin",
-          "Monitor", "EnterWorktree", "ExitWorktree"] - .permissions.deny == []'
-done
+expect 'read profile denies session-control tools' "$(cat "$repo_root/scripts/agent/read.settings.json")" \
+    '["Workflow", "RemoteTrigger", "CronCreate", "CronDelete", "ScheduleWakeup", "SendMessage", "PushNotification", "SavePlugin",
+      "Monitor", "EnterWorktree", "ExitWorktree"] - .permissions.deny == []'
 expect 'read profile fetches only the Home Assistant documentation' "$(cat "$repo_root/scripts/agent/read.settings.json")" \
     '([.permissions.allow[] | select(startswith("Web"))] == ["WebFetch(domain:www.home-assistant.io)", "WebFetch(domain:contributors.home-assistant.io)"])
      and (["WebSearch"] - .permissions.deny == [])'
-expect 'change profile has no web access' "$(cat "$repo_root/scripts/agent/change.settings.json")" \
-    '(["WebFetch", "WebSearch"] - .permissions.deny == []) and (.permissions.allow | all(.[]; startswith("Web") | not))'
-expect 'change profile denies deploys' "$(cat "$repo_root/scripts/agent/change.settings.json")" \
-    '["Bash(*hactl deploy*)", "Bash(make deploy*)", "Bash(rsync *)"] - .permissions.deny == []'
 expect 'MCP profile reads its URLs from the environment' "$(cat "$repo_root/scripts/agent/mcp/ha-config.json")" \
     '.mcpServers | length == 2 and all(.[]; .type == "http" and (keys == ["type", "url"])
         and (.url | test("^\\$\\{HA_[A-Z]+_MCP_URL:-http://127\\.0\\.0\\.1:9/[a-z-]+\\}$")))'
@@ -508,8 +504,11 @@ out=$(head -c 40000 /dev/zero | tr '\0' a | SUDO_USER=hermes AGENT_DISPATCH_LIB=
 [[ ! -s "$args_file" ]] || fail 'overrides honoured under sudo'
 # shellcheck disable=SC2016  # $tmp is a jq variable
 expect 'sudo ignores overrides' "$out" --arg tmp "$tmp_dir" '.status != "ok" and (.summary | contains($tmp) | not)'
-out=$(head -c 40000 /dev/zero | tr '\0' a | SUDO_USER=hermes AGENT_DISPATCH_ALLOW_CHANGE=1 "$script" homelab-infra change) || true
-expect 'sudo cannot switch change jobs on' "$out" '.status == "blocked" and (.summary | contains("switched off"))'
+lines_before=$(wc -l < "$build_log")
+out=$(printf 'make a change' | SUDO_USER=hermes AGENT_DISPATCH_REPO_ENV_DIR="$repo_env_dir" AGENT_DISPATCH_PROJECTS="$projects" \
+    AGENT_DISPATCH_BUILD_CHANGE="$fake_build" "$script" homelab-infra change) || true
+expect 'sudo cannot bring its own builder' "$out" '.status == "blocked" and (.summary | contains("no builder"))'
+[[ $(wc -l < "$build_log") == "$lines_before" ]] || fail 'overrides honoured under sudo for a build'
 
 # The real gatherer, for a Home Assistant alert: the instance comes from the service's prefix,
 # hactl is asked about that instance only, and tailnet names and addresses do not reach the evidence.

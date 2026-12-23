@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Runs one build job as the builder user, inside build-job@.service: copy, setup, agent, hand-over.
+# The hand-over is a patch, an answer and pictures; the dispatcher trusts none of them.
+
+set -Eeuo pipefail
+
+umask 077
+
+readonly lib=/usr/local/lib/builder
+readonly job=/var/lib/builder/$1
+readonly in=$job/in work=$job/work out=$job/out
+readonly repo=$work/repo
+
+# Leaves an answer in the shape of result.schema.json for a job that ends without the agent's own.
+give_up() {
+    local stop_reason=$1 summary=$2
+    jq -n --arg stop "$stop_reason" --arg summary "${summary:0:1500}" \
+        '{status: "failed", summary: (if $summary == "" then "the job ended without an answer" else $summary end),
+          title: "", description: "", checks: [], check_live: [], undo: "", pictures: [], followups: [],
+          stop_reason: $stop}' > "$out/result.json"
+    exit 1
+}
+
+request() {
+    jq -r "$1" "$in/request.json"
+}
+
+mkdir -p "$HOME" "$BUILD_PICTURES"
+git clone --quiet --branch main "$in/repo.bundle" "$repo" 2>>"$out/setup.log" \
+    || give_up setup 'the repository copy could not be unpacked'
+cd "$repo"
+git config user.name builder
+git config user.email builder@localhost
+git switch --quiet --create "$(request .branch)" --no-track "origin/$(request .start)"
+start_commit=$(git rev-parse HEAD)
+
+if [[ -f Makefile ]] && grep -q '^setup:' Makefile; then
+    timeout "$BUILD_SETUP_TIMEOUT" make setup </dev/null >>"$out/setup.log" 2>&1 \
+        || give_up setup "make setup failed: $(tail -n 5 "$out/setup.log")"
+fi
+[[ -z "$(git status --porcelain)" ]] || give_up setup 'make setup changes tracked files, so the copy is not clean'
+
+answer=$work/answer.json
+"$lib/agents/$BUILD_AGENT" "$in/prompt.md" "$lib/instructions.md" "$lib/result.schema.json" "$answer" "$out/worker.log" \
+    || give_up "$(jq -r '.stop_reason // "error"' "$answer" 2>/dev/null || printf error)" \
+        "$(jq -r '.summary // empty' "$answer" 2>/dev/null || true)"
+
+git diff --binary --full-index --no-renames --no-ext-diff --no-textconv --no-color "$start_commit" HEAD > "$out/change.patch"
+
+index=0
+while IFS= read -r file; do
+    index=$(( index + 1 ))
+    cp -- "$BUILD_PICTURES/$(basename -- "$file")" "$out/picture-$index.png" 2>/dev/null || true
+done < <(jq -r '.pictures[].file' "$answer")
+
+uncommitted=$(git status --porcelain | cut -c4- | head -n 20 | jq -Rsc 'split("\n") | map(select(. != ""))')
+jq --argjson uncommitted "$uncommitted" '. + {uncommitted: $uncommitted}' "$answer" > "$out/result.json"

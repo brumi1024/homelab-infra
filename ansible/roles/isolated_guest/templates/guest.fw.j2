@@ -1,0 +1,36 @@
+# Managed by Ansible (isolated_guest): {{ item.name }} reaches the internet and its resolvers, nothing at home.
+
+[OPTIONS]
+
+enable: 1
+policy_in: DROP
+policy_out: REJECT
+macfilter: 1
+ipfilter: 1
+dhcp: 0
+ndp: 0
+radv: 0
+
+[IPSET internet]
+
+0.0.0.0/1
+128.0.0.0/1
+!0.0.0.0/8
+!10.0.0.0/8
+!100.64.0.0/10
+!127.0.0.0/8
+!169.254.0.0/16
+!172.16.0.0/12
+!192.168.0.0/16
+!224.0.0.0/3
+
+[IPSET resolvers]
+
+{% for resolver in item.resolvers %}
+{{ resolver }}
+{% endfor %}
+
+[RULES]
+
+OUT DNS(ACCEPT) -dest +guest/resolvers
+OUT ACCEPT -dest +guest/internet

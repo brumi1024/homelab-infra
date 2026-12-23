@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Runs Claude Code on the checked-out branch: claude <prompt> <instructions> <schema> <answer> <log>.
+# Exits 0 with the structured answer, or non-zero with {"stop_reason", "summary"} in its place.
+
+set -Eeuo pipefail
+
+prompt=$1 instructions=$2 schema=$3 answer=$4 log=$5
+
+stop() {
+    jq -n --arg stop "$1" --arg summary "$2" '{stop_reason: $stop, summary: $summary}' > "$answer"
+    exit 1
+}
+
+# The gateway swaps the placeholder for the real key; Claude Code only needs to find one.
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8400 ANTHROPIC_API_KEY=added-by-the-model-gateway
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+
+rc=0
+claude -p \
+    --model "$BUILD_MODEL" \
+    --permission-mode auto \
+    --permission-prompts none \
+    --settings /usr/local/lib/builder/claude.settings.json \
+    --strict-mcp-config --mcp-config '{"mcpServers": {}}' \
+    --output-format stream-json --verbose \
+    --json-schema "$(jq -c 'del(."$schema", .title)' "$schema")" \
+    --max-budget-usd "$BUILD_BUDGET_USD" \
+    --max-turns "$BUILD_MAX_TURNS" \
+    --append-system-prompt-file "$instructions" \
+    < "$prompt" > "$log" 2>&1 || rc=$?
+
+# Auto mode refuses every action when the model service does not run its safety check.
+[[ -z "$(jq -R 'fromjson? | select(.decision_reason_code? == "auto_mode_no_check_in_session")' "$log")" ]] \
+    || stop no_safety_check "the model service did not run auto mode's safety check, so the agent could do nothing"
+
+result=$(jq -cR 'fromjson? | select(.type? == "result")' "$log" | tail -n 1)
+[[ -n "$result" ]] || stop no_output "the agent ended without a result (exit $rc): $(tail -n 3 "$log" | cut -c1-500)"
+case "$(jq -r '.subtype // ""' <<<"$result")" in
+    success) ;;
+    error_max_budget_usd) stop budget "the agent used up its budget of $BUILD_BUDGET_USD USD" ;;
+    error_max_turns) stop max_turns 'the agent reached its limit of turns' ;;
+    *) stop error "the agent failed: $(jq -r '.result // .subtype // "no reason given"' <<<"$result" | cut -c1-500)" ;;
+esac
+jq -e '.structured_output | type == "object"' <<<"$result" >/dev/null || stop invalid_output 'the agent gave no structured answer'
+jq '.structured_output + {cost_usd: (.total_cost_usd // null)}' <<<"$result" > "$answer"

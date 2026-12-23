@@ -1,0 +1,20 @@
+{
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
+  "permissions": {
+    "deny": [
+      "Workflow",
+      "RemoteTrigger",
+      "CronCreate",
+      "CronDelete",
+      "ScheduleWakeup",
+      "SendMessage",
+      "PushNotification",
+      "SavePlugin",
+      "EnterWorktree",
+      "ExitWorktree"
+    ]
+  }
+}

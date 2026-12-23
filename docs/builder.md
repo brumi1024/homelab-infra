@@ -1,0 +1,93 @@
+# Builder
+
+A `change` job of [agent-dispatch](agent-dispatch.md) runs code nobody has read: what the agent writes, the repository's setup and tests, and every package those install.
+It runs in a container of its own that holds no credential and reaches nothing at home.
+What comes back is checked before it becomes a pull request, and a person merges it.
+
+## How a change travels
+
+1. The router hands a request to `agent-dispatch <repo> change` on the agent box.
+2. `build_change.py` packs the current `main` as a Git bundle and passes it to `build-job` in the builder, over SSH to the Proxmox host and then `pct exec`.
+3. The builder unpacks the copy, runs `make setup` when the repository has that target, and starts the agent on a new branch.
+4. Its commits leave as one patch, beside a structured answer, up to eight pictures and the logs.
+5. `build_change.py` applies the patch in a scratch repository, checks the result, commits it under the agent box's Git identity and opens the pull request.
+6. The phone gets the summary, and a tap opens the pull request.
+
+The agent box runs nothing that came from the builder: a tree of files, text and PNG pictures are all that cross over.
+The builder's own commits stay behind, so no author, message or hook of theirs reaches the repository.
+
+## What keeps it closed
+
+- **Network.** The Proxmox firewall lets the container reach the internet and its resolvers, and rejects every private, tailnet and multicast address and all of IPv6.
+  The `isolated_guest` role writes those rules on the Proxmox host, so root inside the container cannot lift them.
+- **No way in.** Nothing listens beyond the loopback interface: the role masks SSH and the packaged web server, and `pct exec` from the Proxmox host is the only entrance.
+- **No credential for a job.** The model key belongs to root and is read by `model-gateway`, a local proxy that adds it to requests for the Messages API alone.
+  The agent and everything it starts see a placeholder.
+- **Nothing left for the next job.** A job runs as the `builder` user, writes only to its own directory and starts with an empty home and no shared cache, and its working copy is deleted when it ends.
+- **A check before every job.** `check-isolation` tries the addresses in `builder_must_not_reach`; when one answers, or the internet does not, the job does not start.
+- **Limits.** One job at a time, two hours, 15 USD and 300 turns per job, and 90 percent of the container's memory.
+  A spending limit on the key's workspace is the backstop.
+
+## What is refused before anything is pushed
+
+- A change to `.github/`, `.forgejo/` or `.gitea/`, because a CI definition decides what runs and with which rights.
+- A submodule, a link that leaves the repository, or a file name with characters that cannot be shown.
+- More than 200 files, 2 MB in one file or 20 MB in all.
+- Anything shaped like an API key, a private key or an access token, in the change or in the text of the pull request.
+- For a repository on GitHub also tailnet names and addresses, and whatever `private-patterns` on the agent box lists.
+
+A refused job reports the place and the reason, and never the matching text.
+Its change stays on the builder for two days.
+Files that steer an agent or run by themselves, such as `AGENTS.md`, `Makefile` and `package.json`, are allowed and named at the top of the pull request and in the message.
+
+## Reading a pull request from the builder
+
+Until you have read the diff, let CI run it and nothing else.
+A checkout of the branch on the agent box or a desktop machine would run unread code beside real credentials: `make`, a test, an editor that loads the project's settings, or an agent that reads its instructions is enough.
+Ask for a correction with `--resume <job>`, which gives the builder the open pull request with everything pushed to it since.
+
+CI runs the same unread code, so a self-hosted runner needs the same lock; [guests.md](guests.md#close-a-guest-off) has both halves of it.
+
+## Set it up
+
+1. Create an unprivileged Debian container with a static address, as in [guests.md](guests.md#create); 4 cores, 8 GiB of memory and 32 GiB of disk carry a repository with browser tests.
+   Give it no Tailscale, and leave it out of the backup, because it holds nothing worth keeping.
+2. Close it off with `isolated_guest`, as in [guests.md](guests.md#close-a-guest-off), and add it to the `builders` group as in `hosts.example.yml`.
+3. Create the model key item from [1password.md](1password.md#builder-model-key-or-builder_model_key_item) and name it in `builder_model_key_item`.
+4. Apply the role, then check it:
+
+   ```bash
+   make baseline TAGS=isolated_guest,builder
+   make baseline TAGS=isolated_guest,builder APPLY=1
+   make verify TAGS=isolated_guest,builder
+   ```
+
+5. Install the wrapper on the agent box as in [agent-dispatch.md](agent-dispatch.md#install), and name the builder in `~/.config/agent-dispatch/builder.env`:
+
+   ```
+   BUILDER_HOST=pve-1
+   BUILDER_VMID=112
+   FORGEJO_URL=https://git.example.org
+   ```
+
+   `FORGEJO_URL` is needed only for pictures in pull requests on Forgejo.
+   Public repositories get no pictures.
+6. Where a repository is public, list what must never appear there in `~/.config/agent-dispatch/private-patterns`, one regular expression per line: a personal domain, the name of the tailnet, a public address.
+
+The agent box needs root SSH to the Proxmox host, and push access to the repositories.
+On GitHub the change goes to a `builder/<job>` branch and `gh` opens the pull request.
+On Forgejo it is pushed to `refs/for/main`, which Forgejo treats like a pull request from a fork: its CI gets no secrets and a read-only token.
+Protect `main` on both, so that neither path can end there.
+
+## Change the agent
+
+`builder_agent` names a script in `roles/builder/files/agents/`.
+It is called with five paths - the request, the standing instructions, the answer's schema, the answer and the log - in the checked-out copy, and exits 0 once it has written an answer that fits the schema.
+Another vendor's agent needs a script of its own, a location in `model-gateway.conf` for its API, and its key there.
+
+`claude` runs Claude Code in auto mode, whose safety check happens in the Messages API.
+If the service ever answers without that check, every action is refused and the job ends with `stop_reason: no_safety_check`.
+
+## Tests
+
+`make builder-test` (also run by `make maint-test` and so by CI) runs shellcheck on the builder's scripts and `tests/builder`, which gives `build_change.py` hostile and broken results from a fake builder.
