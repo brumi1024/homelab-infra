@@ -133,6 +133,19 @@ run_dashboard_issue() {
     printf 'renovate-dashboard\t%s\n' "$status" >> "$manifest"
 }
 
+# One check per guest, so that each has its own finding.
+run_backup_ages() {
+    local vmid status text
+
+    run_check backup-ages "$repo_root" "$repo_root/scripts/maint/backup-age.sh"
+    while IFS=$'\t' read -r vmid status text; do
+        [[ "$vmid" =~ ^[0-9]+$ && "$status" =~ ^[01]$ ]] || continue
+        printf '%s\n' "$text" > "$output_dir/checks/backup-$vmid.out"
+        printf '%s\n' "$status" > "$output_dir/checks/backup-$vmid.status"
+        printf 'backup-%s\t%s\n' "$vmid" "$status" >> "$manifest"
+    done < "$output_dir/checks/backup-ages.out"
+}
+
 run_check verify "$repo_root" make verify
 for tag in $verify_tags; do
     run_check "verify-$tag" "$repo_root" make verify "TAGS=$tag"
@@ -143,6 +156,7 @@ inventory_bin=${MAINT_ANSIBLE_INVENTORY_BIN:-$repo_root/.venv/bin/ansible-invent
 [[ -x "$inventory_bin" ]] || inventory_bin=ansible-inventory
 run_check inventory-graph "$repo_root/ansible" "$inventory_bin" -i inventory/hosts.yml --graph
 run_tailscale
+[[ -z ${MAINT_BACKUP_HOST:-} ]] || run_backup_ages
 
 if [[ ${MAINT_SKIP_REPOS:-0} == 1 ]]; then
     record_skip repositories 'repository checks disabled by MAINT_SKIP_REPOS'

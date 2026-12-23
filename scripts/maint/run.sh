@@ -456,6 +456,7 @@ notification_summary=$summary_one_line
 if [[ "$notification_status" != ok ]]; then
     notify "$notification_status" "$notification_summary"
 fi
+"$repo_root/scripts/maint/cards.sh" "$current" "$state_dir/cards" "$run_date" || warn 'not every finding became a card'
 
 printf 'status=%s\n' "$status"
 printf 'publish_status=%s\n' "$publish_status"

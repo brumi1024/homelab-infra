@@ -403,4 +403,96 @@ done
 [[ $(cat "$gather_out/checks/home-drift.out") == 'drift -i home in ha-config' ]]
 [[ $(cat "$gather_out/checks/sequoia-validate.out") == 'validate -i sequoia in ha-config' ]]
 
+# The age of each guest's last backup, from one read-only SSH call.
+cat > "$fake_bin/ssh" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+printf '%s\n' "$*" | head -n 1 >> "$MAINT_TEST_SSH_LOG"
+mode=$(cat "$MAINT_TEST_BACKUP_MODE")
+[[ "$mode" != down ]] || { printf 'ssh: no route\n' >&2; exit 255; }
+printf '%s\n' '[{"vmid":101,"name":"web"},{"vmid":102,"name":"db"},{"vmid":103,"name":"scratch"},{"vmid":104,"name":"new"}]' \
+    '[{"vmid":103,"name":"scratch","type":"lxc"}]'
+now=$(date +%s)
+age=30
+[[ "$mode" != fresh ]] || age=1
+printf '[{"vmid":101,"ctime":%s,"size":5},{"vmid":101,"ctime":%s,"size":5},{"vmid":102,"ctime":%s,"size":5},{"vmid":104,"ctime":%s,"size":5}]\n' \
+    "$((now - 900000))" "$((now - 3600))" "$((now - age * 3600))" "$((now - 3600))"
+EOF
+chmod +x "$fake_bin/ssh"
+backup_mode=$tmp_dir/backup-mode
+export MAINT_TEST_BACKUP_MODE=$backup_mode MAINT_TEST_SSH_LOG=$calls/ssh MAINT_BACKUP_HOST=root@pve-1
+backup_age() { PATH="$fake_bin:$PATH" "$repo_root/scripts/maint/backup-age.sh"; }
+echo stale > "$backup_mode"
+ages=$(backup_age)
+[[ $(cut -f1,2 <<<"$ages" | tr '\t\n' ':|') == '101:0|102:1|104:0|' ]] || { printf 'backup ages: %s\n' "$ages" >&2; exit 1; }
+grep -q 'guest 102 (db): the last backup, from .*Z, is older than 26 hours' <<<"$ages"
+[[ $(MAINT_BACKUP_MAX_AGE_HOURS=48 backup_age | cut -f2 | sort -u) == 0 ]]
+MAINT_BACKUP_GUESTS='103 999' backup_age > "$tmp_dir/ages"
+grep -qx $'103\t1\tguest 103 (scratch) has no backup' "$tmp_dir/ages"
+grep -qx $'999\t1\tguest 999 (unknown guest) has no backup' "$tmp_dir/ages"
+ssh_calls=$(wc -l < "$calls/ssh")
+# shellcheck disable=SC2016  # nothing may expand it
+if MAINT_BACKUP_STORAGE='pbs; $(id)' backup_age 2>/dev/null; then exit 1; fi
+[[ $(wc -l < "$calls/ssh") == "$ssh_calls" ]]
+
+# Each check that starts to fail makes one card, and a new one only after it passed in between.
+card_mode=$tmp_dir/card-mode
+cat > "$tmp_dir/card-command" <<EOF
+#!/usr/bin/env bash
+[[ "\$*" == 'ops card' ]] || exit 9
+cat >> "$calls/cards"
+[[ "\$(cat "$card_mode")" == ok ]] || exit 1
+printf '{"id":"t_1"}\n'
+EOF
+chmod +x "$tmp_dir/card-command"
+: > "$calls/cards"
+echo clean > "$mode_file"
+cards() { wc -l < "$calls/cards" | tr -d ' '; }
+expect_cards() {
+    [[ $(cards) == "$1" ]] || { printf '%s cards after %s, expected %s\n' "$(cards)" "$maint_run_id" "$1" >&2; exit 1; }
+}
+failing_run() {
+    maint_run_id=$1
+    if run_maint > "$tmp_dir/cards.out" 2> "$tmp_dir/cards.err"; then
+        printf '%s unexpectedly succeeded\n' "$1" >&2
+        exit 1
+    fi
+}
+
+failing_run 16-cards-off
+expect_cards 0
+export CARD_COMMAND="$tmp_dir/card-command ops card"
+
+echo down > "$card_mode"
+pushes=$(wc -l < "$calls/curl")
+failing_run 17-board-down
+grep -q 'status=failed' "$tmp_dir/cards.out"
+if grep -q internal_error "$tmp_dir/cards.out"; then exit 1; fi
+grep -q 'no card for backup-102' "$tmp_dir/cards.err"
+(( $(wc -l < "$calls/curl") > pushes ))
+
+echo ok > "$card_mode"
+: > "$calls/cards"
+failing_run 18-card
+expect_cards 1
+jq -e 'keys == ["body", "key", "title"] and .key == "maint:backup-102:2026-08-24" and .title == "Maintenance check fails: backup-102"
+    and (.body | contains("guest 102 (db)") and contains("- review the fixture"))' "$calls/cards" > /dev/null
+failing_run 19-repeat
+expect_cards 1
+echo down > "$backup_mode"
+failing_run 20-list-down
+expect_cards 2
+grep -q '"key":"maint:backup-ages:' "$calls/cards"
+echo stale > "$backup_mode"
+failing_run 21-list-back
+expect_cards 2
+echo fresh > "$backup_mode"
+maint_run_id=22-resolved
+run_maint > /dev/null
+expect_cards 2
+[[ -z "$(ls "$state_dir/cards")" ]]
+echo stale > "$backup_mode"
+failing_run 23-back-again
+expect_cards 3
+
 printf 'maintenance gather, compare, and run tests passed\n'
