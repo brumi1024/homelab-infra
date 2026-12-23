@@ -60,6 +60,7 @@ env > "$env_capture"
 pwd > "$tmp_dir/cwd"
 git branch --show-current > "$tmp_dir/branch" 2>/dev/null || true
 prompt=\$(cat)
+printf '%s' "\$prompt" > "$tmp_dir/prompt"
 [[ "\$prompt" == *"check the estate"* || "\$prompt" == *"Alert from"* ]]
 init='{"type":"system","subtype":"init","apiKeySource":"none"}'
 ok='{"status":"ok","summary":"All hosts match.","artifacts":[{"kind":"report","ref":"make verify"}],"approval":null,"followups":[]}'
@@ -246,6 +247,11 @@ expect 'allowlist' "$out" '.status == "blocked" and .stop_reason == "usage"'
 
 out=$(dispatch 'check the estate' homelab-infra apply) && fail 'apply mode accepted'
 expect 'apply not built' "$out" '.status == "blocked" and .stop_reason == "usage"'
+
+out=$(dispatch '/config language=x check the estate' homelab-infra read)
+expect 'question that looks like a command' "$out" '.status == "ok"'
+[[ "$(head -c1 "$tmp_dir/prompt")" != / ]] || fail 'question reached claude as a command'
+[[ "$(tail -n1 "$tmp_dir/prompt")" == '/config language=x check the estate' ]] || fail 'question changed'
 
 out=$(dispatch '   ' homelab-infra read) && fail 'empty prompt accepted'
 expect 'empty prompt' "$out" '.status == "blocked"'

@@ -11,6 +11,7 @@ sudo -u agent /usr/local/bin/agent-dispatch --job|--stop <job>
 A router on another machine calls `ops-dispatch` with the same words; see [agent-boxes.md](agent-boxes.md).
 
 The prompt is read from standard input, so it never shows in the sudo log or the process list.
+A `read` worker gets it below a fixed first line, because Claude Code runs a prompt that starts with `/` as a command of its own.
 `--job` prints a stored result, `status: running` while a detached job is still going, or `failed` when it was interrupted, for example by a reboot.
 `--stop` ends a running `change` job, which then reports `stop_reason: stopped`.
 
