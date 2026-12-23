@@ -490,6 +490,9 @@ elif [[ "$mode" == read ]]; then
         run_worker_env timeout 120 git -C "$dir" pull --quiet --ff-only >>"$job_dir/stderr" 2>&1 \
             || printf 'agent-dispatch: could not fast-forward %s\n' "$dir" >>"$job_dir/stderr"
     done
+    # Claude Code runs a prompt that starts with "/" as a command of its own, and /config writes to this user's settings.
+    prompt="Request from the chat router:
+$prompt"
 fi
 
 [[ "$mode" != diagnose ]] || schema_file=$lib_dir/diagnose.schema.json
