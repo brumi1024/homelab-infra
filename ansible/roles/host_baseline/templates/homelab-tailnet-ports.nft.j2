@@ -1,0 +1,35 @@
+# Managed by Ansible (host_baseline): the listed ports of this host answer the tailnet, itself and the listed sources.
+table inet homelab_tailnet_ports
+delete table inet homelab_tailnet_ports
+{% if homelab_tailnet_only_ports | length > 0 %}
+table inet homelab_tailnet_ports {
+    chain prerouting {
+        # Ahead of Docker's DNAT, so a rule sees the published port.
+        type filter hook prerouting priority mangle; policy accept;
+        ct direction reply accept
+        iifname "lo" accept
+        iifname "{{ homelab_security_tailscale_interface }}" accept
+{% for entry in homelab_tailnet_only_ports %}
+{% for protocol in entry.protocols | default(['tcp']) %}
+{% for source in entry.sources | default([]) %}
+        {{ 'ip6' if ':' in source else 'ip' }} saddr {{ source }} {{ protocol }} dport {{ entry.port }} accept
+{% endfor %}
+        # unicast is what this host forwards; everything else is addressed to it.
+        fib daddr type != unicast {{ protocol }} dport {{ entry.port }} drop
+{% endfor %}
+{% endfor %}
+    }
+
+    # A neighbour could route to a container's own address and pass the published port by.
+    chain forward {
+        type filter hook forward priority filter; policy accept;
+        ct direction reply accept
+        ct status dnat accept
+        iifname "{{ homelab_security_tailscale_interface }}" accept
+        iifname "docker0" accept
+        iifname "br-*" accept
+        oifname "docker0" drop
+        oifname "br-*" drop
+    }
+}
+{% endif %}

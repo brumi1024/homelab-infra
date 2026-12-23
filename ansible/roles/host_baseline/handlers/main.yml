@@ -23,6 +23,13 @@
     state: restarted
   when: homelab_docker_proxy_firewall_enabled | bool
 
+- name: Load the tailnet-only port rules
+  ansible.builtin.systemd:
+    name: homelab-tailnet-ports.service
+    enabled: true
+    state: restarted
+  when: not ansible_check_mode
+
 - name: Restart tailscaled
   ansible.builtin.systemd:
     name: tailscaled.service

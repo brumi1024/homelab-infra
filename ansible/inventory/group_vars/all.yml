@@ -105,6 +105,17 @@ homelab_docker_proxy_container_port: 2375
 # homelab_docker_proxy_source_ip is discovered at run time from the Core
 # host, because iptables source matching needs a literal address. See
 # roles/host_baseline/tasks/discover_core_tailnet_ip.yml.
+# Ports of this host that only the tailnet may reach, Docker's published ports
+# included, over IPv4 and IPv6. Containers count as outside: one that needs such
+# a service joins its Docker network, or is listed in sources.
+#
+#   - port: 4000
+#     protocols: [tcp]           # the default
+#     sources: ["192.0.2.14"]    # further addresses to admit, none by default
+homelab_tailnet_only_ports: []
+# Inventory host on the same local network, in no sources list, from which
+# verify checks that these ports stay closed. Empty skips that check.
+homelab_tailnet_only_probe_host: ""
 homelab_swap_size_mb: 0
 # TCP BBR is opt-in because the useful setting depends on the network
 # namespace that sends traffic. "module" loads and persists the host kernel

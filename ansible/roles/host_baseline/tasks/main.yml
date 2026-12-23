@@ -17,6 +17,10 @@
 - name: Include firewall tasks
   ansible.builtin.include_tasks: firewall.yml
 
+- name: Include tailnet-only port tasks
+  ansible.builtin.include_tasks: tailnet_ports.yml
+  tags: tailnet_ports
+
 - name: Include reliability tasks
   ansible.builtin.include_tasks: reliability.yml
 

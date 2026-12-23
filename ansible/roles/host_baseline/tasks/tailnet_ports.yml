@@ -1,0 +1,42 @@
+---
+- name: Look for rules from an earlier run
+  ansible.builtin.stat:
+    path: /etc/homelab-tailnet-ports.nft
+  register: host_baseline_tailnet_ports_file
+  tags: tailnet_ports
+
+- name: Install nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+  when: homelab_tailnet_only_ports | length > 0
+  tags: tailnet_ports
+
+# An emptied list still renders, because the file then removes the table.
+- name: Install the tailnet-only port rules
+  ansible.builtin.template:
+    src: homelab-tailnet-ports.nft.j2
+    dest: /etc/homelab-tailnet-ports.nft
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Load the tailnet-only port rules
+  when: homelab_tailnet_only_ports | length > 0 or host_baseline_tailnet_ports_file.stat.exists
+  tags: tailnet_ports
+
+- name: Install the tailnet-only port service
+  ansible.builtin.template:
+    src: homelab-tailnet-ports.service.j2
+    dest: /etc/systemd/system/homelab-tailnet-ports.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Load the tailnet-only port rules
+  when: homelab_tailnet_only_ports | length > 0 or host_baseline_tailnet_ports_file.stat.exists
+  tags: tailnet_ports
