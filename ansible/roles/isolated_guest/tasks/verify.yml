@@ -1,0 +1,121 @@
+---
+- name: Start with a clean isolation failure list
+  ansible.builtin.set_fact:
+    isolated_guest_failures: []
+  tags: isolated_guest
+
+- name: Require an address that proves the isolation
+  ansible.builtin.assert:
+    that: isolated_guest_canaries | length > 0
+    fail_msg: Name at least one "<address> <port>" in isolated_guest_canaries.
+  tags: isolated_guest
+
+- name: Read the state of the Proxmox firewall
+  ansible.builtin.command: pve-firewall status
+  register: isolated_guest_firewall
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: isolated_guest
+
+- name: Record a firewall that is not running as configured
+  ansible.builtin.set_fact:
+    isolated_guest_failures: >-
+      {{ isolated_guest_failures + [inventory_hostname ~ ' reports its firewall as "' ~ (isolated_guest_firewall.stdout | trim) ~ '".'] }}
+  when: "isolated_guest_firewall.stdout | trim != 'Status: enabled/running'"
+  tags: isolated_guest
+
+- name: Read the configuration of each isolated guest
+  ansible.builtin.command: "pct config {{ item.vmid }}"
+  register: isolated_guest_configs
+  loop: "{{ isolated_guest_containers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: false
+  check_mode: false
+  tags: isolated_guest
+
+- name: Record interfaces outside the firewall
+  ansible.builtin.set_fact:
+    isolated_guest_failures: "{{ isolated_guest_failures + [item.item.name ~ ' has an interface outside the firewall.'] }}"
+  loop: "{{ isolated_guest_configs.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.stdout_lines | select('match', 'net[0-9]+:') | reject('search', ',firewall=1(,|$)') | list | length > 0
+  tags: isolated_guest
+
+- name: Read the rules of each isolated guest
+  ansible.builtin.command: "cat /etc/pve/firewall/{{ item.vmid }}.fw"
+  register: isolated_guest_rules
+  loop: "{{ isolated_guest_containers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: isolated_guest
+
+- name: Record rules that differ from this repository
+  vars:
+    item: "{{ isolated_guest_rule.item }}"  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.set_fact:
+    isolated_guest_failures: "{{ isolated_guest_failures + [item.name ~ ' has other firewall rules than this repository.'] }}"
+  loop: "{{ isolated_guest_rules.results }}"
+  loop_control:
+    loop_var: isolated_guest_rule
+    label: "{{ isolated_guest_rule.item.name }}"
+  when: isolated_guest_rule.stdout | trim != lookup('ansible.builtin.template', 'guest.fw.j2') | trim
+  tags: isolated_guest
+
+# An address that is down refuses everybody, so it proves something only while it answers this host.
+- name: Try the addresses at home from the Proxmox host
+  ansible.builtin.command:
+    argv: "{{ ['bash', '-s', '--'] + isolated_guest_canaries }}"
+    stdin: "{{ lookup('ansible.builtin.file', 'reachable') }}"
+  register: isolated_guest_from_host
+  changed_when: false
+  check_mode: false
+  tags: isolated_guest
+
+- name: Record addresses that prove nothing
+  ansible.builtin.set_fact:
+    isolated_guest_failures: "{{ isolated_guest_failures + [item ~ ' does not answer ' ~ inventory_hostname ~ ', so it proves no isolation.'] }}"
+  loop: "{{ isolated_guest_canaries | difference(isolated_guest_from_host.stdout_lines) }}"
+  tags: isolated_guest
+
+- name: Try the same addresses and the internet from inside each guest
+  ansible.builtin.command:
+    argv: >-
+      {{
+        ['pct', 'exec', item.vmid | string, '--', 'bash', '-s', '--']
+        + isolated_guest_canaries + [isolated_guest_internet]
+      }}
+    stdin: "{{ lookup('ansible.builtin.file', 'reachable') }}"
+  register: isolated_guest_from_inside
+  loop: "{{ isolated_guest_containers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: isolated_guest
+
+- name: Record guests that reach the network at home or miss the internet
+  ansible.builtin.set_fact:
+    isolated_guest_failures: >-
+      {{
+        isolated_guest_failures
+        + [item.item.name ~ ' should reach ' ~ isolated_guest_internet ~ ' alone, and reached: '
+           ~ ((item.stdout_lines | join(', ')) or 'nothing') ~ ((' (' ~ (item.stderr | trim) ~ ')') if item.rc != 0 else '')]
+      }}
+  loop: "{{ isolated_guest_from_inside.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.rc != 0 or item.stdout_lines != [isolated_guest_internet]
+  tags: isolated_guest
+
+- name: Require every isolated guest to be closed off
+  ansible.builtin.assert:
+    that: isolated_guest_failures | length == 0
+    fail_msg: "{{ isolated_guest_failures }}"
+  tags: isolated_guest

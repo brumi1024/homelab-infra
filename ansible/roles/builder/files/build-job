@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Takes build jobs from the dispatcher, one at a time, and runs each as the unprivileged builder user.
+# Usage: build-job submit <job>        tar of request.json, prompt.md and repo.bundle on standard input
+#        build-job status <job>        prints {"state": "running" | "finished" | "lost", ...}
+#        build-job fetch <job> <file>  result.json, change.patch, setup.log, worker.log or picture-<n>.png
+#        build-job stop <job>
+#        build-job remove <job>
+
+set -Eeuo pipefail
+
+umask 027
+
+readonly jobs_dir=/var/lib/builder
+readonly job_pattern='^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$'
+readonly file_pattern='^(result\.json|change\.patch|setup\.log|worker\.log|picture-[1-8]\.png)$'
+readonly keep_minutes=2880
+readonly busy=75
+
+die() {
+    printf 'build-job: %s\n' "$1" >&2
+    exit "${2:-1}"
+}
+
+(( $# >= 2 )) || die 'usage: build-job submit|status|fetch|stop|remove <job> [<file>]' 2
+action=$1
+job=$2
+[[ "$job" =~ $job_pattern ]] || die 'malformed job id' 2
+dir=$jobs_dir/$job
+unit=build-job@$job.service
+
+is_running() {
+    [[ -n "$(systemctl list-units --plain --no-legend --state=active,activating,deactivating "$1")" ]]
+}
+
+case "$action" in
+    submit)
+        exec 9>/run/build-job.lock
+        flock -n 9 || die 'another job is being submitted' "$busy"
+        ! is_running 'build-job@*.service' || die 'a job is already running' "$busy"
+        [[ -s /etc/builder/model-key.conf ]] || die 'no model key is installed'
+        [[ ! -e "$dir" ]] || die 'this job already exists' 2
+        find "$jobs_dir" -mindepth 1 -maxdepth 1 -mmin "+$keep_minutes" -exec rm -rf {} +
+        install -d -o root -g builder -m 0750 "$dir" "$dir/in"
+        install -d -o builder -g builder -m 0700 "$dir/work" "$dir/out"
+        tar -x -C "$dir/in" --no-same-owner --no-same-permissions request.json prompt.md repo.bundle
+        chgrp builder "$dir"/in/*
+        systemctl start "$unit" 9>&- 2>/dev/null \
+            || die "the job did not start: $(jq -r '.detail' "$dir/state.json" 2>/dev/null || printf 'no reason recorded')"
+        ;;
+    status)
+        [[ -d "$dir" ]] || die 'unknown job' 2
+        # Asked in this order, because the state is written just before the unit goes away.
+        state=lost
+        ! is_running "$unit" || state=running
+        if [[ -r "$dir/state.json" ]]; then
+            cat "$dir/state.json"
+        else
+            printf '{"state": "%s"}\n' "$state"
+        fi
+        ;;
+    fetch)
+        [[ "${3:-}" =~ $file_pattern ]] || die 'not a file a job hands over' 2
+        # Read as the builder user, so a planted link could only show what that user may read anyway.
+        [[ -f "$dir/out/$3" && ! -L "$dir/out/$3" ]] || die 'the job did not hand this over'
+        runuser -u builder -- cat "$dir/out/$3"
+        ;;
+    stop)
+        systemctl stop "$unit"
+        ;;
+    remove)
+        systemctl stop "$unit"
+        rm -rf "$dir"
+        ;;
+    *)
+        die "unknown action: $action" 2
+        ;;
+esac

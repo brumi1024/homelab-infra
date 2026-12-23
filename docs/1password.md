@@ -140,6 +140,16 @@ Create this item to have a failed rsync push raise a notification; leave `rsync_
 | `url` | Text | Endpoint a failed job posts to, for example an ntfy topic URL. |
 | `token` | Password | Optional ntfy access token with write access to that topic, read only when `rsync_push_failure_notify_token_field` names it; sent as a bearer header. |
 
+### `Builder Model Key` (or `builder_model_key_item`)
+
+Create an API Credential item for the [builder](builder.md) and put its name in `builder_model_key_item`; while that is empty, the builder refuses every job.
+
+| Field | Type | Purpose |
+| --- | --- | --- |
+| `credential` | Password | API key of the model provider, read by the builder's local proxy only. |
+
+Use a key of its own, in a workspace with a monthly spending limit.
+
 ## Setup and verification
 
 1. Create the vault or choose an existing dedicated vault.

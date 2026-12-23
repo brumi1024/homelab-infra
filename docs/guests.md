@@ -84,6 +84,33 @@ make guest GUEST_ACTION=resize EXTRA_VARS="-e @/private/tmp/guest-resize.yml"
 The size is the requested final size, not a `+GiB` increment.
 Proxmox storage shrink is outside this role, so confirm the value is larger than the current rootfs before approving the mutation.
 
+## Close a guest off
+
+`isolated_guest` puts a container that runs code nobody has read behind the Proxmox firewall: it reaches the internet and its resolvers, and nothing at home.
+The [builder](builder.md) needs it, and so does a self-hosted CI runner, which runs every pull request before anybody has read it.
+
+Three things have to be true first.
+
+- The datacenter firewall is on. The role stops when it is off and does not turn it on, because that affects the host and every other guest.
+- The container has one interface, `net0`, with a static address, because the rules pin that address and would cut off one from DHCP.
+- The router blocks the container as well, if it answers on the site's public address from inside.
+  That address is public, so no rule against private ones covers it; block traffic from the container's address to the router itself and to the hosts behind its port forwards.
+
+Then list the container and the addresses that prove it closed under the Proxmox host in the `isolated_guests` group, as `hosts.example.yml` shows.
+
+```bash
+make baseline TAGS=isolated_guest
+make baseline TAGS=isolated_guest APPLY=1
+make verify TAGS=isolated_guest
+```
+
+The dry run shows the rules; applying them also sets `firewall=1` on `net0`, which needs no restart.
+`verify` tries every canary from the host, where it must answer, and from inside the container, where it must not.
+`public` in place of an address stands for the site's own public address, so `public 443` covers the router rule.
+
+The rules leave no way in, so remove Tailscale from the container and use `pct exec`.
+On a Forgejo or Gitea runner also set `docker_host: "-"` in the `container` section of its configuration: with a socket path there, each job gets the runner's container engine, and with it root on the runner.
+
 ## Variable reference
 
 | Variable | Used by | Required or default |

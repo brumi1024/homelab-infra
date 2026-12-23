@@ -61,3 +61,18 @@
   roles:
     - role: rsync_push
       tags: [rsync_push]
+
+- name: Close off the guests that run unread code
+  hosts: isolated_guests
+  become: true
+  gather_facts: false
+  roles:
+    - role: isolated_guest
+      tags: [isolated_guest]
+
+- name: Apply the builder role
+  hosts: builders
+  gather_facts: false
+  roles:
+    - role: builder
+      tags: [builder]

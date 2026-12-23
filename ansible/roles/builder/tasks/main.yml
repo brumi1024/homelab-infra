@@ -1,0 +1,225 @@
+---
+- name: Require an address that proves the isolation
+  ansible.builtin.assert:
+    that: builder_must_not_reach | length > 0
+    fail_msg: Name at least one "<address> <port>" in builder_must_not_reach.
+  tags: builder
+
+# The only way in is pct exec from the Proxmox host.
+- name: Look for an SSH server from the container template
+  ansible.builtin.stat:
+    path: "/usr/lib/systemd/system/{{ item }}"
+  loop: [ssh.socket, ssh.service]
+  register: builder_ssh_units
+  check_mode: false
+  tags: builder
+
+- name: Switch the SSH server off
+  ansible.builtin.systemd:
+    name: "{{ item.item }}"
+    state: stopped
+    enabled: false
+    masked: true
+  loop: "{{ builder_ssh_units.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.exists
+  tags: builder
+
+# The gateway below runs nginx under its own unit; the packaged one would serve a page on port 80.
+- name: Keep the packaged web server off
+  ansible.builtin.file:
+    src: /dev/null
+    dest: /etc/systemd/system/nginx.service
+    state: link
+  notify: Reload systemd
+  tags: builder
+
+- name: Install the base packages
+  ansible.builtin.apt:
+    name: "{{ builder_packages + builder_browser_packages }}"
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+  tags: builder
+
+- name: Install the signing keys of the package sources
+  ansible.builtin.get_url:
+    url: "{{ item.key_url }}"
+    checksum: "sha256:{{ item.sha256 }}"
+    dest: "/etc/apt/keyrings/{{ item.name }}.asc"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ builder_package_sources }}"
+  loop_control:
+    label: "{{ item.name }}"
+  tags: builder
+
+- name: Add the package sources
+  ansible.builtin.deb822_repository:
+    name: "{{ item.name }}"
+    uris: "{{ item.uri }}"
+    suites: "{{ item.suite }}"
+    components: main
+    signed_by: "/etc/apt/keyrings/{{ item.name }}.asc"
+  loop: "{{ builder_package_sources }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: builder_sources
+  tags: builder
+
+# A first dry run has not added the sources, so it cannot find their packages.
+- name: Install the packages of those sources
+  ansible.builtin.apt:
+    name: "{{ builder_package_sources | map(attribute='package') }}"
+    state: present
+    install_recommends: false
+    update_cache: "{{ builder_sources is changed }}"
+  ignore_errors: "{{ ansible_check_mode }}"
+  tags: builder
+
+- name: Let unattended upgrades cover those sources
+  ansible.builtin.template:
+    src: 52builder-upgrades.j2
+    dest: /etc/apt/apt.conf.d/52builder-upgrades
+    owner: root
+    group: root
+    mode: "0644"
+  tags: builder
+
+- name: Install uv
+  ansible.builtin.pip:
+    name: "uv=={{ builder_uv_version }}"
+    virtualenv: /opt/uv
+    virtualenv_command: python3 -m venv
+  tags: builder
+
+- name: Put uv on the path
+  ansible.builtin.file:
+    src: "/opt/uv/bin/{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    state: link
+    force: "{{ ansible_check_mode }}"
+  loop: [uv, uvx]
+  tags: builder
+
+- name: Create the builder group
+  ansible.builtin.group:
+    name: builder
+    system: true
+  tags: builder
+
+- name: Create the builder user, without a password, a home or a shell
+  ansible.builtin.user:
+    name: builder
+    group: builder
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+    password_lock: true
+  tags: builder
+
+- name: Create the directories of the builder
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/builder
+    - /usr/local/lib/builder
+    - /usr/local/lib/builder/agents
+    - /var/lib/builder
+  tags: builder
+
+- name: Install the job control
+  ansible.builtin.copy:
+    src: build-job
+    dest: /usr/local/sbin/build-job
+    owner: root
+    group: root
+    mode: "0755"
+  tags: builder
+
+- name: Install the job scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/local/lib/builder/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - check-isolation
+    - finish-job
+    - reachable
+    - run-job
+    - "agents/{{ builder_agent }}"
+  tags: builder
+
+- name: Install what the agent and the gateway read
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/local/lib/builder/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - claude.settings.json
+    - instructions.md
+    - model-gateway.conf
+    - result.schema.json
+  tags: builder
+
+- name: Install the list of addresses that must not answer
+  ansible.builtin.copy:
+    content: "{{ builder_must_not_reach | join('\n') }}\n"
+    dest: /etc/builder/must-not-reach
+    owner: root
+    group: root
+    mode: "0644"
+  tags: builder
+
+- name: Install the build settings
+  ansible.builtin.template:
+    src: builder.env.j2
+    dest: /etc/builder/builder.env
+    owner: root
+    group: root
+    mode: "0644"
+  tags: builder
+
+- name: Install the model key for the gateway
+  ansible.builtin.copy:
+    content: |
+      proxy_set_header x-api-key "{{ lookup('community.general.onepassword', builder_model_key_item, field='credential', vault=homelab_op_vault) }}";
+    dest: /etc/builder/model-key.conf
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: builder_model_key_item | length > 0
+  tags: builder
+
+- name: Install the job unit
+  ansible.builtin.template:
+    src: build-job@.service.j2
+    dest: /etc/systemd/system/build-job@.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  tags: builder
+
+- name: Install the gateway unit
+  ansible.builtin.copy:
+    src: model-gateway.service
+    dest: /etc/systemd/system/model-gateway.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  tags: builder

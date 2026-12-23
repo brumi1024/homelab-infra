@@ -1,0 +1,89 @@
+---
+# "<address> <port>" pairs at home that must refuse this container; a job starts
+# only while they all do. Use the isolated_guest_canaries of the Proxmox host.
+builder_must_not_reach: []
+
+# The agent that builds: the name of a script in files/agents.
+builder_agent: claude
+builder_model: claude-opus-5-6
+# What one job may cost before it stops.
+builder_budget_usd: 15
+builder_max_turns: 300
+builder_setup_timeout: 900
+builder_job_timeout: 2h
+builder_memory_max: 90%
+
+# 1Password item whose "credential" field is the model API key. While it is
+# empty the container is complete, and jobs are refused for want of a key.
+builder_model_key_item: ""
+
+# Extra variables for every build, for example how many test workers fit.
+builder_environment: {}
+
+builder_uv_version: "0.14.0"
+
+# Sources beside Debian's own. Unattended upgrades keep their packages current.
+builder_package_sources:
+  - name: nodesource
+    uri: https://deb.nodesource.com/node_22.x
+    suite: nodistro
+    package: nodejs
+    key_url: https://deb.nodesource.com/gpgkey/nodesource.gpg.key
+    sha256: b42e0321dabdc24e892115da705cf061167eac12a317f23d329862d0aa0a271d
+  - name: claude-code
+    uri: https://downloads.claude.ai/claude-code/apt/stable
+    suite: stable
+    package: claude-code
+    key_url: https://downloads.claude.ai/keys/claude-code.asc
+    sha256: bd70a5e4a268002704024ceba7f8446024114e94f3f0bdd11c23a9e592be81c6
+
+builder_packages:
+  - ca-certificates
+  - curl
+  - git
+  - jq
+  - make
+  - nginx
+  - python3
+  - python3-debian
+  - python3-packaging
+  - python3-venv
+  - rsync
+  - shellcheck
+  - unattended-upgrades
+
+# What Playwright's Chromium needs on Debian 13, for repositories that test a
+# user interface: the output of `npx playwright install-deps --dry-run chromium`.
+builder_browser_packages:
+  - fonts-freefont-ttf
+  - fonts-ipafont-gothic
+  - fonts-liberation
+  - fonts-noto-color-emoji
+  - fonts-tlwg-loma-otf
+  - fonts-unifont
+  - fonts-wqy-zenhei
+  - libasound2t64
+  - libatk-bridge2.0-0t64
+  - libatk1.0-0t64
+  - libatspi2.0-0t64
+  - libcairo2
+  - libcups2t64
+  - libdbus-1-3
+  - libdrm2
+  - libfontconfig1
+  - libfreetype6
+  - libgbm1
+  - libglib2.0-0t64
+  - libnspr4
+  - libnss3
+  - libpango-1.0-0
+  - libx11-6
+  - libxcb1
+  - libxcomposite1
+  - libxdamage1
+  - libxext6
+  - libxfixes3
+  - libxkbcommon0
+  - libxrandr2
+  - xfonts-scalable
+  - xvfb

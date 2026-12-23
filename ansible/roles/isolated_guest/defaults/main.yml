@@ -1,0 +1,18 @@
+---
+# Containers that run code nobody has read. Each reaches the internet and its
+# resolvers, and nothing at home. The Proxmox host enforces it, so root inside
+# the container cannot lift it, and pct exec is the only way in.
+#
+#   - vmid: 112
+#     name: builder
+#     resolvers: ["192.0.2.53"]
+isolated_guest_containers: []
+
+# "<address> <port>" pairs at home that answer the Proxmox host and must refuse
+# every isolated guest. "public" is the address of the site on the internet;
+# where the router answers there from inside, it needs a rule of its own that
+# blocks these guests.
+isolated_guest_canaries: []
+
+# What every isolated guest must reach, to tell a closed door from a dead line.
+isolated_guest_internet: 1.1.1.1 443

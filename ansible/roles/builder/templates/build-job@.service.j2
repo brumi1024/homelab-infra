@@ -1,0 +1,38 @@
+[Unit]
+Description=Build job %i
+Requires=model-gateway.service
+After=model-gateway.service
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+User=builder
+Group=builder
+WorkingDirectory=/var/lib/builder/%i
+EnvironmentFile=/etc/builder/builder.env
+Environment=HOME=/var/lib/builder/%i/work/home
+Environment=BUILD_PICTURES=/var/lib/builder/%i/work/pictures
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=LANG=C.UTF-8
+ExecStartPre=+/usr/local/lib/builder/check-isolation
+ExecStart=/usr/local/lib/builder/run-job %i
+ExecStopPost=+/usr/local/lib/builder/finish-job %i
+RuntimeMaxSec={{ builder_job_timeout }}
+TimeoutStopSec=30
+
+# A job writes to its own directory and nowhere else, so nothing it does reaches the next one.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RemoveIPC=yes
+ReadWritePaths=/var/lib/builder/%i/work /var/lib/builder/%i/out
+InaccessiblePaths=/etc/builder
+
+# A build that outgrows its memory loses one process, not the container.
+MemoryMax={{ builder_memory_max }}
+MemorySwapMax=0
+OOMPolicy=continue
+TasksMax=4096

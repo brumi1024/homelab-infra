@@ -92,7 +92,7 @@ all:
               # homelab_security_ssh_hardening_enabled: false
               homelab_docker_proxy_firewall_enabled: true
 
-    # Optional. Proxmox hosts touched only by the read-only verify checks.
+    # Optional. Proxmox hosts covered by the read-only verify checks.
     proxmox:
       hosts:
         pve-1:
@@ -158,3 +158,27 @@ all:
           ansible_connection: community.proxmox.proxmox_pct_remote
           ansible_host: pve-1
           proxmox_vmid: 111
+
+    # Optional. Proxmox hosts that close guests off from the network at home,
+    # and the addresses that prove it.
+    isolated_guests:
+      hosts:
+        pve-1:
+          isolated_guest_containers:
+            - vmid: 112
+              name: builder
+              resolvers: ["192.0.2.53"]
+          isolated_guest_canaries:
+            - 192.0.2.1 443
+            - public 443
+
+    # Optional. Isolated guests that build changes for the agent box; see
+    # docs/builder.md. Reached through pct exec, because nothing listens there.
+    builders:
+      hosts:
+        builder:
+          ansible_connection: community.proxmox.proxmox_pct_remote
+          ansible_host: pve-1
+          proxmox_vmid: 112
+          builder_must_not_reach: "{{ hostvars['pve-1'].isolated_guest_canaries }}"
+          builder_model_key_item: ""

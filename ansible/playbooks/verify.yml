@@ -88,3 +88,24 @@
         name: rsync_push
         tasks_from: verify
       tags: rsync_push
+
+- name: Verify that isolated guests are closed off
+  hosts: "isolated_guests:!{{ lookup('ansible.builtin.pipe', 'hostname -s') }}"
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Run isolated_guest verify checks
+      ansible.builtin.include_role:
+        name: isolated_guest
+        tasks_from: verify
+      tags: isolated_guest
+
+- name: Verify the builder
+  hosts: builders
+  gather_facts: false
+  tasks:
+    - name: Run builder verify checks
+      ansible.builtin.include_role:
+        name: builder
+        tasks_from: verify
+      tags: builder

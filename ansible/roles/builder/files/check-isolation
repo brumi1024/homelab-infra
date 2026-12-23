@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Lets a job start only while no address in the list accepts a connection and the internet does.
+
+set -Eeuo pipefail
+
+readonly internet='1.1.1.1 443'
+
+mapfile -t home < "${1:-/etc/builder/must-not-reach}"
+(( ${#home[@]} > 0 )) || { printf 'check-isolation: the list names no address\n' >&2; exit 1; }
+
+reached=$(/usr/local/lib/builder/reachable "${home[@]}" "$internet")
+[[ "$reached" == "$internet" ]] \
+    || { printf 'check-isolation: only %s may answer, and these did: %s\n' "$internet" "${reached//$'\n'/, }" >&2; exit 1; }

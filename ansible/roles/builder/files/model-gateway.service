@@ -1,0 +1,16 @@
+[Unit]
+Description=Adds the model key to the builder's requests
+StopWhenUnneeded=yes
+
+[Service]
+Type=exec
+ExecStart=/usr/sbin/nginx -e stderr -c /usr/local/lib/builder/model-gateway.conf
+RuntimeDirectory=model-gateway
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_SETGID CAP_SETUID
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

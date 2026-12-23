@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Prints each "<IPv4 address> <port>" argument that accepts a connection. The address "public" stands for the
+# one this machine has on the internet: a router can answer there from inside, past any rule on private addresses.
+
+set -Eeuo pipefail
+
+for target in "$@"; do
+    [[ "$target" =~ ^([0-9.]+|public)\ ([0-9]+)$ ]] \
+        || { printf 'reachable: not an address and a port: %s\n' "$target" >&2; exit 2; }
+    address=${BASH_REMATCH[1]} port=${BASH_REMATCH[2]}
+    if [[ "$address" == public ]]; then
+        address=$(curl -4 -fsS --max-time 10 https://1.1.1.1/cdn-cgi/trace | sed -n 's/^ip=//p')
+        [[ -n "$address" ]] || { printf 'reachable: this machine cannot tell its public address\n' >&2; exit 1; }
+    fi
+    ! timeout 3 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$address" "$port" 2>/dev/null || printf '%s\n' "$target"
+done

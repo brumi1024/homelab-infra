@@ -65,7 +65,7 @@ The ones you will reach for most:
 | `make lint` / `make syntax` | Checks that also run in CI. |
 | `make run` | Run any playbook directly. |
 
-The `verify` tags are `security`, `reliability`, `tailscale`, `ssh_access`, `break_glass`, `dns`, `komodo`, `proxmox`, and `zfs`.
+The `verify` tags are `security`, `reliability`, `tailscale`, `ssh_access`, `break_glass`, `dns`, `komodo`, `proxmox`, `zfs`, `isolated_guest`, and `builder`.
 
 `verify` is the source of live truth.
 Reach for it before you change anything, and again afterwards to confirm the result.
@@ -108,6 +108,7 @@ Both read the same vault and the same inventory shape.
 - [docs/komodo-cli.md](docs/komodo-cli.md): operating the Komodo API wrapper.
 - [docs/guests.md](docs/guests.md): the create, snapshot, and resize variable contracts.
 - [docs/maintenance.md](docs/maintenance.md): local and scheduled maintenance operation.
+- [docs/builder.md](docs/builder.md): the isolated container that turns a request into a pull request.
 - [docs/renovate-undo.md](docs/renovate-undo.md): undoing a merged Renovate patch update whose deploy failed.
 - [AGENTS.md](AGENTS.md): the working agreement for coding agents operating this repository.
 - `.agents/skills/komodo-stack-lifecycle/`: the reusable add and remove stack procedure, with runbooks.
