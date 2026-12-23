@@ -28,7 +28,8 @@ previous=$(readlink "$root/$repo" 2>/dev/null || true)
 if [[ ! -d "$root/$target" ]]; then
     staging=$(mktemp -d "$snapshots/.staging.$repo@XXXXXX")
     trap 'discard "$staging" "$staging.tar"' EXIT
-    cat > "$staging.tar"
+    # The group may read this folder, and nobody has looked for secrets in the archive yet.
+    (umask 077; cat > "$staging.tar")
     # tar takes an archive that was cut between two files for a whole one.
     (( $(stat -c %s "$staging.tar") >= 1024 && $(tail -c 1024 "$staging.tar" | tr -d '\0' | wc -c) == 0 )) \
         || { echo "mirror-publish: $repo@${commit:0:12} refused: the archive is cut short" >&2; exit 3; }

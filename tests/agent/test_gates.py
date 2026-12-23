@@ -8,6 +8,7 @@ import os
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -222,6 +223,21 @@ class PublishTest(GateTest):
         for size in (1024, 2048, 2560):
             self.assert_refused(self.publish(raw=whole[:size]), "cut short")
         self.assertEqual(0, self.publish(raw=whole[:3072]).returncode)
+
+    def test_an_archive_is_private_until_it_is_checked(self):
+        whole = archive(entry("a", b"x"))
+        with subprocess.Popen([SCRIPTS / "mirror-publish", "stacks", COMMIT], stdin=subprocess.PIPE,
+                              env=os.environ | {"MIRROR_ROOT": str(self.mirrors)}) as running:
+            running.stdin.write(whole[:1024])
+            running.stdin.flush()
+            for _ in range(200):
+                waiting = list((self.mirrors / ".snapshots").glob(".staging.*.tar"))
+                if waiting:
+                    break
+                time.sleep(0.05)
+            self.assertEqual([0], [path.stat().st_mode & 0o077 for path in waiting])
+            running.stdin.write(whole[1024:])
+        self.assertEqual(0, running.returncode)
 
     def test_what_is_no_archive_is_refused(self):
         for raw in (b"", b"no archive", archive(entry("a", b"x" * 4096))[:2048]):

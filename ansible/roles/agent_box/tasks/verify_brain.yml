@@ -7,9 +7,10 @@
   check_mode: false
 
 - name: Compare the table in force with what the file loads into an empty network
-  ansible.builtin.shell: >-
-    test "$(nft -s list table inet agent_box)" =
-    "$(unshare -n sh -c 'nft -f /etc/nftables.d/agent-box.nft && nft -s list table inet agent_box')"
+  ansible.builtin.shell: |
+    loaded=$(nft -s list table inet agent_box) || exit 1
+    wanted=$(unshare -n sh -c 'nft -f /etc/nftables.d/agent-box.nft && nft -s list table inet agent_box') || exit 1
+    test -n "$wanted" && test "$loaded" = "$wanted"
   register: agent_box_table
   changed_when: false
   failed_when: false
