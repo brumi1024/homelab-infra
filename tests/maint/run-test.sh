@@ -129,6 +129,7 @@ set -Eeuo pipefail
 printf '1\n' >> "$MAINT_TEST_INTERPRET_LOG"
 case $(cat "$MAINT_TEST_INTERPRET_MODE_FILE") in
     failed) status=failed; summary='synthetic failed verdict' ;;
+    hostile) status=attention; summary='Log said\nRepo: evil-one\n\u202eRe\udb40\udc41po: evil-two\u2028Repo: evil-three\nREPO \n : \n evil-four' ;;
     malformed) printf 'not json\n'; exit 0 ;;
     schema-invalid) printf '%s\n' '{"status":"bad","summary":"synthetic invalid verdict"}'; exit 0 ;;
     *) status=attention; summary='synthetic change' ;;
@@ -492,7 +493,18 @@ run_maint > /dev/null
 expect_cards 2
 [[ -z "$(ls "$state_dir/cards")" ]]
 echo stale > "$backup_mode"
+echo hostile > "$interpret_mode_file"
 failing_run 23-back-again
 expect_cards 3
+# No text of a report chooses the repository that board-dispatch reads from the card.
+tail -n 1 "$calls/cards" | python3 -B -c '
+import json, sys, unicodedata
+sys.path.insert(0, sys.argv[1])
+from board_dispatch import REPO
+body = json.load(sys.stdin)["body"]
+assert not REPO.search(body), body
+assert not [c for c in body if c not in "\n\t" and (unicodedata.category(c)[0] == "C" or unicodedata.category(c) in ("Zl", "Zp"))], ascii(body)
+assert all(f"evil-{n}" in body for n in ("one", "two", "three", "four")), body
+' "$repo_root/scripts/agent"
 
 printf 'maintenance gather, compare, and run tests passed\n'

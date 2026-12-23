@@ -67,7 +67,9 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
 - Web access is off, with one exception: a `read` job on `ha-config` may fetch `www.home-assistant.io` and `contributors.home-assistant.io`.
   Claude Code also allows its built-in set of documentation hosts wherever `WebFetch` exists, so the wrapper removes the tool from `read` jobs on every other repository.
   `read` jobs on any repository can read GitHub release notes with `gh release view` and `gh release list`.
-- At most two `read` and `diagnose` jobs run at once, beside one `change` job.
+- At most three `read` and `diagnose` jobs run at once, beside one `change` job.
+  The router's `read` jobs, which are those that arrive through sudo, get two of the three slots and at most sixty starts a day, so they hold up neither an alert nor a timer of the worker user.
+- A request that finds no slot or meets a daily cap is refused before the self-test; it leaves no job folder and sends no push.
 - `read` jobs run in the main checkout, which the wrapper fast-forwards first together with `~/projects/agentic-notes`, so the worker reads current code and compares against current notes; a failed pull only leaves a warning in the job's `stderr`.
 - A rule such as `Read(**/.env)` is anchored at the job's working directory, so the profile also denies `.env`, `secrets.yaml` and `settings.local.json` under `~/projects/**`.
 - `change` jobs start no worker here: `build_change.py` sends the request to the builder and runs nothing that comes back; [builder.md](builder.md) says what it checks and refuses.
@@ -91,6 +93,7 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
 With `CARD_COMMAND` in `~/.config/agent-dispatch/env`, a diagnosis that did not end in a successful restart also becomes a card.
 The command is given in words, without a shell, and gets `{"key", "title", "body"}` as JSON on standard input.
 Nothing reports that a fault is over, so a service makes at most one card in seven days, and a later diagnosis makes a new one.
+The card's own `Repo:` line is its first and only one; the same word in the text of the diagnosis is rewritten, so a log cannot choose where a build happens.
 A command that fails leaves a line in the job's `stderr` and changes neither the result nor the push.
 
 Home Assistant alerts never get a remedy.

@@ -34,6 +34,7 @@ while IFS=$'\t' read -r name status; do
 
     detail=
     [[ ! "$name" =~ ^backup-[0-9]+$ ]] || detail=$(cat "$current/checks/$name.out")
+    # The board builds in the repository of a "Repo:" line; only a person may write that one.
     if jq -cn --arg key "maint:$slug:$since" --arg title "Maintenance check fails: $slug" \
         --arg body "The check \`$name\` of the scheduled maintenance fails since $since (exit $status).
 $detail
@@ -42,7 +43,8 @@ $verdict
 
 The evidence is on the maintenance host in $current." '
         {key: $key, title: $title[0:120],
-         body: ($body | gsub("[^\\P{C}\\n\\t]"; "") | .[0:8000] | until(utf8bytelength <= 7500; .[0:(length * 3 / 4 | floor)]))}' |
+         body: ($body | gsub("[\\p{Zl}\\p{Zp}]"; " ") | gsub("[^\\P{C}\\n\\t]"; "") | gsub("repo(?=[^\\p{L}\\p{N}_]*:)"; "repository"; "i")
+             | .[0:8000] | until(utf8bytelength <= 7500; .[0:(length * 3 / 4 | floor)]))}' |
         timeout 30 "${card_command[@]}" >/dev/null; then
         printf '%s sent\n' "$since" > "$episode"
     else

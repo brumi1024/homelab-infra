@@ -11,7 +11,8 @@ umask 077
 readonly repos=(homelab-infra komodo-app-stacks komodo-resource-syncs deploy-komodo-op ha-config agentic-notes)
 readonly job_pattern='^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$'
 readonly max_prompt_bytes=32768
-readonly max_jobs=2
+readonly max_jobs=3
+readonly read_daily_cap=60
 readonly diagnose_cooldown=3600
 readonly diagnose_daily_cap=10
 readonly restart_cooldown=21600
@@ -39,6 +40,10 @@ if [[ -n ${SUDO_USER:-} ]]; then
         AGENT_DISPATCH_NOTES_WRITER AGENT_DISPATCH_RESTART_WAIT AGENT_DISPATCH_REPO_ENV_DIR \
         AGENT_DISPATCH_MODEL AGENT_DISPATCH_BUILD_CHANGE
 fi
+
+# The router comes through sudo. This user's own timers do not, and are neither counted nor kept from the last slot.
+routed=${AGENT_DISPATCH_ROUTED:-}
+[[ -z ${SUDO_USER:-} ]] || routed=1
 
 home_dir=$(getent passwd "$(id -un)" | cut -d: -f6)
 [[ -n "$home_dir" ]] || home_dir=$HOME
@@ -334,14 +339,6 @@ run_worker_env() {
     env -i "${worker_env[@]}" "$@"
 }
 
-# Self-test before spending anything: a worker on this machine must be on the claude.ai login.
-if [[ "$mode" != change ]]; then
-    auth_json=$(cd "$repo_dir" && run_worker_env timeout 30 "$claude_bin" auth status 2>/dev/null) \
-        || finish failed 'self-test: claude auth status failed; the plan login is missing or expired' self_test
-    jq -e '.loggedIn == true and .authMethod == "claude.ai"' <<<"$auth_json" >/dev/null 2>&1 \
-        || finish failed 'self-test: claude is not on the claude.ai plan login' self_test
-fi
-
 mkdir -p "$state_dir/jobs" "$state_dir/locks" "$state_dir/limits"
 
 # Limit logs hold "<epoch>\t<key>" lines; callers hold the limits lock.
@@ -352,6 +349,33 @@ count_since() {
 }
 
 day_start=$(date -u -d "$(date -u +%F)" +%s)
+
+# The builder takes one job at a time; workers on this machine share the numbered slots.
+# The router's read jobs leave the last one free, so that they cannot hold up an alert or a timer.
+take_slot() {
+    slot_fd=
+    local slot slots=(builder) last=$max_jobs
+    [[ "$mode" != read || -z "$routed" ]] || last=$(( max_jobs - 1 ))
+    [[ "$mode" == change ]] || mapfile -t slots < <(seq -f 'slot-%g' "$last")
+    for slot in "${slots[@]}"; do
+        exec {slot_fd}>"$state_dir/locks/$slot"
+        if flock -n "$slot_fd"; then
+            return 0
+        fi
+        exec {slot_fd}>&-
+        slot_fd=
+    done
+    finish blocked "${#slots[@]} $mode job(s) already running; try again later" busy
+}
+
+# Everything that can refuse a request comes before its job folder; a detached job then gets the slot its request held.
+if [[ -z "$run_job" ]]; then
+    exec {admission_fd}>"$state_dir/locks/admission"
+    flock -w 60 "$admission_fd" || finish blocked 'another request is still starting; try again later' busy
+fi
+take_slot
+[[ -z "$run_job" ]] || : > "$job_dir/started"
+[[ -n "$run_job" || $detach -eq 1 ]] || exec {admission_fd}>&-
 
 if [[ "$mode" == diagnose && -z "$run_job" ]]; then
     exec {limits_fd}>"$state_dir/locks/limits"
@@ -368,30 +392,29 @@ if [[ "$mode" == diagnose && -z "$run_job" ]]; then
     exec {limits_fd}>&-
 fi
 
-# The builder takes one job at a time; workers on this machine share the numbered slots.
-take_slot() {
-    slot_fd=
-    local slot slots=(builder)
-    [[ "$mode" == change ]] || mapfile -t slots < <(seq -f 'slot-%g' "$max_jobs")
-    for slot in "${slots[@]}"; do
-        exec {slot_fd}>"$state_dir/locks/$slot"
-        if flock -n "$slot_fd"; then
-            return 0
-        fi
-        exec {slot_fd}>&-
-        slot_fd=
-    done
-    finish blocked "${#slots[@]} $mode job(s) already running; try again later" busy
+use_daily_cap() {
+    local log=$state_dir/limits/$1.log cap=$2 what=$3 cap_fd
+    exec {cap_fd}>"$state_dir/locks/limits"
+    flock "$cap_fd"
+    (( $(count_since "$log" "$day_start") < cap )) || finish blocked "the daily cap of $cap $what is reached" daily_cap
+    printf '%s\t%s\n' "$(date +%s)" "$repo" >> "$log"
+    exec {cap_fd}>&-
 }
+if [[ -z "$run_job" && "$mode" == change ]]; then
+    use_daily_cap change "$change_daily_cap" builds
+elif [[ -z "$run_job" && "$mode" == read && -n "$routed" ]]; then
+    use_daily_cap read "$read_daily_cap" 'read jobs'
+fi
 
-take_slot
+# Self-test before spending anything: a worker on this machine must be on the claude.ai login.
+if [[ "$mode" != change ]]; then
+    auth_json=$(cd "$repo_dir" && run_worker_env timeout 30 "$claude_bin" auth status 2>/dev/null) \
+        || finish failed 'self-test: claude auth status failed; the plan login is missing or expired' self_test
+    jq -e '.loggedIn == true and .authMethod == "claude.ai"' <<<"$auth_json" >/dev/null 2>&1 \
+        || finish failed 'self-test: claude is not on the claude.ai plan login' self_test
+fi
+
 if [[ -z "$run_job" ]]; then
-    if [[ "$mode" == change ]]; then
-        log=$state_dir/limits/change.log
-        (( $(count_since "$log" "$day_start") < change_daily_cap )) \
-            || finish blocked "the daily cap of $change_daily_cap builds is reached" daily_cap
-        printf '%s\t%s\n' "$(date +%s)" "$repo" >> "$log"
-    fi
     job_id=$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
     job_dir=$state_dir/jobs/$job_id
     mkdir "$job_dir"
@@ -405,13 +428,18 @@ if [[ -z "$run_job" ]]; then
         # The detached run takes its own slot; release ours so it can.
         exec {slot_fd}>&-
         if [[ -n ${AGENT_DISPATCH_DETACH_INLINE:-} ]]; then
-            nohup "$self" --run-job "$job_id" </dev/null >"$job_dir/detached.log" 2>&1 &
+            nohup "$self" --run-job "$job_id" </dev/null >"$job_dir/detached.log" 2>&1 {admission_fd}>&- &
         else
             XDG_RUNTIME_DIR=/run/user/$(id -u) systemd-run --user --quiet --collect \
                 --unit "agent-dispatch-$job_id" --description "agent-dispatch $repo $mode $job_id" \
                 "$self" --run-job "$job_id" >/dev/null 2>"$job_dir/detached.log" \
                 || finish failed "could not start the detached job; see $job_dir/detached.log" setup
         fi
+        # No other request may take the slot before the job has it.
+        for _ in $(seq 1 150); do
+            [[ ! -e "$job_dir/started" && ! -e "$job_dir/result.json" ]] || break
+            sleep 0.2
+        done
         jq -c --arg job "$job_id" --arg repo "$repo" --arg mode "$mode" \
             '{status: "running", summary: "job \($job) started; the result arrives through ntfy, or ask for it by job id",
               artifacts: [], approval: null, followups: [], job_id: $job, session_id: null, repo: $repo, mode: $mode,
@@ -565,6 +593,7 @@ record_one_off() {
 }
 
 # Puts a diagnosis that leaves work for a person on the board, once a week for each service.
+# The board builds in the repository that a "Repo:" line names, so the text of the diagnosis may not hold one.
 send_card() {
     local result=$1 command words finding log now
     command=$(run_worker_env printenv CARD_COMMAND) || return 0
@@ -576,9 +605,10 @@ send_card() {
     (( $(count_since "$log" $(( now - card_cooldown )) "$finding") == 0 )) || return 0
     jq -c --arg key "diagnose:$finding:$(date -u +%F)" --arg service "$event_service" '
         {key: $key, title: "Diagnosis: \($service)"[0:120],
-         body: ("Repo: \(.repo)\n\nAlert on \($service). A model wrote this from logs that nobody checked, so read it before you hand it on.\n\n\(.summary)\n"
+         body: ("Repo: \(.repo)\n\n" + ("Alert on \($service). A model wrote this from logs that nobody checked, so read it before you hand it on.\n\n\(.summary)\n"
             + ([.followups[] | "\n- \(.)"] | add // "") + "\n\nJob \(.job_id)"
-            | gsub("[^\\P{C}\\n\\t]"; "") | .[0:8000] | until(utf8bytelength <= 7500; .[0:(length * 3 / 4 | floor)]))}' <<<"$result" \
+            | gsub("[\\p{Zl}\\p{Zp}]"; " ") | gsub("[^\\P{C}\\n\\t]"; "") | gsub("repo(?=[^\\p{L}\\p{N}_]*:)"; "repository"; "i"))
+            | .[0:8000] | until(utf8bytelength <= 7500; .[0:(length * 3 / 4 | floor)]))}' <<<"$result" \
         | run_worker_env timeout 30 "${words[@]}" >/dev/null 2>>"$job_dir/stderr" \
         || { printf 'agent-dispatch: the card command failed\n' >>"$job_dir/stderr"; return 0; }
     printf '%s\t%s\n' "$now" "$finding" >> "$log"
