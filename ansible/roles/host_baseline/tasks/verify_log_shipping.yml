@@ -1,0 +1,33 @@
+---
+- name: Check that the journal upload returns at boot  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl is-enabled systemd-journal-upload.service
+  register: host_baseline_verify_journal_upload_enabled
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read the host name that the journal records
+  ansible.builtin.command: hostname
+  register: host_baseline_verify_journal_hostname
+  changed_when: false
+  check_mode: false
+
+- name: Ask VictoriaLogs for a recent line of this host
+  vars:
+    host_baseline_verify_log_query: '_time:1h _HOSTNAME:="{{ host_baseline_verify_journal_hostname.stdout }}"'
+  ansible.builtin.uri:
+    url: "{{ homelab_log_shipping_url | regex_replace('/$', '') }}/select/logsql/query?limit=1&query={{ host_baseline_verify_log_query | urlencode }}"
+    return_content: true
+    timeout: 10
+  register: host_baseline_verify_shipped_line
+  failed_when: false
+  check_mode: false
+
+- name: Record a journal that does not arrive
+  ansible.builtin.set_fact:
+    host_baseline_verify_failures: >-
+      {{ host_baseline_verify_failures + [inventory_hostname ~ ' sent no log line to VictoriaLogs in the last hour, or its upload is not enabled.'] }}
+  when: >-
+    host_baseline_verify_journal_upload_enabled.stdout != 'enabled'
+    or host_baseline_verify_shipped_line.status | default(0) != 200
+    or host_baseline_verify_shipped_line.content | default('') | trim | length == 0

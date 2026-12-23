@@ -23,6 +23,12 @@
         tasks_from: tailscale_ssh
       tags: [ssh_access, tailscale]
 
+    - name: Run log shipping tasks
+      ansible.builtin.include_role:
+        name: host_baseline
+        tasks_from: log_shipping
+      tags: log_shipping
+
 - name: Apply the ZFS host baseline
   hosts: zfs_hosts
   become: true

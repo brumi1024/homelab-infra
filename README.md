@@ -107,6 +107,7 @@ Both read the same vault and the same inventory shape.
 - [docs/1password.md](docs/1password.md): the 1Password items and fields this repository expects.
 - [docs/komodo-cli.md](docs/komodo-cli.md): operating the Komodo API wrapper.
 - [docs/guests.md](docs/guests.md): the create, snapshot, and resize variable contracts.
+- [docs/logs.md](docs/logs.md): sending the journal and container output to VictoriaLogs.
 - [docs/maintenance.md](docs/maintenance.md): local and scheduled maintenance operation.
 - [docs/builder.md](docs/builder.md): the isolated container that turns a request into a pull request.
 - [docs/renovate-undo.md](docs/renovate-undo.md): undoing a merged Renovate patch update whose deploy failed.

@@ -581,6 +581,35 @@
       tags: [reliability, bbr]
   tags: [reliability, bbr]
 
+- name: Verify log shipping
+  ansible.builtin.include_tasks:
+    file: verify_log_shipping.yml
+    apply:
+      tags: log_shipping
+  when: homelab_log_shipping_url | length > 0
+  tags: log_shipping
+
+- name: Read Docker's default log driver
+  ansible.builtin.command: docker info --format '{{ '{{ .LoggingDriver }}' }}'
+  register: host_baseline_verify_log_driver
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: inventory_hostname in groups['komodo']
+  tags: log_shipping
+
+- name: Record a Docker log driver that differs from the inventory
+  ansible.builtin.set_fact:
+    host_baseline_verify_failures: >-
+      {{
+        host_baseline_verify_failures
+        + [inventory_hostname ~ ' Docker logs to ' ~ host_baseline_verify_log_driver.stdout ~ ', not ' ~ homelab_docker_log_driver ~ '.']
+      }}
+  when:
+    - inventory_hostname in groups['komodo']
+    - host_baseline_verify_log_driver.stdout != homelab_docker_log_driver
+  tags: log_shipping
+
 # --- dns --------------------------------------------------------------
 
 - name: Resolve a public name through the host resolver

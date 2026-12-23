@@ -1,0 +1,73 @@
+---
+- name: Look for a journal upload from an earlier run
+  ansible.builtin.stat:
+    path: /etc/systemd/journal-upload.conf.d/homelab.conf
+  register: host_baseline_log_shipping_file
+  tags: log_shipping
+
+- name: Ship the journal to VictoriaLogs
+  when: homelab_log_shipping_url | length > 0
+  tags: log_shipping
+  block:
+    - name: Install the journal uploader
+      ansible.builtin.apt:
+        name: systemd-journal-remote
+        state: present
+        install_recommends: false
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Ensure the journal upload drop-in directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /etc/systemd/journal-upload.conf.d
+        - /etc/systemd/system/systemd-journal-upload.service.d
+
+    - name: Point the journal upload at VictoriaLogs
+      ansible.builtin.copy:
+        content: |
+          [Upload]
+          URL={{ homelab_log_shipping_url | regex_replace('/$', '') }}/insert/journald
+        dest: /etc/systemd/journal-upload.conf.d/homelab.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart the journal upload
+
+    # The uploader exits when its target is away; without a start limit it is restarted until the target is back.
+    - name: Keep the journal upload trying while VictoriaLogs is away
+      ansible.builtin.copy:
+        content: |
+          [Unit]
+          StartLimitIntervalSec=0
+        dest: /etc/systemd/system/systemd-journal-upload.service.d/homelab.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart the journal upload
+
+- name: Stop shipping the journal
+  when:
+    - homelab_log_shipping_url | length == 0
+    - host_baseline_log_shipping_file.stat.exists
+  tags: log_shipping
+  block:
+    - name: Disable the journal upload
+      ansible.builtin.systemd:
+        name: systemd-journal-upload.service
+        enabled: false
+        state: stopped
+
+    - name: Remove the journal upload configuration
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/systemd-journal-upload.service.d/homelab.conf
+        - /etc/systemd/journal-upload.conf.d/homelab.conf
+      notify: Reload systemd

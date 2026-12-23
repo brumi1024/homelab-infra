@@ -82,7 +82,7 @@ undo-test: ## Run the hermetic Renovate undo tests
 ping: ## Check connectivity to all hosts
 	@cd ansible && $(VENV_BIN)/ansible all $(ANSIBLE_OPTS) $(EXTRA_VARS) -m ping
 
-verify: ## Run every read-only check (TAGS=security|tailnet_ports|reliability|tailscale|ssh_access|break_glass|dns|komodo|proxmox|zfs|isolated_guest|forgejo_runner|builder, LIMIT=host)
+verify: ## Run every read-only check (TAGS=security|tailnet_ports|reliability|log_shipping|tailscale|ssh_access|break_glass|dns|komodo|proxmox|zfs|isolated_guest|forgejo_runner|builder, LIMIT=host)
 	@cd ansible && $(VENV_BIN)/ansible-playbook $(ANSIBLE_OPTS) $(EXTRA_VARS) $(LIMIT_OPTS) $(TAGS_OPTS) playbooks/verify.yml
 
 bootstrap: ## Install Docker, Core, auth, Periphery, and GitOps. APPLY=1 to mutate, otherwise --check --diff
