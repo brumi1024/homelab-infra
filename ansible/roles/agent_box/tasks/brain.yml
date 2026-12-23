@@ -1,0 +1,94 @@
+---
+- name: Create the folder of the firewall rules
+  ansible.builtin.file:
+    path: /etc/nftables.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the firewall rules for hermes
+  ansible.builtin.template:
+    src: agent-box.nft.j2
+    dest: /etc/nftables.d/agent-box.nft
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Reload the firewall of the brain
+
+- name: Install the unit that loads them
+  ansible.builtin.copy:
+    src: agent-box-firewall.service
+    dest: /etc/systemd/system/agent-box-firewall.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Look for the table in force
+  ansible.builtin.command: nft list table inet agent_box
+  register: agent_box_loaded
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Load them now and at every start
+  ansible.builtin.systemd:
+    name: agent-box-firewall.service
+    daemon_reload: true
+    enabled: true
+    state: "{{ 'started' if agent_box_loaded.rc == 0 else 'reloaded' }}"
+
+# Its start, stop and reload all flush every table. Masked and not stopped, because stopping it is such a flush.
+- name: Mask Debian's own firewall unit
+  ansible.builtin.systemd:
+    name: nftables.service
+    masked: true
+
+- name: Create the folder where snapshots arrive
+  ansible.builtin.file:
+    path: /var/lib/brain-gate
+    state: directory
+    owner: mirror
+    group: mirror
+    mode: "0700"
+
+- name: Install the list of repositories that have a mirror
+  ansible.builtin.copy:
+    content: "{{ agent_box_mirror_repos | map('regex_replace', '$', '\n') | join }}"
+    dest: /etc/agent-box/mirror-repos
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Look at the mirrors
+  ansible.builtin.stat:
+    path: /srv/agent-hub/mirrors
+  register: agent_box_mirrors
+
+- name: Create the parent of the mirrors
+  ansible.builtin.file:
+    path: /srv/agent-hub
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Until the ops box has a key here, a local user may still publish into them.
+- name: Hand the mirrors to the gate
+  ansible.builtin.file:
+    path: /srv/agent-hub/mirrors
+    state: directory
+    owner: mirror
+    group: hermes
+    mode: "2750"
+  when: not agent_box_mirrors.stat.exists or agent_box_peer_gate_key | length > 0
+
+- name: Hand over the snapshots in them
+  ansible.builtin.command: chown -R --no-dereference mirror /srv/agent-hub/mirrors
+  when:
+    - agent_box_mirrors.stat.exists
+    - agent_box_mirrors.stat.pw_name | default('') != 'mirror'
+    - agent_box_peer_gate_key | length > 0
+  changed_when: true

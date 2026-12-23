@@ -129,6 +129,8 @@ def settle(board: Board, dispatch: Dispatcher, notes: Notes, card: dict) -> None
         board("block", card["id"], "The start of the build was interrupted. Move the card to Ready to try again.")
         return
     result = dispatch("--job", job)
+    if result["stop_reason"] == "unreachable":
+        raise Failed(result["summary"])
     if result["status"] == "running":
         return
     url = next((artifact["ref"] for artifact in result["artifacts"] if artifact.get("kind") == "pull_request"), None)
@@ -181,6 +183,11 @@ def start(board: Board, dispatch: Dispatcher, notes: Notes, card: dict) -> bool:
         notes.write(QUEUE, until=now + BUSY_SECONDS if result["stop_reason"] == "busy" else (now // 86400 + 1) * 86400)
         board("reclaim", card["id"], "--reason", result["summary"])
         print(f"{card['id']} waits: {result['summary']}")
+        return True
+    if result["stop_reason"] == "unreachable":
+        # The build may have started, so a person decides; the other cards wait instead of failing one by one.
+        notes.write(QUEUE, until=int(time.time()) + BUSY_SECONDS)
+        give_up(board, notes, card, result, "the build may have started")
         return True
     give_up(board, notes, card, result, "not started")
     return False

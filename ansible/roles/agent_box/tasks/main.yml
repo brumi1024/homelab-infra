@@ -1,0 +1,226 @@
+---
+- name: Require a mode, and an address and keys that are what they claim to be
+  ansible.builtin.assert:
+    that:
+      - agent_box_mode in agent_box_sides
+      - agent_box_peer_address is match('^([0-9]{1,3}(\.[0-9]{1,3}){3})?\Z')
+      - agent_box_peer_host_key is match('^(ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?)?\Z')
+      - agent_box_peer_gate_key is match('^(ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?)?\Z')
+      - agent_box_peer_address | length > 0 or (agent_box_peer_host_key ~ agent_box_peer_gate_key) | length == 0
+      - agent_box_mirror_repos | reject('match', '^[a-z0-9][a-z0-9-]*\Z') | length == 0
+    fail_msg: >-
+      Set agent_box_mode to brain or ops, agent_box_peer_address to an IPv4 address, both keys to ssh-ed25519 public keys,
+      and agent_box_mirror_repos to repository names.
+
+- name: Look at the user that leaves the brain
+  ansible.builtin.import_tasks: check_agent_leaves.yml
+  when: agent_box_mode == 'brain' and agent_box_remove_agent
+
+- name: Install the base packages
+  ansible.builtin.apt:
+    name: "{{ agent_box_packages[agent_box_mode] }}"
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install the tools of the ops box
+  ansible.builtin.import_tasks: tools.yml
+  when: agent_box_mode == 'ops'
+
+- name: Create the group that may talk to tailscaled
+  ansible.builtin.group:
+    name: tailscale
+    system: true
+
+- name: Create the user of this box
+  ansible.builtin.user:
+    name: "{{ agent_box_side.user }}"
+    shell: /bin/bash
+    groups: "{{ ['tailscale'] if agent_box_mode == 'ops' else [] }}"
+    append: true
+    password_lock: true
+
+- name: Close the home of that user
+  ansible.builtin.file:
+    path: "/home/{{ agent_box_side.user }}"
+    state: directory
+    owner: "{{ agent_box_side.user }}"
+    group: "{{ agent_box_side.user }}"
+    mode: "0700"
+
+- name: Keep the units of that user running without a login
+  ansible.builtin.command:
+    cmd: "loginctl enable-linger {{ agent_box_side.user }}"
+    creates: "/var/lib/systemd/linger/{{ agent_box_side.user }}"
+
+- name: Create the folders of the gate
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [/etc/agent-box, /var/lib/agent-box]
+
+- name: Create the user of the gate, with an empty home that it cannot write
+  ansible.builtin.user:
+    name: "{{ agent_box_side.gate_user }}"
+    system: true
+    home: /var/lib/agent-box
+    create_home: false
+    shell: /bin/sh
+    password_lock: true
+  register: agent_box_gate_user
+
+- name: Create the folder for the limits of the gate
+  ansible.builtin.file:
+    path: "/etc/systemd/system/user-{{ agent_box_gate_user.uid }}.slice.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: agent_box_gate_user.uid is defined
+
+- name: Bound what all connections to the gate can start together
+  ansible.builtin.copy:
+    content: |
+      [Slice]
+      TasksMax=512
+    dest: "/etc/systemd/system/user-{{ agent_box_gate_user.uid }}.slice.d/agent-box.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  when: agent_box_gate_user.uid is defined
+  notify: Reload systemd
+
+- name: Create the folders of the root-owned files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ agent_box_files[agent_box_mode] | map(attribute='dest') | map('dirname') | unique | sort }}"
+
+- name: Install the root-owned files
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../scripts/{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode | default('0755') }}"
+  loop: "{{ agent_box_files[agent_box_mode] }}"
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Create the key pair that opens the gate of the other box
+  ansible.builtin.command:
+    argv: [ssh-keygen, -q, -t, ed25519, -N, "", -C, "{{ agent_box_mode }}", -f, "/etc/agent-box/{{ agent_box_side.peer }}.key"]
+    creates: "/etc/agent-box/{{ agent_box_side.peer }}.key"
+  register: agent_box_key
+
+- name: Let the user of this box read that key and nobody else
+  ansible.builtin.file:
+    path: "/etc/agent-box/{{ agent_box_side.peer }}.key"
+    owner: root
+    group: "{{ agent_box_side.user }}"
+    mode: "0640"
+  when: not ansible_check_mode or agent_box_key is not changed
+
+- name: Install the SSH client files for the other box
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/agent-box/{{ agent_box_side.peer }}.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [ssh_config, known_hosts]
+
+- name: Install the key that the other box may use
+  ansible.builtin.template:
+    src: authorized_keys.j2
+    dest: /etc/agent-box/authorized_keys
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the sudo rules
+  ansible.builtin.template:
+    src: sudoers.j2
+    dest: /etc/sudoers.d/agent-box
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Create the folder that sshd needs to check its configuration
+  ansible.builtin.file:
+    path: /run/sshd
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Tie the user of the gate to the gate
+  ansible.builtin.template:
+    src: sshd.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-agent-box.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload the SSH server
+
+- name: Create the drop-in folder of tailscaled
+  ansible.builtin.file:
+    path: /etc/systemd/system/tailscaled.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Keep other users away from the socket of tailscaled
+  ansible.builtin.copy:
+    src: tailscaled.conf
+    dest: /etc/systemd/system/tailscaled.service.d/agent-box.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Look for a running tailscaled
+  ansible.builtin.stat:
+    path: /run/tailscale
+  register: agent_box_tailscaled
+
+- name: Close the socket folder now, because a restart would cut Tailscale SSH
+  ansible.builtin.file:
+    path: /run/tailscale
+    state: directory
+    owner: root
+    group: tailscale
+    mode: "0750"
+  when: agent_box_tailscaled.stat.exists
+
+- name: Set up what only the brain has
+  ansible.builtin.import_tasks: brain.yml
+  when: agent_box_mode == 'brain'
+
+- name: Remove the user agent from the brain
+  ansible.builtin.import_tasks: remove_agent.yml
+  when: agent_box_mode == 'brain' and agent_box_remove_agent
+
+- name: Read the public keys of this box
+  ansible.builtin.command: "cat /etc/agent-box/{{ agent_box_side.peer }}.key.pub /etc/ssh/ssh_host_ed25519_key.pub"
+  register: agent_box_public_keys
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Show what the inventory needs for the other box
+  ansible.builtin.debug:
+    msg:
+      agent_box_peer_gate_key: "{{ agent_box_public_keys.stdout_lines[0] }}"
+      agent_box_peer_host_key: "{{ agent_box_public_keys.stdout_lines[1] }}"
+  when: agent_box_public_keys.rc == 0

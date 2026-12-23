@@ -1,0 +1,12 @@
+---
+- name: Ask the gate of the brain for something it does not offer
+  ansible.builtin.command: runuser -u agent -- ssh -F /etc/agent-box/brain.ssh_config -- brain verify
+  register: agent_box_brain_gate
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record a gate of the brain that does not answer
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' gets no answer from brain-gate: ' ~ (agent_box_brain_gate.stderr | trim)] }}"
+  when: agent_box_brain_gate.rc != 2 or 'brain-gate:' not in agent_box_brain_gate.stderr

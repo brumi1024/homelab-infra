@@ -1,0 +1,12 @@
+PasswordAuthentication no
+
+Match User {{ agent_box_side.gate_user }}
+    AuthenticationMethods publickey
+    AuthorizedKeysFile /etc/agent-box/authorized_keys
+    ForceCommand /usr/local/bin/{{ agent_box_side.gate }}
+    DisableForwarding yes
+    PermitTTY no
+    PermitUserRC no
+    MaxSessions 1
+    ClientAliveInterval 30
+    ClientAliveCountMax 4

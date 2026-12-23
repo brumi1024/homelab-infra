@@ -208,3 +208,25 @@ all:
           builder_must_not_reach: "{{ hostvars['pve-1'].isolated_guest_canaries }}"
           builder_plan_token_item: ""
           builder_api_key_item: ""
+
+    # Optional. The two halves of an unattended agent; see docs/agent-boxes.md.
+    # A baseline prints the keys that the other box's entry needs.
+    agent_boxes:
+      hosts:
+        brain:
+          ansible_connection: community.proxmox.proxmox_pct_remote
+          ansible_host: pve-1
+          proxmox_vmid: 114
+          agent_box_mode: brain
+          agent_box_peer_address: 192.0.2.21
+          agent_box_peer_host_key: ""
+          agent_box_peer_gate_key: ""
+          agent_box_resolvers: ["100.100.100.100", "192.0.2.53"]
+          agent_box_mirror_repos: [homelab-infra]
+          agent_box_canaries:
+            - 192.0.2.1 443
+        agents:
+          agent_box_mode: ops
+          agent_box_peer_address: 192.0.2.24
+          agent_box_peer_host_key: ""
+          agent_box_peer_gate_key: ""

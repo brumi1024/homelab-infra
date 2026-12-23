@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Runs agent-dispatch on the ops box: same words, same standard input, same JSON answer. See docs/agent-boxes.md.
+
+set -Euo pipefail
+
+errors=$(mktemp) || exit 1
+trap 'rm -f "$errors"' EXIT
+
+answer=$(/usr/bin/ssh -F /etc/agent-box/ops.ssh_config -- ops "$*" 2>"$errors")
+code=$?
+
+# ssh keeps 255 for its own failures.
+if (( code != 255 )) && [[ -n "$answer" ]]; then
+    printf '%s\n' "$answer"
+    cat "$errors" >&2
+    exit "$code"
+fi
+
+jq -n --arg reason "$(tail -n 1 "$errors" | head -c 200)" '{status: "failed",
+    summary: "The ops box gave no answer, so it is unknown whether the request arrived\(if $reason == "" then "" else ": " + $reason end)",
+    artifacts: [], approval: null, followups: [], job_id: null, session_id: null, repo: null, mode: null,
+    cost_usd: null, duration_ms: null, stop_reason: "unreachable"}'
+exit 1

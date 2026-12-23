@@ -9,6 +9,7 @@ A fork can set `homelab_op_vault` under `all.vars` in its gitignored `ansible/in
 An interactive machine can use the authenticated 1Password desktop integration.
 A headless control machine or CI runner must expose `OP_SERVICE_ACCOUNT_TOKEN` to `op` through its private process environment.
 Do not store that token in this repository or in inventory.
+Of the two [agent boxes](agent-boxes.md) only the ops box may hold it; their role itself reads no item.
 
 Most playbook operations need read access to every item described as required below.
 The first applied bootstrap also creates a Komodo service-user API key and writes its key and secret into the `Komodo` item.

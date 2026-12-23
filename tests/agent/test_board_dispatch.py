@@ -270,6 +270,24 @@ class BoardTest(unittest.TestCase):
         self.run_pass()
         self.assertEqual(("blocked", "not on the allowlist (usage, not started)"), (self.status(), self.card()["said"]))
 
+    def test_a_running_build_is_kept_while_the_ops_box_is_away(self):
+        self.add()
+        self.run_pass()
+        self.finish(status="failed", summary="no answer", stop_reason="unreachable", artifacts=[])
+        self.assertEqual((1, "running"), (self.run_pass(), self.status()))
+        self.finish()
+        self.assertEqual((0, "review"), (self.run_pass(), self.status()))
+
+    def test_a_start_without_an_answer_blocks_one_card_and_lets_the_others_wait(self):
+        self.add("t_1")
+        self.add("t_2")
+        with self.change() as world:
+            world["start"] = [{"status": "failed", "summary": "no answer", "stop_reason": "unreachable", "job_id": None}]
+        self.run_pass()
+        self.run_pass()
+        self.assertEqual(("blocked", "ready", 1), (self.status("t_1"), self.status("t_2"), len(self.starts())))
+        self.assertIn("the build may have started", self.card("t_1")["said"])
+
     def test_a_card_that_cannot_be_claimed_starts_nothing(self):
         self.add()
         with self.change() as world:

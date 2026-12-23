@@ -119,3 +119,15 @@
         name: builder
         tasks_from: verify
       tags: builder
+
+- name: Verify the agent boxes
+  hosts: agent_boxes
+  gather_facts: false
+  tasks:
+    - name: Run agent_box verify checks
+      ansible.builtin.include_role:
+        name: agent_box
+        tasks_from: verify
+        apply:
+          tags: agent_box
+      tags: agent_box

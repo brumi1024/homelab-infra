@@ -1,0 +1,37 @@
+table inet agent_box
+delete table inet agent_box
+
+table inet agent_box {
+	set router_blocked_ipv4 {
+		type ipv4_addr
+		flags interval
+		auto-merge
+		elements = { 100.64.0.0/10, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 }
+	}
+
+	set router_blocked_ipv6 {
+		type ipv6_addr
+		flags interval
+		auto-merge
+		elements = { fd7a:115c:a1e0::/48, fc00::/7, fe80::/10 }
+	}
+
+	chain output {
+		type filter hook output priority filter; policy accept;
+
+		oifname "lo" tcp dport { {{ agent_box_hermes_ports | join(', ') }} } meta skuid != { "hermes", "root" } counter reject with tcp reset
+
+		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+		meta skuid != "hermes" accept
+		oifname "lo" accept
+{% if agent_box_resolvers %}
+		ip daddr { {{ agent_box_resolvers | join(', ') }} } meta l4proto { tcp, udp } th dport 53 accept
+{% endif %}
+		oifname "tailscale0" counter reject
+{% if agent_box_peer_address %}
+		ip daddr {{ agent_box_peer_address }} tcp dport 22 accept
+{% endif %}
+		ip daddr @router_blocked_ipv4 counter reject
+		ip6 daddr @router_blocked_ipv6 counter reject
+	}
+}

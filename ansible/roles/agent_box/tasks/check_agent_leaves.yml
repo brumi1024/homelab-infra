@@ -1,0 +1,35 @@
+---
+- name: Look for the user agent
+  ansible.builtin.command: getent passwd agent
+  register: agent_box_agent
+  changed_when: false
+  failed_when: agent_box_agent.rc not in [0, 2]
+  check_mode: false
+
+- name: List the processes of agent
+  ansible.builtin.command: pgrep -l -u agent
+  register: agent_box_agent_processes
+  changed_when: false
+  failed_when: agent_box_agent_processes.rc not in [0, 1]
+  check_mode: false
+  when: agent_box_agent.rc == 0
+
+- name: List the enabled timers of agent
+  ansible.builtin.command: find /home/agent/.config/systemd/user -path '*.wants/*.timer'
+  register: agent_box_agent_timers
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: agent_box_agent.rc == 0
+
+- name: Refuse to remove a user that is still at work
+  ansible.builtin.assert:
+    that:
+      - agent_box_agent_processes.stdout | length == 0
+      - agent_box_agent_timers.stdout | length == 0
+      - agent_box_peer_gate_key | length > 0
+    fail_msg: >-
+      agent still has processes ({{ agent_box_agent_processes.stdout_lines | join(', ') }}) or enabled timers
+      ({{ agent_box_agent_timers.stdout_lines | map('basename') | join(', ') }}), or the ops box has no key to publish the mirrors.
+      Move the work first; see docs/agent-boxes.md.
+  when: agent_box_agent.rc == 0

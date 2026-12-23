@@ -110,6 +110,7 @@ Both read the same vault and the same inventory shape.
 - [docs/logs.md](docs/logs.md): sending the journal and container output to VictoriaLogs.
 - [docs/maintenance.md](docs/maintenance.md): local and scheduled maintenance operation.
 - [docs/builder.md](docs/builder.md): the isolated container that turns a request into a pull request.
+- [docs/agent-boxes.md](docs/agent-boxes.md): the two machines behind an unattended agent and the gates between them.
 - [docs/renovate-undo.md](docs/renovate-undo.md): undoing a merged Renovate patch update whose deploy failed.
 - [AGENTS.md](AGENTS.md): the working agreement for coding agents operating this repository.
 - `.agents/skills/komodo-stack-lifecycle/`: the reusable add and remove stack procedure, with runbooks.

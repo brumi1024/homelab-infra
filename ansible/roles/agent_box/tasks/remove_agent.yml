@@ -1,0 +1,17 @@
+---
+- name: Remove the user agent with its home
+  ansible.builtin.user:
+    name: agent
+    state: absent
+    remove: true
+
+- name: Remove what only agent used
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /home/agent
+    - /usr/local/bin/agent-dispatch
+    - /usr/local/lib/agent-dispatch
+    - /var/lib/systemd/linger/agent
+    - /var/spool/cron/crontabs/agent

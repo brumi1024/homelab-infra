@@ -1,0 +1,25 @@
+---
+# The two halves of an unattended agent, each on a machine of its own; see
+# docs/agent-boxes.md. "brain" reads the outside world and keeps the board,
+# "ops" holds the credentials. Set it per host.
+agent_box_mode: ""
+
+# The other box: its address on the home network, its SSH host key, and the
+# public key it opens the gate with. A baseline prints the last two for the
+# box it runs on. While they are empty the gates stay shut.
+agent_box_peer_address: ""
+agent_box_peer_host_key: ""
+agent_box_peer_gate_key: ""
+
+# Brain: resolvers that hermes may ask, beside the internet and the gate.
+agent_box_resolvers: []
+# Brain: loopback ports that only hermes and root may open.
+agent_box_hermes_ports: [8642, 8644, 9119]
+# Brain: repositories that the ops box may publish a snapshot of.
+agent_box_mirror_repos: []
+# Brain: "<address> <port>" pairs at home that answer root and must refuse hermes.
+agent_box_canaries: []
+
+# Brain: delete the user agent with its home, and the rules that let hermes
+# call it here. Refused while agent has a process or an enabled timer.
+agent_box_remove_agent: false

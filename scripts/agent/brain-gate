@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Forced command of the user `mirror`: takes a repository snapshot or a card from the ops box. See docs/agent-boxes.md.
+# Requests: publish <repo> <commit>, with a tar on standard input; card, with one JSON object on standard input.
+
+set -Eeuo pipefail
+
+export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+readonly max_archive=$(( 128 * 1024 * 1024 ))
+readonly max_card=16384
+readonly spool=/var/lib/brain-gate
+readonly repos=/etc/agent-box/mirror-repos
+
+refuse() {
+    printf 'brain-gate: %s\n' "$1" >&2
+    exit "${2:-2}"
+}
+
+publish() {
+    local repo=$1 commit=$2
+    grep -qxF -- "$repo" "$repos" || refuse 'this repository has no mirror here'
+    # One at a time, so that the archives waiting here never add up.
+    exec 9>"$spool/lock"
+    flock 9
+    trap 'rm -f "$spool/archive"' EXIT
+    timeout 240 head -c $(( max_archive + 1 )) > "$spool/archive" || refuse 'the archive did not arrive in time' 1
+    (( $(stat -c %s "$spool/archive") <= max_archive )) || refuse 'the archive is too large'
+    # Bounds what a sparse file in the archive can claim to be.
+    ulimit -f $(( max_archive / 1024 ))
+    timeout 240 /usr/local/bin/mirror-publish "$repo" "$commit" < "$spool/archive"
+}
+
+card() {
+    local answer code=0
+    answer=$(timeout 30 head -c $(( max_card + 1 )) | timeout 90 /usr/bin/sudo -n -u hermes /usr/local/bin/board-card 2>/dev/null) || code=$?
+    (( code != 2 )) || refuse 'the card is malformed'
+    # The other side of that sudo belongs to hermes, so its answer is checked like any input.
+    [[ $code -eq 0 && "$answer" =~ ^\{\"id\":\ \"[A-Za-z0-9_-]{1,64}\"\}$ ]] || refuse 'the board did not take the card' 1
+    printf '%s\n' "$answer"
+}
+
+request=${SSH_ORIGINAL_COMMAND:-}
+if [[ "$request" =~ ^publish\ ([a-z0-9][a-z0-9-]{0,63})\ ([0-9a-f]{40})$ ]]; then
+    publish "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+elif [[ "$request" == card ]]; then
+    card
+else
+    refuse 'the requests are: publish <repo> <40-digit commit>, card'
+fi
