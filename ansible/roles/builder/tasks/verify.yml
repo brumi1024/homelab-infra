@@ -34,25 +34,29 @@
   when: builder_isolation.rc != 0
   tags: builder
 
-- name: Look for the model key
+- name: Look for the credentials of the gateway
   ansible.builtin.stat:
-    path: /etc/builder/model-key.conf
+    path: "/etc/builder/{{ item }}.conf"
     get_checksum: false
-  register: builder_model_key
+  loop: "{{ builder_lane_ports | list }}"
+  register: builder_credentials
   tags: builder
 
-- name: Record a model key that a build could read
+- name: Record credentials that are missing, left over or not for root alone
   ansible.builtin.set_fact:
-    builder_failures: "{{ builder_failures + [inventory_hostname ~ ' has a model key that is not for root alone.'] }}"
-  when:
-    - builder_model_key.stat.exists
-    - builder_model_key.stat.mode != '0600' or builder_model_key.stat.pw_name != 'root'
+    builder_failures: "{{ builder_failures + [inventory_hostname ~ ' has a missing, unused or readable credential for the lane ' ~ item.item ~ '.'] }}"
+  loop: "{{ builder_credentials.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: >-
+    item.stat.exists != (item.item in builder_lanes)
+    or (item.stat.exists and (item.stat.mode != '0600' or item.stat.pw_name != 'root'))
   tags: builder
 
-- name: Say when there is no model key
+- name: Say when nothing pays for a build
   ansible.builtin.debug:
-    msg: "{{ inventory_hostname }} has no model key, so it refuses every job. Set builder_model_key_item and run make baseline."
-  when: not builder_model_key.stat.exists
+    msg: "{{ inventory_hostname }} has no model credential, so it refuses every job. See docs/builder.md."
+  when: builder_lanes | length == 0
   tags: builder
 
 - name: List failed units

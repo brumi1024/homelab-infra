@@ -141,7 +141,7 @@ Proxmox bind-mounts ZFS datasets into the container; the role manages Samba and 
 Whatever has not been reviewed runs where it can reach neither a credential nor the network at home: the edits and dependencies of an unattended build, and every pull request in CI.
 
 - **The boundary is the hypervisor's.** `isolated_guest` writes the rules on the Proxmox host, so nothing inside the container, root included, can change them.
-- **The credential stays outside the build.** The `builder` role gives the model key to a local proxy, and the agent box makes the commit and the pull request from a patch it has checked.
+- **The credential stays outside the build.** The `builder` role gives the model credentials to a local proxy, and the agent box makes the commit and the pull request from a patch it has checked.
 - **Trust sits in the repository.** Protected branches, CI and a person's review decide what ships, not the agent that wrote it.
 
 ## Operator guides

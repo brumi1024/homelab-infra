@@ -105,6 +105,29 @@
   loop: [uv, uvx]
   tags: builder
 
+- name: Download gitleaks
+  ansible.builtin.get_url:
+    url: "https://github.com/gitleaks/gitleaks/releases/download/v{{ builder_gitleaks_version }}/gitleaks_{{ builder_gitleaks_version }}_linux_x64.tar.gz"
+    checksum: "sha256:{{ builder_gitleaks_sha256 }}"
+    dest: "/usr/local/src/gitleaks-{{ builder_gitleaks_version }}.tar.gz"
+    owner: root
+    group: root
+    mode: "0644"
+  register: builder_gitleaks
+  tags: builder
+
+- name: Install gitleaks
+  ansible.builtin.unarchive:
+    src: "{{ builder_gitleaks.dest }}"
+    dest: /usr/local/bin
+    remote_src: true
+    include: [gitleaks]
+    owner: root
+    group: root
+    mode: "0755"
+  when: not ansible_check_mode or builder_gitleaks is not changed
+  tags: builder
+
 - name: Create the builder group
   ansible.builtin.group:
     name: builder
@@ -170,7 +193,6 @@
   loop:
     - claude.settings.json
     - instructions.md
-    - model-gateway.conf
     - result.schema.json
   tags: builder
 
@@ -192,16 +214,50 @@
     mode: "0644"
   tags: builder
 
-- name: Install the model key for the gateway
+- name: Install the plan token for the gateway
+  vars:
+    builder_credential: "{{ lookup('community.general.onepassword', builder_plan_token_item, field='credential', vault=homelab_op_vault) }}"
   ansible.builtin.copy:
     content: |
-      proxy_set_header x-api-key "{{ lookup('community.general.onepassword', builder_model_key_item, field='credential', vault=homelab_op_vault) }}";
-    dest: /etc/builder/model-key.conf
+      proxy_set_header Authorization "Bearer {{ builder_credential }}";
+      proxy_set_header x-api-key "";
+    dest: /etc/builder/plan.conf
     owner: root
     group: root
     mode: "0600"
   no_log: true
-  when: builder_model_key_item | length > 0
+  when: "'plan' in builder_lanes"
+  tags: builder
+
+- name: Install the API key for the gateway
+  vars:
+    builder_credential: "{{ lookup('community.general.onepassword', builder_api_key_item, field='credential', vault=homelab_op_vault) }}"
+  ansible.builtin.copy:
+    content: |
+      proxy_set_header Authorization "";
+      proxy_set_header x-api-key "{{ builder_credential }}";
+    dest: /etc/builder/api.conf
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: "'api' in builder_lanes"
+  tags: builder
+
+- name: Remove credentials that no lane uses
+  ansible.builtin.file:
+    path: "/etc/builder/{{ item }}.conf"
+    state: absent
+  loop: "{{ builder_lane_ports | list | difference(builder_lanes) }}"
+  tags: builder
+
+- name: Install the gateway configuration
+  ansible.builtin.template:
+    src: model-gateway.conf.j2
+    dest: /usr/local/lib/builder/model-gateway.conf
+    owner: root
+    group: root
+    mode: "0644"
   tags: builder
 
 - name: Install the job unit

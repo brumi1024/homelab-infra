@@ -203,4 +203,5 @@ all:
           ansible_host: pve-1
           proxmox_vmid: 112
           builder_must_not_reach: "{{ hostvars['pve-1'].isolated_guest_canaries }}"
-          builder_model_key_item: ""
+          builder_plan_token_item: ""
+          builder_api_key_item: ""

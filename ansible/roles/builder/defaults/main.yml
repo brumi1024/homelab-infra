@@ -13,14 +13,20 @@ builder_setup_timeout: 900
 builder_job_timeout: 2h
 builder_memory_max: 90%
 
-# 1Password item whose "credential" field is the model API key. While it is
-# empty the container is complete, and jobs are refused for want of a key.
-builder_model_key_item: ""
+# 1Password items whose "credential" field pays for the builds: a Claude plan
+# token from `claude setup-token`, and an API key. With both, a build starts on
+# the plan and goes on with the key when the plan refuses. While both are empty
+# the container is complete, and jobs are refused.
+builder_plan_token_item: ""
+builder_api_key_item: ""
 
 # Extra variables for every build, for example how many test workers fit.
 builder_environment: {}
 
 builder_uv_version: "0.14.0"
+
+builder_gitleaks_version: "8.30.1"
+builder_gitleaks_sha256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
 
 # Sources beside Debian's own. Unattended upgrades keep their packages current.
 builder_package_sources:
@@ -43,6 +49,7 @@ builder_packages:
   - git
   - jq
   - make
+  - nftables
   - nginx
   - python3
   - python3-debian

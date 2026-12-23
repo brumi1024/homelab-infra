@@ -151,15 +151,16 @@ Create this item before applying the [`forgejo_runner`](forgejo-runner.md) role;
 
 The item in `forgejo_runner_push_item`, in the same vault, holds the token of the runner's Uptime Kuma push monitor in the field `FORGEJO_RUNNER_PUSH_TOKEN`.
 
-### `Builder Model Key` (or `builder_model_key_item`)
+### Builder credentials (`builder_plan_token_item` and `builder_api_key_item`)
 
-Create an API Credential item for the [builder](builder.md) and put its name in `builder_model_key_item`; while that is empty, the builder refuses every job.
+Create an API Credential item for each lane of the [builder](builder.md#what-pays-for-a-build) that you want and put its name in the variable; while both are empty, the builder refuses every job.
 
-| Field | Type | Purpose |
-| --- | --- | --- |
-| `credential` | Password | API key of the model provider, read by the builder's local proxy only. |
+| Item named in | Field | Type | Purpose |
+| --- | --- | --- | --- |
+| `builder_plan_token_item` | `credential` | Password | Token that `claude setup-token` prints, valid for a year. |
+| `builder_api_key_item` | `credential` | Password | Anthropic API key of its own, in a workspace with a monthly spending limit. |
 
-Use a key of its own, in a workspace with a monthly spending limit.
+Both are read by the builder's local proxy only.
 
 ## Setup and verification
 

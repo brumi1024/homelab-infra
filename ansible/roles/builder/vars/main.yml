@@ -1,0 +1,8 @@
+---
+# In the order a build tries them.
+builder_lanes: >-
+  {{ (['plan'] if builder_plan_token_item | length > 0 else []) + (['api'] if builder_api_key_item | length > 0 else []) }}
+
+builder_lane_ports:
+  plan: 8400
+  api: 8401

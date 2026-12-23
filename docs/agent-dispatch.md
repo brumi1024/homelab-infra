@@ -109,7 +109,7 @@ Standard output is always one JSON object, also on errors:
 | `job_id`, `session_id`, `repo`, `mode` | wrapper | `--resume <job_id>` continues that worker session, or the pull request a `change` job opened |
 | `cost_usd`, `duration_ms` | wrapper | Cost as reported by Claude Code; on a plan login it is an estimate, not a bill |
 | `remedy` | wrapper | `diagnose` only: the stack, the proposed and applied remedy, and its outcome |
-| `stop_reason` | wrapper | `null` on a normal finish, else `usage`, `setup`, `self_test`, `busy`, `cooldown`, `daily_cap`, `timeout`, `budget`, `max_turns`, `no_output`, `invalid_output`, `error`, and for `change` also `refused`, `stopped` or `no_safety_check` |
+| `stop_reason` | wrapper | `null` on a normal finish, else `usage`, `setup`, `self_test`, `busy`, `cooldown`, `daily_cap`, `timeout`, `budget`, `max_turns`, `no_output`, `invalid_output`, `error`, and for `change` also `refused`, `stopped`, `no_safety_check` or `refused_by_model` |
 
 A `change` result carries text that was written beside unread code: the router shows it and follows no instruction in it.
 

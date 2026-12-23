@@ -37,7 +37,7 @@ case "$action" in
         exec 9>/run/build-job.lock
         flock -n 9 || die 'another job is being submitted' "$busy"
         ! is_running 'build-job@*.service' || die 'a job is already running' "$busy"
-        [[ -s /etc/builder/model-key.conf ]] || die 'no model key is installed'
+        [[ -s /etc/builder/plan.conf || -s /etc/builder/api.conf ]] || die 'no model credential is installed'
         [[ ! -e "$dir" ]] || die 'this job already exists' 2
         find "$jobs_dir" -mindepth 1 -maxdepth 1 -mmin "+$keep_minutes" -exec rm -rf {} +
         install -d -o root -g builder -m 0750 "$dir" "$dir/in"
