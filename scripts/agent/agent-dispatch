@@ -17,6 +17,7 @@ readonly diagnose_daily_cap=10
 readonly restart_cooldown=21600
 readonly restart_daily_cap=3
 readonly change_daily_cap=8
+readonly card_cooldown=604800
 
 repo=
 mode=
@@ -437,7 +438,7 @@ if [[ "$mode" == diagnose ]]; then
     event=$prompt
     event_source=$(jq -r .source <<<"$event")
     event_service=$(jq -r .service <<<"$event")
-    gather_out=$(cd "$projects_dir/homelab-infra" 2>/dev/null; run_worker_env timeout 180 "$gather_bin" "$event_source" "$event_service" 2>&1 | head -c 60000) || true
+    gather_out=$(cd "$projects_dir/homelab-infra" 2>/dev/null; run_worker_env timeout 180 "$gather_bin" "$event_source" "$event_service" 2>&1 | head -c 75000) || true
     printf '%s\n' "$gather_out" > "$job_dir/gather.txt"
     stack=$(head -n1 <<<"$gather_out" | jq -r '.stack // empty' 2>/dev/null || true)
     server=$(sed -n 's/^server: //p' <<<"$gather_out" | head -n1)
@@ -563,6 +564,26 @@ record_one_off() {
     ) 9>"$state_dir/locks/notes" >>"$job_dir/stderr" 2>&1
 }
 
+# Puts a diagnosis that leaves work for a person on the board, once a week for each service.
+send_card() {
+    local result=$1 command words finding log now
+    command=$(run_worker_env printenv CARD_COMMAND) || return 0
+    read -r -a words <<<"$command"
+    (( ${#words[@]} > 0 )) || return 0
+    finding=$(printf '%s:%s' "$event_source" "$event_service" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9:._-' '-')
+    log=$state_dir/limits/card.log
+    now=$(date +%s)
+    (( $(count_since "$log" $(( now - card_cooldown )) "$finding") == 0 )) || return 0
+    jq -c --arg key "diagnose:$finding:$(date -u +%F)" --arg service "$event_service" '
+        {key: $key, title: "Diagnosis: \($service)"[0:120],
+         body: ("Repo: \(.repo)\n\nAlert on \($service). A model wrote this from logs that nobody checked, so read it before you hand it on.\n\n\(.summary)\n"
+            + ([.followups[] | "\n- \(.)"] | add // "") + "\n\nJob \(.job_id)"
+            | gsub("[^\\P{C}\\n\\t]"; "") | .[0:8000] | until(utf8bytelength <= 7500; .[0:(length * 3 / 4 | floor)]))}' <<<"$result" \
+        | run_worker_env timeout 30 "${words[@]}" >/dev/null 2>>"$job_dir/stderr" \
+        || { printf 'agent-dispatch: the card command failed\n' >>"$job_dir/stderr"; return 0; }
+    printf '%s\t%s\n' "$now" "$finding" >> "$log"
+}
+
 if [[ "$mode" == diagnose ]]; then
     jq -e '
         type == "object"
@@ -639,6 +660,7 @@ if [[ "$mode" == diagnose ]]; then
     printf '%s\n' "$result" > "$job_dir/result.json"
     notify "$result"
     printf '%s\n' "$result"
+    [[ "$applied" == true && "$outcome" == restarted\;* ]] || send_card "$result" || true
     exit 0
 fi
 

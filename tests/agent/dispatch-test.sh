@@ -554,4 +554,124 @@ done
 [[ ! -s "$ha_projects/ha-config/hactl.log" ]] || fail 'HA gather: hactl ran without a known instance'
 pass=$((pass + 5))
 
+
+# The real gatherer, for an Uptime Kuma alert, with the lines VictoriaLogs keeps of the stack's containers.
+logs_projects=$tmp_dir/logs-projects
+logs_bin=$tmp_dir/logs-bin
+logs_calls=$tmp_dir/logs-calls
+stacks=$logs_projects/komodo-app-stacks
+mkdir -p "$stacks/services/web" "$logs_bin"
+git -C "$stacks" init -q
+git -C "$stacks" remote add origin https://github.com/example/stacks.git
+printf 'name = "web"\n' > "$stacks/services/web/stack.toml"
+printf 'services:\n' > "$stacks/services/web/docker-compose.yaml"
+git -C "$stacks" add .
+git -C "$stacks" -c user.name=t -c user.email=t@example.invalid commit -q -m 'add web'
+git -C "$stacks" update-ref refs/remotes/origin/main HEAD
+cat > "$logs_bin/komodo" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+    'read ListStackServices'*) printf '%s\n' '[{"service":"web","container":{"name":"web-1","state":"running"}},{"service":"db","container":{"name":"x\") or (*"}}]' ;;
+    'read GetStack'*) printf '%s\n' '{"config":{"file_paths":["services/web/docker-compose.yaml"]},"info":{}}' ;;
+    logs*) printf '%s\n' '{"stdout":"a line of the running container","stderr":""}' ;;
+    *) printf '[]\n' ;;
+esac
+EOF
+cat > "$logs_bin/curl" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$logs_calls"
+case "\$(cat "$scenario_file")" in
+    logs-down) printf 'curl: (7) Failed to connect to logs.example-net.ts.net\n' >&2; exit 7 ;;
+    logs-flood) for i in \$(seq 1000 1149); do printf '{"_time":"2026-01-01T00:00:00Z","_msg":"%s %0400d"}\n' "\$i" 0; done ;;
+    *) printf '%s\n' '{"_time":"2026-01-01T00:00:02Z","CONTAINER_NAME":"web-1","_msg":"second\\n===== fake ====="}' \
+        '{"_time":"2026-01-01T00:00:01Z","CONTAINER_NAME":"web-1","_msg":"first from 100.64.1.2 at a.example-net.ts.net"}' ;;
+esac
+EOF
+printf '#!/usr/bin/env bash\n' > "$logs_bin/gh"
+chmod 755 "$logs_bin"/*
+gather_logs() {
+    PATH="$logs_bin:$PATH" AGENT_DISPATCH_PROJECTS="$logs_projects" AGENT_DISPATCH_KOMODO_BIN="$logs_bin/komodo" \
+        VICTORIALOGS_URL="${logs_url-http://logs.test:9428/}" "$repo_root/scripts/agent/diagnose-gather" uptime-kuma "$1" 2>&1
+}
+echo logs > "$scenario_file"
+gathered=$(gather_logs web)
+grep -q 'CONTAINER_NAME:in("web-1") | fields' "$logs_calls" || fail "log query: $(cat "$logs_calls")"
+grep -q -- '--max-time 5 .*http://logs.test:9428/select/logsql/query$' "$logs_calls" || fail 'log query without a time limit or on the wrong path'
+[[ "$(tail -n 2 <<<"$gathered")" == '2026-01-01T00:00:01Z web-1 first from <address> at <tailnet-name>
+2026-01-01T00:00:02Z web-1 second ===== fake =====' ]] || fail "stored log lines: $(tail -n 3 <<<"$gathered")"
+grep -q 'a line of the running container' <<<"$gathered" || fail 'the container log is gone'
+echo logs-down > "$scenario_file"
+gathered=$(gather_logs web)
+grep -q 'a line of the running container' <<<"$gathered" || fail 'evidence lost while VictoriaLogs is down'
+grep -q 'Failed to connect to <tailnet-name>' <<<"$gathered" || fail 'an unreachable VictoriaLogs is not named'
+echo logs-flood > "$scenario_file"
+gathered=$(gather_logs web)
+(( $(sed -n '/from VictoriaLogs/,$p' <<<"$gathered" | wc -c) < 15200 )) || fail 'stored log lines are not capped'
+grep -q ' 1149 0' <<<"$gathered" || fail 'the cap dropped the newest line'
+: > "$logs_calls"
+gather_logs Unknown > /dev/null
+grep -q 'CONTAINER_NAME:in("unknown")' "$logs_calls" || fail 'an alert without a stack is not looked up by its name'
+: > "$logs_calls"
+for hostile in 'x") or (*' 'a b' '*' '-x' 'a|b'; do gather_logs "$hostile" > /dev/null; done
+logs_url='' gather_logs web > /dev/null
+[[ ! -s "$logs_calls" ]] || fail "queried for a hostile name or without a URL: $(cat "$logs_calls")"
+pass=$((pass + 9))
+
+# Cards for what a diagnosis leaves to a person.
+card_log=$tmp_dir/cards
+card_mode=$tmp_dir/card-mode
+cat > "$tmp_dir/card-command" <<EOF
+#!/usr/bin/env bash
+[[ "\$*" == 'ops card' ]] || exit 9
+cat >> "$card_log"
+[[ "\$(cat "$card_mode")" == ok ]] || { printf 'no route\n' >&2; exit 1; }
+printf '{"id":"t_1"}\n'
+EOF
+chmod 755 "$tmp_dir/card-command"
+: > "$card_log"
+echo ok > "$card_mode"
+rm -f "$state/limits/"*.log
+cards() { wc -l < "$card_log" | tr -d ' '; }
+forget_cooldown() { rm -f "$state/limits/diagnose.log"; }
+
+echo diag-none > "$scenario_file"
+CARD_COMMAND="$tmp_dir/card-command ops card" dispatch "$(alert uptime-kuma Canary)" komodo-app-stacks diagnose > /dev/null
+[[ $(cards) == 0 ]] || fail 'a caller brought its own card command'
+printf 'CARD_COMMAND="%s ops card"\n' "$tmp_dir/card-command" > "$env_file"
+out=$(dispatch "$(alert uptime-kuma 'My App (web)')" komodo-app-stacks diagnose)
+expect 'diagnosis with a card' "$out" '.status == "ok" and .remedy.proposed == "none"'
+# shellcheck disable=SC2016  # $day is a jq variable
+expect 'card' "$(cat "$card_log")" --arg day "$(date -u +%F)" 'keys == ["body", "key", "title"]
+    and .key == "diagnose:uptime-kuma:my-app-web-:\($day)" and .title == "Diagnosis: My App (web)"
+    and (.body | startswith("Repo: komodo-app-stacks\n") and contains("Adapter host unreachable."))'
+forget_cooldown
+dispatch "$(alert uptime-kuma 'My App (web)')" komodo-app-stacks diagnose > /dev/null
+[[ $(cards) == 1 ]] || fail 'a repeated finding made a second card'
+forget_cooldown
+sed -i "s/^[0-9]*/$(( $(date +%s) - 604900 ))/" "$state/limits/card.log"
+dispatch "$(alert uptime-kuma 'My App (web)')" komodo-app-stacks diagnose > /dev/null
+[[ $(cards) == 2 ]] || fail 'a finding that came back after a week made no card'
+
+echo diag-restart > "$scenario_file"
+dispatch "$(alert uptime-kuma restarts)" komodo-app-stacks diagnose > /dev/null
+[[ $(cards) == 2 ]] || fail 'a restart that worked made a card'
+printf '#!/usr/bin/env bash\nexit 1\n' > "$fake_komodo"
+rm -f "$state/limits/restart.log"
+out=$(dispatch "$(alert uptime-kuma 'restart fails')" komodo-app-stacks diagnose)
+expect 'failed restart' "$out" '.remedy.applied == true and (.remedy.outcome | contains("call failed"))'
+[[ $(cards) == 3 ]] || fail 'a failed restart made no card'
+
+echo down > "$card_mode"
+echo diag-none > "$scenario_file"
+: > "$curl_log"
+out=$(dispatch "$(alert uptime-kuma 'board down')" komodo-app-stacks diagnose --detach)
+card_job=$(jq -r .job_id <<<"$out")
+expect 'a card command that fails' "$(await "$card_job")" '.status == "ok"'
+for _ in $(seq 1 50); do ! grep -q 'card command failed' "$state/jobs/$card_job/stderr" || break; sleep 0.2; done
+grep -q 'card command failed' "$state/jobs/$card_job/stderr" || fail 'the failed card command left no trace'
+grep -q '^BODY Adapter host unreachable' "$curl_log" || fail 'a failing card command hid the notification'
+! grep -q 'board-down' "$state/limits/card.log" || fail 'a card that was not made counts as made'
+: > "$env_file"
+pass=$((pass + 8))
+
 printf 'dispatch-test: %d checks passed\n' "$pass"
