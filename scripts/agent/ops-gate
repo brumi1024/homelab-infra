@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Forced command of the user `brain`: hands the words of the SSH request to agent-dispatch as `agent`. See docs/agent-boxes.md.
+
+set -Eeuo pipefail
+
+export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+request=${SSH_ORIGINAL_COMMAND:-}
+words=()
+if [[ "$request" =~ ^[A-Za-z0-9\ _.-]{1,200}$ ]]; then
+    IFS=' ' read -ra words <<<"$request"
+fi
+
+if (( ${#words[@]} == 0 )); then
+    printf '%s%s\n' '{"status":"blocked","summary":"ops-gate: a request is 1 to 200 letters, digits, spaces, dots, dashes and underscores",' \
+        '"artifacts":[],"approval":null,"followups":[],"job_id":null,"session_id":null,"repo":null,"mode":null,"cost_usd":null,"duration_ms":null,"stop_reason":"usage"}'
+    exit 2
+fi
+
+exec env -i PATH="$PATH" LANG=C.UTF-8 /usr/bin/sudo -n -u agent /usr/local/bin/agent-dispatch "${words[@]}"

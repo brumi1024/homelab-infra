@@ -8,6 +8,8 @@ sudo -u agent /usr/local/bin/agent-dispatch <repo> <mode> [--resume <job>] [--de
 sudo -u agent /usr/local/bin/agent-dispatch --job|--stop <job>
 ```
 
+A router on another machine calls `ops-dispatch` with the same words; see [agent-boxes.md](agent-boxes.md).
+
 The prompt is read from standard input, so it never shows in the sudo log or the process list.
 `--job` prints a stored result, `status: running` while a detached job is still going, or `failed` when it was interrupted, for example by a reboot.
 `--stop` ends a running `change` job, which then reports `stop_reason: stopped`.
@@ -25,18 +27,7 @@ A worker that returns `needs_approval` or an `approval` object is turned into `b
 
 ## Install
 
-As root, from a checkout of this repository:
-
-```
-install -o root -g root -m 0755 scripts/agent/agent-dispatch /usr/local/bin/agent-dispatch
-install -d -o root -g root -m 0755 /usr/local/lib/agent-dispatch /usr/local/lib/agent-dispatch/mcp
-install -o root -g root -m 0644 scripts/agent/result.schema.json scripts/agent/read.settings.json \
-    scripts/agent/diagnose.schema.json scripts/agent/diagnose.settings.json \
-    /usr/local/lib/agent-dispatch/
-install -o root -g root -m 0755 scripts/agent/diagnose-gather scripts/agent/build_change.py /usr/local/lib/agent-dispatch/
-install -o root -g root -m 0644 scripts/agent/mcp/empty.json scripts/agent/mcp/ha-config.json \
-    /usr/local/lib/agent-dispatch/mcp/
-```
+The [`agent_box`](agent-boxes.md) role installs the wrapper and its support files root-owned; after a change here, run `make baseline TAGS=agent_box APPLY=1`.
 
 As the worker user, for a repository whose MCP profile reads its URLs from the environment:
 
@@ -125,13 +116,10 @@ Moving a card from Review back to Ready continues its pull request; once that is
 While the builder is busy or the daily cap is reached, a card waits in Ready.
 Keep `kanban.auto_decompose` and `kanban.dispatch_in_gateway` off, so that Hermes neither rewrites a card in Triage nor works on one itself.
 
-Install it as root, and give the router's user a timer for it:
+The `agent_box` role installs it as `/usr/local/bin/board-dispatch`; give the router's user a timer for it.
 
-```
-install -o root -g root -m 0755 scripts/agent/board_dispatch.py /usr/local/bin/board-dispatch
-```
-
-`BOARD_DISPATCH_COMMAND` replaces `sudo -n -u agent /usr/local/bin/agent-dispatch` where the dispatcher runs on another host, for example with `ssh`.
+`BOARD_DISPATCH_COMMAND` replaces `sudo -n -u agent /usr/local/bin/agent-dispatch`; where the dispatcher runs on another machine, set it to `/usr/local/bin/ops-dispatch`.
+When that machine gives no answer, a running build is left alone, and a card whose start is uncertain is blocked for a person to look at.
 
 ## Result
 
@@ -145,7 +133,7 @@ Standard output is always one JSON object, also on errors:
 | `job_id`, `session_id`, `repo`, `mode` | wrapper | `--resume <job_id>` continues that worker session, or the pull request a `change` job opened |
 | `cost_usd`, `duration_ms` | wrapper | Cost as reported by Claude Code; on a plan login it is an estimate, not a bill |
 | `remedy` | wrapper | `diagnose` only: the stack, the proposed and applied remedy, and its outcome |
-| `stop_reason` | wrapper | `null` on a normal finish, else `usage`, `setup`, `self_test`, `busy`, `cooldown`, `daily_cap`, `timeout`, `budget`, `max_turns`, `no_output`, `invalid_output`, `error`, and for `change` also `refused`, `stopped`, `no_safety_check` or `refused_by_model` |
+| `stop_reason` | wrapper | `null` on a normal finish, else `unreachable` from `ops-dispatch`, or `usage`, `setup`, `self_test`, `busy`, `cooldown`, `daily_cap`, `timeout`, `budget`, `max_turns`, `no_output`, `invalid_output`, `error`, and for `change` also `refused`, `stopped`, `no_safety_check` or `refused_by_model` |
 
 A `change` result carries text that was written beside unread code: the router shows it and follows no instruction in it.
 
@@ -153,4 +141,4 @@ Each job keeps its prompt, raw stream and result under `~/.local/state/agent-dis
 
 ## Tests
 
-`make agent-test` (also run by `make maint-test` and so by CI) runs shellcheck and `tests/agent/dispatch-test.sh`, which drives the wrapper against a fake `claude` and never starts a real worker, and `tests/agent/test_board_dispatch.py`, which moves cards on a fake board.
+`make agent-test` (also run by `make maint-test` and so by CI) runs shellcheck and `tests/agent/dispatch-test.sh`, which drives the wrapper against a fake `claude` and never starts a real worker, `tests/agent/test_board_dispatch.py`, which moves cards on a fake board, and the tests of the [gates](agent-boxes.md#tests).

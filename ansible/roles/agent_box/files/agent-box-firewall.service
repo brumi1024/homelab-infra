@@ -1,0 +1,14 @@
+# No ExecStop, so that stopping the unit leaves the rules in force.
+[Unit]
+Description=Agent box router egress firewall
+After=network-pre.target
+Before=network-online.target tailscaled.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nftables.d/agent-box.nft
+ExecReload=/usr/sbin/nft -f /etc/nftables.d/agent-box.nft
+
+[Install]
+WantedBy=multi-user.target

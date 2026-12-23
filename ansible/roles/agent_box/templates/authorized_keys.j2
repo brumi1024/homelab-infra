@@ -1,0 +1,3 @@
+{% if agent_box_peer_gate_key %}
+restrict,from="{{ agent_box_peer_address }}",command="/usr/local/bin/{{ agent_box_side.gate }}" {{ agent_box_peer_gate_key.split()[:2] | join(' ') }}
+{% endif %}

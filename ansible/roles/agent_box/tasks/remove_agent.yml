@@ -1,0 +1,46 @@
+---
+- name: Remove the user agent and keep its home
+  ansible.builtin.user:
+    name: agent
+    state: absent
+
+- name: Move the home where only root can enter
+  ansible.builtin.command:
+    cmd: mv -T /home/agent /root/agent-home
+    removes: /home/agent
+
+- name: Look at the moved home
+  ansible.builtin.stat:
+    path: /root/agent-home
+  register: agent_box_moved_home
+
+- name: Close the moved home
+  ansible.builtin.file:
+    path: /root/agent-home
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: agent_box_moved_home.stat.exists
+
+- name: Remove what only agent used
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /usr/local/bin/agent-dispatch
+    - /usr/local/lib/agent-dispatch
+    - /var/lib/systemd/linger/agent
+    - /var/spool/cron/crontabs/agent
+
+- name: Look for files without an owner outside that home
+  ansible.builtin.command: find / /tmp -xdev -path /root/agent-home -prune -o -nouser -print
+  register: agent_box_orphans
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Name what the operator deletes by hand
+  ansible.builtin.debug:
+    msg: "{{ (['/root/agent-home'] if agent_box_moved_home.stat.exists else []) + agent_box_orphans.stdout_lines }}"
+  when: agent_box_moved_home.stat.exists or agent_box_orphans.stdout | length > 0

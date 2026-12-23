@@ -4,7 +4,7 @@ set -Eeuo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 script=$repo_root/scripts/agent/agent-dispatch
-tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/agent-dispatch-test.XXXXXX")
+tmp_dir=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$tmp_dir"' EXIT
 
 unset SUDO_USER

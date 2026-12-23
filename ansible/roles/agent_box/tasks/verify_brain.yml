@@ -1,0 +1,141 @@
+---
+- name: Read the firewall rules on disk
+  ansible.builtin.command: cat /etc/nftables.d/agent-box.nft
+  register: agent_box_rules_on_disk
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Compare the table in force with what the file loads into an empty network
+  ansible.builtin.shell: |
+    loaded=$(nft -s list table inet agent_box) || exit 1
+    wanted=$(unshare -n sh -c 'nft -f /etc/nftables.d/agent-box.nft && nft -s list table inet agent_box') || exit 1
+    test -n "$wanted" && test "$loaded" = "$wanted"
+  register: agent_box_table
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read the state of Debian's own firewall unit
+  ansible.builtin.command: systemctl show nftables.service --property LoadState --value  # noqa: command-instead-of-module
+  register: agent_box_nftables_unit
+  changed_when: false
+  check_mode: false
+
+- name: Record a firewall that differs from this repository or could be flushed
+  ansible.builtin.set_fact:
+    agent_box_failures: >-
+      {{ agent_box_failures + [inventory_hostname ~ ' has other firewall rules on disk or in force, or an nftables.service that is not masked.'] }}
+  when: >-
+    agent_box_rules_on_disk.stdout | trim != lookup('ansible.builtin.template', 'agent-box.nft.j2') | trim
+    or agent_box_table.rc != 0
+    or agent_box_nftables_unit.stdout | trim != 'masked'
+
+- name: Read what the user manager of hermes waits for
+  ansible.builtin.shell: systemctl show "user@$(id -u hermes).service" --property Requires --value  # noqa: command-instead-of-module
+  register: agent_box_manager
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record a hermes that would start without the firewall
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' starts hermes without its firewall when the rules do not load.'] }}"
+  when: "'agent-box-firewall.service' not in agent_box_manager.stdout.split()"
+
+- name: Look for a mail server
+  ansible.builtin.command: ls /usr/sbin/sendmail
+  register: agent_box_mail
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record a mail server
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' has a mail server, which connects home for hermes.'] }}"
+  when: agent_box_mail.rc == 0
+
+# An address that is down refuses everybody, so it proves something only while it answers root.
+- name: Try the addresses at home as root
+  ansible.builtin.command:
+    argv: "{{ ['bash', '-s', '--'] + agent_box_canaries }}"
+    stdin: "{{ lookup('ansible.builtin.file', 'reachable') }}"
+  register: agent_box_from_root
+  changed_when: false
+  check_mode: false
+
+- name: Record addresses that prove nothing
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [item ~ ' does not answer ' ~ inventory_hostname ~ ', so it proves no isolation.'] }}"
+  loop: "{{ agent_box_canaries | difference(agent_box_from_root.stdout_lines) }}"
+
+- name: Try the same addresses as hermes
+  ansible.builtin.command:
+    argv: "{{ ['runuser', '-u', 'hermes', '--', 'bash', '-s', '--'] + agent_box_canaries }}"
+    stdin: "{{ lookup('ansible.builtin.file', 'reachable') }}"
+  register: agent_box_from_hermes
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record addresses that hermes can reach
+  ansible.builtin.set_fact:
+    agent_box_failures: >-
+      {{
+        agent_box_failures
+        + [inventory_hostname ~ ' lets hermes reach: ' ~ ((agent_box_from_hermes.stdout_lines | join(', ')) or (agent_box_from_hermes.stderr | trim))]
+      }}
+  when: agent_box_from_hermes.rc != 0 or agent_box_from_hermes.stdout_lines | length > 0
+
+- name: Try the socket of tailscaled and a second user ID as hermes
+  ansible.builtin.command: runuser -u hermes -- sh -c 'test ! -e /run/tailscale/tailscaled.sock && ! command -v newuidmap'
+  register: agent_box_side_doors
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record ways past the firewall
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' lets hermes past its firewall, over tailscaled or newuidmap.'] }}"
+  when: agent_box_side_doors.rc != 0
+
+- name: Ask the ops box about a job that does not exist, as hermes
+  ansible.builtin.command: runuser -u hermes -- /usr/local/bin/ops-dispatch --job 00000000T000000Z-000000
+  register: agent_box_ops_gate
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record a gate of the ops box that does not answer
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' gets no answer from agent-dispatch: ' ~ (agent_box_ops_gate.stdout | trim)] }}"
+  when: "'unknown job' not in agent_box_ops_gate.stdout"
+
+- name: Look for credentials of the ops box
+  ansible.builtin.command:
+    cmd: bash -s
+    stdin: "{{ lookup('ansible.builtin.file', 'find-credentials') }}"
+  register: agent_box_credentials
+  changed_when: false
+  check_mode: false
+
+- name: Record credentials that do not belong here
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' holds what looks like a credential: ' ~ item] }}"
+  loop: "{{ agent_box_credentials.stdout_lines }}"
+
+- name: Look for what is left of agent
+  ansible.builtin.shell: |
+    id -un agent 2>/dev/null
+    ls -d /home/agent /root/agent-home /usr/local/bin/agent-dispatch /usr/local/lib/agent-dispatch 2>/dev/null
+    find / /tmp -xdev -path /root/agent-home -prune -o -nouser -print 2>/dev/null
+  register: agent_box_leftovers
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record what is left of agent
+  ansible.builtin.set_fact:
+    agent_box_failures: >-
+      {{ agent_box_failures + [inventory_hostname ~ ' still has the user agent or its files: ' ~ (agent_box_leftovers.stdout_lines | join(', '))] }}
+  when: agent_box_leftovers.stdout | length > 0

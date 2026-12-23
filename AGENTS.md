@@ -44,6 +44,7 @@ Hosts are addressed by MagicDNS short name. Tailscale addresses, the tailnet dom
 
 ## Gotchas no config confesses
 
+- A merge that touches a script in the `agent_box` role's `agent_box_files` reaches the boxes only with `make baseline TAGS=agent_box APPLY=1`; `verify` reports the difference until then.
 - Manual compose operations on Ansible-managed stacks need `-p <komodo_compose_project_name> --env-file compose.env`; the defaults silently match nothing.
 - `komodo_periphery_version: "core"` tracks whatever Core reports; `make upgrade` re-aligns after a Core bump.
 - A Proxmox LXC with no `nameserver` in its config inherits the PVE host's `resolv.conf` at start; if the host runs Tailscale that is `100.100.100.100`, and `tailscaled` inside the container then snapshots itself as the fallback. `host_baseline`'s `dns.yml` is the guard; set `pct set <id> --nameserver` as well.

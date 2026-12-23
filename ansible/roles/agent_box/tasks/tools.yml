@@ -1,0 +1,85 @@
+---
+- name: Read what the ops box shares with the builder
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../builder/defaults/main.yml"
+    name: agent_box_builder
+
+- name: Collect the package sources
+  ansible.builtin.set_fact:
+    agent_box_sources: "{{ agent_box_package_sources + agent_box_builder.builder_package_sources | selectattr('name', 'eq', 'nodesource') }}"
+
+- name: Install the libraries of Playwright's Chromium
+  ansible.builtin.apt:
+    name: "{{ agent_box_builder.builder_browser_packages }}"
+    state: present
+    install_recommends: false
+
+- name: Install the signing keys of the package sources
+  ansible.builtin.get_url:
+    url: "{{ item.key_url }}"
+    checksum: "sha256:{{ item.sha256 }}"
+    dest: "/etc/apt/keyrings/{{ item.keyring | default(item.name ~ '.asc') }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ agent_box_sources }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Add the package sources
+  ansible.builtin.deb822_repository:
+    name: "{{ item.name }}"
+    uris: "{{ item.uri }}"
+    suites: "{{ item.suite }}"
+    components: main
+    signed_by: "/etc/apt/keyrings/{{ item.keyring | default(item.name ~ '.asc') }}"
+  loop: "{{ agent_box_sources }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: agent_box_sources_added
+
+# A first dry run has not added the sources, so it cannot find their packages.
+- name: Install the packages of those sources
+  ansible.builtin.apt:
+    name: "{{ agent_box_sources | map(attribute='package') }}"
+    state: present
+    install_recommends: false
+    update_cache: "{{ agent_box_sources_added is changed }}"
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Install uv
+  ansible.builtin.pip:
+    name: "uv=={{ agent_box_builder.builder_uv_version }}"
+    virtualenv: /opt/uv
+    virtualenv_command: python3 -m venv
+
+- name: Put uv on the path
+  ansible.builtin.file:
+    src: "/opt/uv/bin/{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    state: link
+    force: "{{ ansible_check_mode }}"
+  loop: [uv, uvx]
+
+- name: Download gitleaks
+  vars:
+    agent_box_gitleaks_version: "{{ agent_box_builder.builder_gitleaks_version }}"
+  ansible.builtin.get_url:
+    url: "https://github.com/gitleaks/gitleaks/releases/download/v{{ agent_box_gitleaks_version }}/gitleaks_{{ agent_box_gitleaks_version }}_linux_x64.tar.gz"
+    checksum: "sha256:{{ agent_box_builder.builder_gitleaks_sha256 }}"
+    dest: "/usr/local/src/gitleaks-{{ agent_box_gitleaks_version }}.tar.gz"
+    owner: root
+    group: root
+    mode: "0644"
+  register: agent_box_gitleaks
+
+- name: Install gitleaks
+  ansible.builtin.unarchive:
+    src: "{{ agent_box_gitleaks.dest }}"
+    dest: /usr/local/bin
+    remote_src: true
+    include: [gitleaks]
+    owner: root
+    group: root
+    mode: "0755"
+  when: not ansible_check_mode or agent_box_gitleaks is not changed

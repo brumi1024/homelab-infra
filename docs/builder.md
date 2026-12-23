@@ -79,7 +79,7 @@ CI runs the same unread code, so a self-hosted runner needs the same lock; see [
    make verify TAGS=isolated_guest,builder
    ```
 
-5. Install the wrapper on the agent box as in [agent-dispatch.md](agent-dispatch.md#install), and name the builder in `~/.config/agent-dispatch/builder.env`:
+5. Set up the ops box as in [agent-boxes.md](agent-boxes.md#set-it-up), and name the builder in `~/.config/agent-dispatch/builder.env`:
 
    ```
    BUILDER_HOST=pve-1

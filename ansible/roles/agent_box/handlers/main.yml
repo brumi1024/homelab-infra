@@ -1,0 +1,10 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+# Not reloaded: beside an active ssh.socket, sshd loses its listener on SIGHUP and dies. Open sessions survive a restart.
+- name: Restart the SSH server
+  ansible.builtin.systemd:
+    name: ssh.service
+    state: restarted

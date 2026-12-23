@@ -1,0 +1,22 @@
+Host {{ agent_box_side.peer }}
+    HostName {{ agent_box_peer_address or 'unset.invalid' }}
+    Port 22
+    User {{ agent_box_side.peer_user }}
+    IdentityFile /etc/agent-box/{{ agent_box_side.peer }}.key
+    IdentitiesOnly yes
+    IdentityAgent none
+    PreferredAuthentications publickey
+    BatchMode yes
+    HostKeyAlias {{ agent_box_side.peer }}
+    HostKeyAlgorithms ssh-ed25519
+    StrictHostKeyChecking yes
+    UserKnownHostsFile /etc/agent-box/{{ agent_box_side.peer }}.known_hosts
+    GlobalKnownHostsFile /dev/null
+    UpdateHostKeys no
+    ClearAllForwardings yes
+    ForwardAgent no
+    RequestTTY no
+    ConnectTimeout 10
+    ServerAliveInterval 15
+    ServerAliveCountMax 4
+    LogLevel ERROR

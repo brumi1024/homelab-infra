@@ -1,0 +1,78 @@
+---
+agent_box_sides:
+  brain:
+    user: hermes
+    gate: brain-gate
+    gate_user: mirror
+    peer: ops
+    peer_user: brain
+  ops:
+    user: agent
+    gate: ops-gate
+    gate_user: brain
+    peer: brain
+    peer_user: mirror
+
+agent_box_side: "{{ agent_box_sides[agent_box_mode] }}"
+
+# Installed root-owned from scripts/ of this repository, with their folders. The mode is 0755 unless named.
+agent_box_files:
+  brain:
+    - {src: agent/board-card, dest: /usr/local/bin/board-card}
+    - {src: agent/board_dispatch.py, dest: /usr/local/bin/board-dispatch}
+    - {src: agent/brain-gate, dest: /usr/local/bin/brain-gate}
+    - {src: agent/mirror-publish, dest: /usr/local/bin/mirror-publish}
+    - {src: agent/ops-dispatch, dest: /usr/local/bin/ops-dispatch}
+  ops:
+    - {src: agent/agent-dispatch, dest: /usr/local/bin/agent-dispatch}
+    - {src: agent/ops-gate, dest: /usr/local/bin/ops-gate}
+    - {src: agent/build_change.py, dest: /usr/local/lib/agent-dispatch/build_change.py}
+    - {src: agent/diagnose-gather, dest: /usr/local/lib/agent-dispatch/diagnose-gather}
+    - {src: agent/diagnose.schema.json, dest: /usr/local/lib/agent-dispatch/diagnose.schema.json, mode: "0644"}
+    - {src: agent/diagnose.settings.json, dest: /usr/local/lib/agent-dispatch/diagnose.settings.json, mode: "0644"}
+    - {src: agent/read.settings.json, dest: /usr/local/lib/agent-dispatch/read.settings.json, mode: "0644"}
+    - {src: agent/result.schema.json, dest: /usr/local/lib/agent-dispatch/result.schema.json, mode: "0644"}
+    - {src: agent/mcp/empty.json, dest: /usr/local/lib/agent-dispatch/mcp/empty.json, mode: "0644"}
+    - {src: agent/mcp/ha-config.json, dest: /usr/local/lib/agent-dispatch/mcp/ha-config.json, mode: "0644"}
+
+# What `sudo -l` may say of each user.
+agent_box_sudo_rules:
+  brain:
+    hermes: "{{ [] if agent_box_remove_agent else ['(agent) NOPASSWD: /usr/local/bin/agent-dispatch', '(root) NOPASSWD: /usr/bin/true \"\"'] }}"
+    mirror: ['(hermes) NOPASSWD: /usr/local/bin/board-card ""']
+  ops:
+    agent: []
+    brain: ['(agent) NOPASSWD: /usr/local/bin/agent-dispatch']
+
+agent_box_packages:
+  brain: [jq, nftables, openssh-client, openssh-server, python3, sudo]
+  ops:
+    - ca-certificates
+    - curl
+    - git
+    - jq
+    - make
+    - openssh-client
+    - openssh-server
+    - python3
+    - python3-debian
+    - python3-packaging
+    - python3-venv
+    - rsync
+    - sudo
+
+# Beside nodesource, which the ops box shares with the builder role.
+agent_box_package_sources:
+  - name: github-cli
+    uri: https://cli.github.com/packages
+    suite: stable
+    package: gh
+    key_url: https://cli.github.com/packages/githubcli-archive-keyring.gpg
+    sha256: 6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b
+    keyring: github-cli.gpg
+  - name: 1password
+    uri: https://downloads.1password.com/linux/debian/amd64
+    suite: stable
+    package: 1password-cli
+    key_url: https://downloads.1password.com/linux/keys/1password.asc
+    sha256: f39e7dd9dedc581ced85732832f217e0de5860a3b80279b5af4bc7c6d8157bae

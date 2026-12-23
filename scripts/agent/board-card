@@ -1,0 +1,66 @@
+#!/usr/bin/python3 -I
+"""Put one card for the builder in Triage on the Hermes board: JSON on standard input, {"id": ...} on standard output.
+
+brain-gate runs it as hermes. Exit 2 means the card was refused, 1 that the board did not take it.
+"""
+
+import json
+import re
+import subprocess
+import sys
+import unicodedata
+from pathlib import Path
+
+MAX_BYTES = 16384
+# Invisible or reordering signs, and the two that some readers take for a line break.
+HIDDEN = ("C", "Zl", "Zp")
+MAX_TITLE = 120
+MAX_BODY = 8000
+KEY = re.compile(r"[a-z0-9:._-]{1,120}")
+CARD_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def parse(raw: bytes) -> tuple[str, str, str]:
+    if len(raw) > MAX_BYTES:
+        raise ValueError(f"the card is larger than {MAX_BYTES} bytes")
+    card = json.loads(raw.decode())
+    if not isinstance(card, dict) or set(card) != {"key", "title", "body"} or not all(isinstance(text, str) for text in card.values()):
+        raise ValueError("a card is an object with the texts key, title and body")
+    key, title, body = card["key"], card["title"], card["body"]
+    if not KEY.fullmatch(key):
+        raise ValueError("the key is 1 to 120 of a-z, 0-9, colon, dot, underscore and dash")
+    if any(unicodedata.category(sign).startswith(HIDDEN) for sign in title) or not 0 < len(title := title.strip()) <= MAX_TITLE or title.startswith("-"):
+        raise ValueError(f"the title is one line of 1 to {MAX_TITLE} characters that starts with no dash")
+    if len(body) > MAX_BODY:
+        raise ValueError(f"the body is longer than {MAX_BODY} characters")
+    body = "".join(sign for sign in body if sign in "\n\t" or not unicodedata.category(sign).startswith(HIDDEN))
+    return key, title, body
+
+
+def create(key: str, title: str, body: str) -> str:
+    done = subprocess.run(
+        [str(Path.home() / ".local/bin/hermes"), "kanban", "create", "--triage", "--assignee=builder", "--created-by=ops",
+         f"--idempotency-key={key}", "--body-file=-", "--json", title],
+        input=body.encode(), capture_output=True, timeout=60, check=True)
+    card = json.loads(done.stdout)["id"]
+    if not CARD_ID.fullmatch(card):
+        raise ValueError("the board named no card")
+    return card
+
+
+def main() -> int:
+    try:
+        card = parse(sys.stdin.buffer.read(MAX_BYTES + 1))
+    except (ValueError, RecursionError) as error:
+        print(f"board-card: {error}", file=sys.stderr)
+        return 2
+    try:
+        print(json.dumps({"id": create(*card)}))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+        print(f"board-card: the board did not take the card: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

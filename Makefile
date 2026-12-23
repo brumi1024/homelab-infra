@@ -54,9 +54,10 @@ maint-test: agent-test builder-test forgejo-runner-test rsync-push-test tailnet-
 	@bash tests/maint/interpret-test.sh
 	@bash tests/maint/auth-check-test.sh
 
-agent-test: ## Shellcheck and run the hermetic agent-dispatch tests
-	@shellcheck scripts/agent/agent-dispatch tests/agent/*.sh
+agent-test: ## Shellcheck and run the hermetic agent-dispatch and agent box tests
+	@shellcheck $(addprefix scripts/agent/,agent-dispatch brain-gate mirror-publish ops-dispatch ops-gate) $(ANSIBLE_DIR)/roles/agent_box/files/find-credentials tests/agent/*.sh
 	@bash tests/agent/dispatch-test.sh
+	@bash tests/agent/ssh-test.sh
 	@python3 -m unittest discover -s tests/agent
 
 builder-test: ## Shellcheck the builder's scripts and run the hermetic tests of what accepts its results
@@ -82,7 +83,7 @@ undo-test: ## Run the hermetic Renovate undo tests
 ping: ## Check connectivity to all hosts
 	@cd ansible && $(VENV_BIN)/ansible all $(ANSIBLE_OPTS) $(EXTRA_VARS) -m ping
 
-verify: ## Run every read-only check (TAGS=security|tailnet_ports|reliability|log_shipping|tailscale|ssh_access|break_glass|dns|komodo|proxmox|zfs|isolated_guest|forgejo_runner|builder, LIMIT=host)
+verify: ## Run every read-only check (TAGS=security|tailnet_ports|reliability|log_shipping|tailscale|ssh_access|break_glass|dns|komodo|proxmox|zfs|isolated_guest|forgejo_runner|builder|agent_box, LIMIT=host)
 	@cd ansible && $(VENV_BIN)/ansible-playbook $(ANSIBLE_OPTS) $(EXTRA_VARS) $(LIMIT_OPTS) $(TAGS_OPTS) playbooks/verify.yml
 
 bootstrap: ## Install Docker, Core, auth, Periphery, and GitOps. APPLY=1 to mutate, otherwise --check --diff

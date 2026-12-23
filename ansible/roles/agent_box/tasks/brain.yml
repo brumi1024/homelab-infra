@@ -1,0 +1,127 @@
+---
+- name: Create the folder of the firewall rules
+  ansible.builtin.file:
+    path: /etc/nftables.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the firewall rules for hermes
+  ansible.builtin.template:
+    src: agent-box.nft.j2
+    dest: /etc/nftables.d/agent-box.nft
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+
+- name: Install the unit that loads them at every start
+  ansible.builtin.copy:
+    src: agent-box-firewall.service
+    dest: /etc/systemd/system/agent-box-firewall.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Load the rules now, whatever is in force
+  ansible.builtin.shell: |
+    before=$(nft -s list table inet agent_box 2>/dev/null)
+    nft -f /etc/nftables.d/agent-box.nft || exit 1
+    test "$before" = "$(nft -s list table inet agent_box)" || echo changed
+  register: agent_box_loaded
+  changed_when: agent_box_loaded.stdout == 'changed'
+
+- name: Enable the unit
+  ansible.builtin.systemd:
+    name: agent-box-firewall.service
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Create the drop-in folder of the user manager of hermes
+  ansible.builtin.file:
+    path: "/etc/systemd/system/user@{{ agent_box_user.uid }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: agent_box_user.uid is defined
+
+- name: Start nothing of hermes without the firewall
+  ansible.builtin.copy:
+    content: |
+      [Unit]
+      Requires=agent-box-firewall.service
+      After=agent-box-firewall.service
+    dest: "/etc/systemd/system/user@{{ agent_box_user.uid }}.service.d/agent-box.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  when: agent_box_user.uid is defined
+  notify: Reload systemd
+
+# Its daemon connects as another user than hermes, to any address that a recipient names.
+- name: Remove the mail server that some container templates bring along
+  ansible.builtin.apt:
+    name: postfix
+    state: absent
+    purge: true
+
+# Its start, stop and reload all flush every table. Masked and not stopped, because stopping it is such a flush.
+- name: Mask Debian's own firewall unit
+  ansible.builtin.systemd:
+    name: nftables.service
+    masked: true
+
+- name: Create the folder where snapshots arrive
+  ansible.builtin.file:
+    path: /var/lib/brain-gate
+    state: directory
+    owner: mirror
+    group: mirror
+    mode: "0700"
+
+- name: Install the list of repositories that have a mirror
+  ansible.builtin.copy:
+    content: "{{ agent_box_mirror_repos | map('regex_replace', '$', '\n') | join }}"
+    dest: /etc/agent-box/mirror-repos
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Look at the mirrors
+  ansible.builtin.stat:
+    path: /srv/agent-hub/mirrors
+  register: agent_box_mirrors
+
+- name: Create the parent of the mirrors
+  ansible.builtin.file:
+    path: /srv/agent-hub
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Look for snapshots that the gate does not own
+  ansible.builtin.command: find /srv/agent-hub/mirrors ! -user mirror -print -quit
+  register: agent_box_foreign_snapshots
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# Until the ops box has a key here, a local user may still publish into them.
+- name: Hand over the snapshots
+  ansible.builtin.command: chown -R --no-dereference mirror /srv/agent-hub/mirrors
+  when: agent_box_foreign_snapshots.stdout | length > 0 and agent_box_peer_gate_key | length > 0
+  changed_when: true
+
+- name: Create the folder of the mirrors, or take it over
+  ansible.builtin.file:
+    path: /srv/agent-hub/mirrors
+    state: directory
+    owner: mirror
+    group: hermes
+    mode: "2750"
+  when: not agent_box_mirrors.stat.exists or agent_box_peer_gate_key | length > 0

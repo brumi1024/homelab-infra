@@ -89,3 +89,10 @@
   roles:
     - role: builder
       tags: [builder]
+
+- name: Apply the agent box role
+  hosts: agent_boxes
+  gather_facts: false
+  roles:
+    - role: agent_box
+      tags: [agent_box]

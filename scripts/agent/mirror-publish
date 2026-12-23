@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Makes the tar on standard input the mirror of <repo> at <commit>: mirror-publish <repo> <commit>.
+
+set -Eeuo pipefail
+
+umask 027
+
+root=${MIRROR_ROOT:-/srv/agent-hub/mirrors}
+repo=${1:-}
+commit=${2:-}
+
+[[ "$repo" =~ ^[a-z0-9][a-z0-9-]*$ && "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: mirror-publish <repo> <40-digit commit> < tar" >&2; exit 2; }
+[[ -d "$root" && -w "$root" ]] || { echo "mirror-publish: $root is missing or not writable" >&2; exit 1; }
+
+snapshots=$root/.snapshots
+state=$root/.state
+target=.snapshots/$repo@$commit
+mkdir -p "$snapshots" "$state"
+discard() {
+    # An archive can hold folders that their owner may not enter.
+    chmod -R u+rwX "$@" 2>/dev/null || true
+    rm -rf "$@"
+}
+discard "$snapshots/.staging.$repo@"*
+
+previous=$(readlink "$root/$repo" 2>/dev/null || true)
+
+if [[ ! -d "$root/$target" ]]; then
+    staging=$(mktemp -d "$snapshots/.staging.$repo@XXXXXX")
+    trap 'discard "$staging" "$staging.tar"' EXIT
+    # The group may read this folder, and nobody has looked for secrets in the archive yet.
+    (umask 077; cat > "$staging.tar")
+    # tar takes an archive that was cut between two files for a whole one.
+    (( $(stat -c %s "$staging.tar") >= 1024 && $(tail -c 1024 "$staging.tar" | tr -d '\0' | wc -c) == 0 )) \
+        || { echo "mirror-publish: $repo@${commit:0:12} refused: the archive is cut short" >&2; exit 3; }
+    tar -x -f "$staging.tar" --no-same-owner --no-same-permissions -C "$staging"
+    rm -f "$staging.tar"
+    chmod -R u+rwX "$staging"
+
+    [[ -z "$(find "$staging" ! -type f ! -type d ! -type l -print -quit)" ]] \
+        || { echo "mirror-publish: $repo@${commit:0:12} refused: it holds something that is no file, folder or link" >&2; exit 3; }
+    inside=$(realpath "$staging")
+    while IFS= read -r -d '' link; do
+        [[ "$(realpath -m -- "$link")/" == "$inside"/* ]] \
+            || { echo "mirror-publish: $repo@${commit:0:12} refused: a link leads out of it" >&2; exit 3; }
+    done < <(find "$staging" -type l -print0)
+
+    refused=$(
+        cd "$staging" &&
+        find . \( -name .git -o -name '.env' -o -name '.env.*' -o -name '*.env' -o -name 'secrets.y*ml' -o -name auth.json \
+            -o -name '.credentials*' -o -name 'credentials*.json' -o -name '*.pem' -o -name '*.key' -o -name '*.p12' \
+            -o -name '*.pfx' -o -name '*.kdbx' -o -name 'id_rsa*' -o -name 'id_ed25519*' -o -name 'id_ecdsa*' -o -name .storage \) \
+            ! -name '*.example' ! -name '*.sample' ! -name '*.template' -print &&
+        { grep -rIlE -e '-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----' \
+            -e '(ops_eyJ|ghp_|github_pat_|sk-ant-|tskey-(auth|api|client)-)[A-Za-z0-9_-]{20,}' . || [[ $? -eq 1 ]]; }
+    )
+    if [[ -n "$refused" ]]; then
+        printf '%s\n' "$refused" > "$state/$repo.refused"
+        echo "mirror-publish: $repo@${commit:0:12} refused, secret-shaped files:" >&2
+        printf '%s\n' "$refused" >&2
+        exit 3
+    fi
+
+    [[ -n "$(ls -A "$staging")" ]] || { echo "mirror-publish: $repo: empty snapshot" >&2; exit 1; }
+    chmod 0750 "$staging"
+    mv -T "$staging" "$root/$target"
+    trap - EXIT
+fi
+
+if [[ "$previous" != "$target" ]]; then
+    ln -sfn "$target" "$state/$repo.link"
+    mv -T "$state/$repo.link" "$root/$repo"
+    for old in "$snapshots/$repo@"*; do
+        [[ ".snapshots/$(basename "$old")" == "$target" || ".snapshots/$(basename "$old")" == "$previous" ]] || rm -rf "$old"
+    done
+fi
+
+rm -f "$state/$repo.refused"
+printf '{"repo":"%s","commit":"%s","checked_at":%s}\n' "$repo" "$commit" "$(date +%s)" > "$state/$repo.json.new"
+mv -T "$state/$repo.json.new" "$state/$repo.json"
