@@ -12,5 +12,6 @@ for target in "$@"; do
         address=$(curl -4 -fsS --max-time 10 https://1.1.1.1/cdn-cgi/trace | sed -n 's/^ip=//p')
         [[ -n "$address" ]] || { printf 'reachable: this machine cannot tell its public address\n' >&2; exit 1; }
     fi
+    # shellcheck disable=SC2016  # the inner shell expands them
     ! timeout 3 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$address" "$port" 2>/dev/null || printf '%s\n' "$target"
 done
