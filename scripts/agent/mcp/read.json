@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "ops-read": {
+      "type": "stdio",
+      "command": "/usr/bin/python3",
+      "args": [
+        "-I",
+        "/usr/local/lib/agent-dispatch/ops_read.py",
+        "--projects",
+        "${HOME}/projects",
+        "--env-file",
+        "${HOME}/.config/agent-dispatch/env"
+      ],
+      "alwaysLoad": true
+    }
+  }
+}
