@@ -18,7 +18,7 @@ A `read` or `analyze` worker gets it below a fixed first line, because Claude Co
 
 | Mode | Permission mode | Works in | Budget, timeout | Can do |
 | --- | --- | --- | --- | --- |
-| `read` | `dontAsk` with `read.settings.json` | the main checkout | $1, 15 min | Read-only commands only |
+| `read` | `dontAsk`, `--restricted` with `read.settings.json` | the main checkout | $1, 15 min | Read the checkouts, and run the fixed commands of [`ops_read.py`](#commands-of-a-read-job) |
 | `change` | the builder's own | a container without credentials or a way home | $15, 2 h | Build one change, which `build_change.py` checks and opens as a pull request |
 | `analyze`, on `house` only | `dontAsk`, `--restricted` with `analyze.settings.json` | the notes checkout | $2, 15 min | Read the notes and parts of `ha-config`, and compute on Home Assistant's statistics; see [House analysis](#house-analysis) |
 | `diagnose` | `--restricted --tools ""` | an empty directory | $1, 5 min | Nothing: it reads the gathered evidence and returns a root cause and a remedy from a fixed list |
@@ -46,21 +46,25 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
 ## What the wrapper enforces
 
 - The repository comes from a fixed allowlist and must be a checkout under `~/projects/`.
-- The worker gets a scrubbed environment: `HOME`, `USER`, `PATH`, the locale, and the optional `~/.config/agent-dispatch/env`.
-  That file may never set an `ANTHROPIC_*` or `CLAUDE_CODE_USE_*` variable, so a worker can only use the claude.ai plan login.
+- The worker gets a scrubbed environment: `HOME`, `USER`, `PATH` and the locale.
+  The variables of the optional `~/.config/agent-dispatch/env`, such as a 1Password token, reach only the fixed commands: those of the wrapper, and `make verify` in a `read` job.
+  No env file may set an `ANTHROPIC_*` or `CLAUDE_CODE_USE_*` variable, so a worker can only use the claude.ai plan login.
 - `~/.config/agent-dispatch/<repo>.env`, under the same rules, reaches only `read` jobs on that repository.
   It holds what that repository's MCP profile expands, such as the two `ha-config` server URLs, so a job on another repository never sees them.
-- A repository with a file under `mcp/` gets those servers in `read` jobs; every other job gets `mcp/empty.json`.
+- A `read` job gets the server of `mcp/read.json`, and beside it those of `mcp/<repo>.json` where that file exists.
   `mcp/ha-config.json` names the `ha-home` and `ha-sequoia` HTTP servers and carries no address: each URL comes from `HA_HOME_MCP_URL` or `HA_SEQUOIA_MCP_URL`, and an unset one falls back to a closed loopback port, so the server fails to connect and the job still runs.
   The `read` profile allows the servers' read tools by name and denies `ha_call_write_tool`, `ha_call_delete_tool`, `ha_config_set_automation`, `ha_manage_backup` and `ha_report_issue`.
 - A self-test runs `claude auth status` before every job on this machine and checks the `apiKeySource` of the worker's init event after it.
   If `--bare` ever becomes the default for `claude -p`, jobs fail with `stop_reason: self_test` instead of silently switching to API billing.
-- `--permission-mode dontAsk`, `--permission-prompts none`, the mode's settings file (`read.settings.json`: an allowlist of read-only commands, `./hactl validate`, `drift` and `status` among them, and deny rules for credential paths, mutating targets and `hactl drift --pull` and `--accept`, which both write), `--strict-mcp-config` with `mcp/<repo>.json` or `mcp/empty.json`, `--max-budget-usd` (1.00), `--max-turns` (40), and a 900 second timeout.
+- `--permission-mode dontAsk`, `--permission-prompts none`, the mode's settings file, `--strict-mcp-config` with the files above, `--max-budget-usd` (1.00), `--max-turns` (40), and a 900 second timeout.
+- `--restricted` with a list of tools: a `read` worker has Read, Grep and Glob on the checkouts, and no shell, no skills, no subagents and nothing that writes.
+  It reads a skill as a file and follows it with the tools it has.
+  `read.settings.json` also denies the files in those checkouts that hold credentials.
 - `--model claude-opus-5-6` on every job on this machine, a full model ID and not the `opus` alias, which resolves to whatever the installed CLI maps it to; the budgets are sized for it, and left to the account's default a dearer model can spend a `read` budget on its first request.
 - The `read` profile denies the tools that reach past the job itself: schedules and cloud sessions (`CronCreate`, `RemoteTrigger`, `ScheduleWakeup`), messages to other sessions (`SendMessage`, `PushNotification`), `Workflow`, `Monitor`, `SavePlugin` and worktree switching.
 - Web access is off, with one exception: a `read` job on `ha-config` may fetch `www.home-assistant.io` and `contributors.home-assistant.io`.
-  Claude Code also allows its built-in set of documentation hosts wherever `WebFetch` exists, so the wrapper removes the tool from `read` jobs on every other repository.
-  `read` jobs on any repository can read GitHub release notes with `gh release view` and `gh release list`.
+  Claude Code also allows its built-in set of documentation hosts wherever `WebFetch` exists, so `read` jobs on every other repository do not have the tool.
+  `read` jobs on any repository can read GitHub release notes with `github_releases`.
 - At most three `read`, `analyze` and `diagnose` jobs run at once, beside one `change` job.
   The router's `read` and `analyze` jobs, which are those that arrive through sudo, get two of the three slots and at most sixty starts a day, so they hold up neither an alert nor a timer of the worker user.
 - A request that finds no slot or meets a daily cap is refused before the self-test; it leaves no job folder and sends no push.
@@ -68,6 +72,30 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
 - A rule such as `Read(**/.env)` is anchored at the job's working directory, so the profile also denies `.env`, `secrets.yaml`, `settings.local.json`, keys, tokens, databases and `.git` under `~/projects/**`, and the pages of house jobs under `~/.local/share`.
 - `change` jobs start no worker here: `build_change.py` sends the request to the builder and runs nothing that comes back; [builder.md](builder.md) says what it checks and refuses.
 - The worker answers with `--json-schema` against `result.schema.json`, and the wrapper checks the shape again before printing it.
+
+## Commands of a read job
+
+A rule that matches the text of a command cannot keep a shell away from credentials: `git diff --no-index` prints any file, and an argument of `make` can run any program.
+So a `read` worker has no shell, and asks the MCP server `ops_read.py` for one of these:
+
+| Tool | Runs |
+| --- | --- |
+| `git_status`, `git_log`, `git_show`, `git_diff` | The git command in one of the checkouts |
+| `github` | `gh pr`, `gh issue` and `gh run`, each to list or view, for the GitHub repository of a checkout |
+| `github_releases` | `gh release list` or `view`, for any public repository |
+| `verify` | `make verify`, with `TAGS` and `LIMIT` |
+| `hactl` | `./hactl validate`, `drift` or `status` in `ha-config` |
+
+What the server enforces, whatever the model asks:
+
+- A value has to match a narrow pattern: none can start with a dash, name a file outside the checkout, or hold what `make` or Ansible would expand.
+- A command is a list of words that no shell sees, and git runs no diff or text conversion program that a checkout names.
+- Only `make verify` gets the variables of the env file, and the server replaces the value of a token, key, secret or password from that file in every answer.
+- A search on GitHub is plain words, so that it stays in the repository.
+- An answer has at most 40,000 characters, and a command that runs too long is asked to end and then killed.
+
+The git tools show the content of commits alone, neither local changes nor a stash, but all of the history: a credential that was ever committed can be read.
+What `make verify`, `hactl` and the Home Assistant servers print goes to the worker as it is, apart from the values named above.
 
 ## Diagnosis and the one automatic remedy
 
@@ -222,5 +250,5 @@ Each job keeps its prompt, raw stream and result under `~/.local/state/agent-dis
 
 ## Tests
 
-`make agent-test` (also run by `make maint-test` and so by CI) runs shellcheck and `tests/agent/dispatch-test.sh`, which drives the wrapper against a fake `claude` and never starts a real worker, `tests/agent/test_board_dispatch.py`, which moves cards on a fake board, `tests/agent/test_house_data.py`, which sends hostile and ordinary requests to `house_data.py` beside a fake Home Assistant, and the tests of the [gates](agent-boxes.md#tests).
+`make agent-test` (also run by `make maint-test` and so by CI) runs shellcheck and `tests/agent/dispatch-test.sh`, which drives the wrapper against a fake `claude` and never starts a real worker, `tests/agent/test_board_dispatch.py`, which moves cards on a fake board, `tests/agent/test_house_data.py`, which sends hostile and ordinary requests to `house_data.py` beside a fake Home Assistant, `tests/agent/test_ops_read.py`, which does so to `ops_read.py` with commands of its own, and the tests of the [gates](agent-boxes.md#tests).
 It needs the packages that `make setup` installs.

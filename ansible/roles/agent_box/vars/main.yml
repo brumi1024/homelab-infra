@@ -34,11 +34,13 @@ agent_box_files:
     - {src: agent/diagnose.settings.json, dest: /usr/local/lib/agent-dispatch/diagnose.settings.json, mode: "0644"}
     - {src: agent/house-requirements.txt, dest: /usr/local/lib/agent-dispatch/house-requirements.txt, mode: "0644"}
     - {src: agent/house_data.py, dest: /usr/local/lib/agent-dispatch/house_data.py}
+    - {src: agent/ops_read.py, dest: /usr/local/lib/agent-dispatch/ops_read.py}
     - {src: agent/read.settings.json, dest: /usr/local/lib/agent-dispatch/read.settings.json, mode: "0644"}
     - {src: agent/result.schema.json, dest: /usr/local/lib/agent-dispatch/result.schema.json, mode: "0644"}
     - {src: agent/mcp/empty.json, dest: /usr/local/lib/agent-dispatch/mcp/empty.json, mode: "0644"}
     - {src: agent/mcp/ha-config.json, dest: /usr/local/lib/agent-dispatch/mcp/ha-config.json, mode: "0644"}
     - {src: agent/mcp/house.json, dest: /usr/local/lib/agent-dispatch/mcp/house.json, mode: "0644"}
+    - {src: agent/mcp/read.json, dest: /usr/local/lib/agent-dispatch/mcp/read.json, mode: "0644"}
 
 # What `sudo -l` may say of each user.
 agent_box_sudo_rules:
