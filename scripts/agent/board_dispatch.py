@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn cards that a person moved to Ready on the Hermes board into change jobs. See docs/agent-dispatch.md.
+"""Turn cards that a person moved to Ready or To do on the Hermes board into change jobs. See docs/agent-dispatch.md.
 
 One pass, started by a timer: hand finished builds back to their cards, then start the next card when none is building.
 """
@@ -23,7 +23,7 @@ REPO = re.compile(r"^\W*Repo\W*:\W*([a-z0-9][a-z0-9-]*)\W*$", re.IGNORECASE | re
 # Longer than a build can take, because nothing renews the claim.
 CLAIM_SECONDS = 6 * 3600
 MAX_SUMMARY = 3000
-NOT_APPROVED = "Not started: a build starts when a person moves the card to Ready. Move it to Triage and back to Ready."
+NOT_APPROVED = "Not started: a build starts when a person moves the card to Ready or To do. Move it to Triage and back to Ready."
 APPROVALS = {"unblocked", "review_reopened"}
 # After one of these the card needs a new approval: it was handed back, or a model rewrote it.
 ENDINGS = {"blocked", "block_loop_detected", "review_requested", "specified", "decomposed"}
@@ -93,14 +93,15 @@ class Notes:
 
 
 def approved(details: dict) -> bool:
-    """Whether a person moved the card to Ready since it was last handed back.
+    """Whether a person moved the card to Ready or To do since it was last handed back.
 
-    Only the board's page records a change of status, so a card that never had one was never approved.
+    Hermes moves a card on from To do by itself. It also puts cards there, but only a move on the board's page has a requested status.
     """
     moved = approval = False
     for event in details["events"]:
         if event["kind"] == "status":
-            approval = (event.get("payload") or {}).get("status") == "ready"
+            payload = event.get("payload") or {}
+            approval = payload.get("status") == "ready" or payload.get("requested_status") == "todo"
             moved = moved or approval
         elif event["kind"] in APPROVALS:
             approval = moved

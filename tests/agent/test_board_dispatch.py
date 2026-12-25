@@ -163,6 +163,50 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(("ready", "running"), (self.status("t_1"), self.status("t_2")))
         self.assertEqual([bd.NOT_APPROVED], [comment["body"] for comment in self.card("t_1")["comments"]])
 
+    def record(self, *events, status="ready", name="t_1"):
+        """Append events as Hermes writes them, and put the card where they leave it."""
+        with self.change() as world:
+            card = next(card for card in world["cards"] if card["task"]["id"] == name)
+            for kind, payload in events:
+                world["clock"] += 1
+                card["events"].append({"kind": kind, "payload": payload, "created_at": world["clock"]})
+            card["task"]["status"] = status
+
+    def test_a_move_to_to_do_starts_a_build_once_hermes_makes_the_card_ready(self):
+        self.add(status="triage", by_person=False)
+        self.record(("status", {"status": "todo", "requested_status": "todo"}), status="todo")
+        self.run_pass()
+        self.assertEqual([], self.starts())
+        self.record(("promoted", None))
+        self.run_pass()
+        self.assertEqual(("running", 1), (self.status(), len(self.starts())))
+
+    def test_a_build_from_to_do_that_failed_needs_a_new_approval(self):
+        self.add(status="triage", by_person=False)
+        self.record(("status", {"status": "todo", "requested_status": "todo"}), ("promoted", None))
+        self.run_pass()
+        self.finish(status="failed", summary="Broken.", stop_reason="error", artifacts=[])
+        self.run_pass()
+        self.record(("promoted", None))
+        self.run_pass()
+        self.assertEqual(("ready", 1), (self.status(), len(self.starts())))
+
+    def test_a_card_that_hermes_itself_puts_in_to_do_does_not_start(self):
+        moved = {"status": "todo", "reason": "ancestor_reopened", "parent": "t_0", "previous_status": "done", "resume_status": "ready"}
+        self.add("t_1", by_person=False)
+        self.add("t_2")
+        for name in ("t_1", "t_2"):
+            self.record(("descendant_invalidated", {"ancestor": "t_0"}), ("status", moved), ("promoted", None), name=name)
+        self.run_pass()
+        self.assertEqual([], self.starts())
+
+    def test_a_card_that_went_back_to_triage_waits(self):
+        self.add(status="triage", by_person=False)
+        self.record(("status", {"status": "todo", "requested_status": "todo"}), ("status", {"status": "triage", "requested_status": "triage"}),
+                    ("specified", None), ("promoted", None))
+        self.run_pass()
+        self.assertEqual([], self.starts())
+
     def test_other_cards_are_left_alone(self):
         self.add("t_1", status="triage")
         self.add("t_2", assignee="somebody")
