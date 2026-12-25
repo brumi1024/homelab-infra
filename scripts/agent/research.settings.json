@@ -1,0 +1,35 @@
+{
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "WebFetch(domain:www.home-assistant.io)",
+      "WebFetch(domain:contributors.home-assistant.io)",
+      "WebFetch(domain:community.home-assistant.io)",
+      "WebFetch(domain:hacs.xyz)",
+      "WebFetch(domain:github.com)"
+    ],
+    "deny": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash",
+      "Edit",
+      "Write",
+      "NotebookEdit",
+      "Workflow",
+      "RemoteTrigger",
+      "CronCreate",
+      "CronDelete",
+      "ScheduleWakeup",
+      "SendMessage",
+      "PushNotification",
+      "SavePlugin",
+      "Monitor",
+      "EnterWorktree",
+      "ExitWorktree",
+      "Skill",
+      "Agent"
+    ],
+    "blockReadsOutsideWorkingDirectories": true
+  }
+}

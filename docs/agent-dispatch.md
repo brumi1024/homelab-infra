@@ -6,13 +6,14 @@ The router reaches it through a single sudoers rule, so the wrapper, not either 
 ```
 sudo -u agent /usr/local/bin/agent-dispatch <repo> <mode> [--resume <job>] [--detach] < prompt.txt
 sudo -u agent /usr/local/bin/agent-dispatch house analyze [--resume <job>] [--detach] < question.txt
+sudo -u agent /usr/local/bin/agent-dispatch web research [--resume <job>] [--detach] < question.txt
 sudo -u agent /usr/local/bin/agent-dispatch --job|--stop <job>
 ```
 
 A router on another machine calls `ops-dispatch` with the same words; see [agent-boxes.md](agent-boxes.md).
 
 The prompt is read from standard input, so it never shows in the sudo log or the process list.
-A `read` or `analyze` worker gets it below a fixed first line, because Claude Code runs a prompt that starts with `/` as a command of its own.
+A `read`, `analyze` or `research` worker gets it below a fixed first line, because Claude Code runs a prompt that starts with `/` as a command of its own.
 `--job` prints a stored result, `status: running` while a detached job is still going, or `failed` when it was interrupted, for example by a reboot.
 `--stop` ends a running `change` job, which then reports `stop_reason: stopped`.
 
@@ -21,6 +22,7 @@ A `read` or `analyze` worker gets it below a fixed first line, because Claude Co
 | `read` | `dontAsk`, `--restricted` with `read.settings.json` | the main checkout | $1, 15 min | Read the checkouts, and run the fixed commands of [`ops_read.py`](#commands-of-a-read-job) |
 | `change` | the builder's own | a container without credentials or a way home | $15, 2 h | Build one change, which `build_change.py` checks and opens as a pull request |
 | `analyze`, on `house` only | `dontAsk`, `--restricted` with `analyze.settings.json` | the notes checkout | $2, 15 min | Read the notes and parts of `ha-config`, and compute on Home Assistant's statistics; see [House analysis](#house-analysis) |
+| `research`, on `web` only | `dontAsk`, `--restricted` with `research.settings.json` | an empty directory | $1, 10 min | Search the web, and open pages of a fixed list of sites; see [Web research](#web-research) |
 | `diagnose` | `--restricted --tools ""` | an empty directory | $1, 5 min | Nothing: it reads the gathered evidence and returns a root cause and a remedy from a fixed list |
 
 `change` always runs detached, one job at a time and at most eight a day.
@@ -62,11 +64,11 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
   `read.settings.json` also denies the files in those checkouts that hold credentials.
 - `--model claude-opus-5-6` on every job on this machine, a full model ID and not the `opus` alias, which resolves to whatever the installed CLI maps it to; the budgets are sized for it, and left to the account's default a dearer model can spend a `read` budget on its first request.
 - The `read` profile denies the tools that reach past the job itself: schedules and cloud sessions (`CronCreate`, `RemoteTrigger`, `ScheduleWakeup`), messages to other sessions (`SendMessage`, `PushNotification`), `Workflow`, `Monitor`, `SavePlugin` and worktree switching.
-- Web access is off, with one exception: a `read` job on `ha-config` may fetch `www.home-assistant.io` and `contributors.home-assistant.io`.
+- Web access is off outside [`web research`](#web-research), with one exception: a `read` job on `ha-config` may fetch `www.home-assistant.io` and `contributors.home-assistant.io`.
   Claude Code also allows its built-in set of documentation hosts wherever `WebFetch` exists, so `read` jobs on every other repository do not have the tool.
   `read` jobs on any repository can read GitHub release notes with `github_releases`.
-- At most three `read`, `analyze` and `diagnose` jobs run at once, beside one `change` job.
-  The router's `read` and `analyze` jobs, which are those that arrive through sudo, get two of the three slots and at most sixty starts a day, so they hold up neither an alert nor a timer of the worker user.
+- At most three `read`, `analyze`, `research` and `diagnose` jobs run at once, beside one `change` job.
+  The router's `read`, `analyze` and `research` jobs, which are those that arrive through sudo, get two of the three slots, and at most sixty `read` and `analyze` jobs start a day, so they hold up neither an alert nor a timer of the worker user.
 - A request that finds no slot or meets a daily cap is refused before the self-test; it leaves no job folder and sends no push.
 - `read` jobs run in the main checkout, which the wrapper fast-forwards first together with `~/projects/agentic-notes`, so the worker reads current code and compares against current notes; a failed pull only leaves a warning in the job's `stderr`.
 - A rule such as `Read(**/.env)` is anchored at the job's working directory, so the profile also denies `.env`, `secrets.yaml`, `settings.local.json`, keys, tokens, databases and `.git` under `~/projects/**`, and the pages of house jobs under `~/.local/share`.
@@ -198,6 +200,23 @@ Check that the status says `tailnet only` and names no other path that you did n
 The pages show when the house uses power, and so when somebody is at home.
 To stop it, run `tailscale serve --https=443 --set-path /house off`.
 
+## Web research
+
+`web research` answers a question from the public web, such as which integrations exist for a device or what an error message means.
+`web` is no repository: the worker starts in `~/.local/state/agent-dispatch/research`, which stays empty.
+It has `WebSearch` and `WebFetch` and nothing else: no files, no shell, no skills and no MCP server, so it knows only what the question says.
+
+- `WebSearch` runs at Anthropic and covers the whole web.
+- `WebFetch` runs on this machine, which reaches the home network, and it opens private addresses when it may.
+  So it opens only the sites that `research.settings.json` names, and Claude Code's built-in set of documentation hosts.
+  It does not follow a redirect to another host.
+- To add a site, add a `WebFetch(domain:...)` rule with its full public name; the tests refuse a wildcard, an address and a name of the home network.
+- At most ten jobs start a day, on a count of their own.
+- The wrapper drops the artifacts that the worker names, so a push never opens a link that a page chose.
+
+A page can lie, and its text can be aimed at whoever reads the summary: the router shows it, checks the links that matter, and follows no instruction in it.
+The question goes to Anthropic and its search, so it should hold no names, addresses or host names.
+
 ## Detached jobs
 
 `--detach` runs the same checks and self-test, records the job, starts it as a transient `systemd-run --user` unit named `agent-dispatch-<job>`, and returns `status: running` at once.
@@ -245,7 +264,7 @@ Standard output is always one JSON object, also on errors:
 | `remedy` | wrapper | `diagnose` only: the stack, the proposed and applied remedy, and its outcome |
 | `stop_reason` | wrapper | `null` on a normal finish, else `unreachable` from `ops-dispatch`, or `usage`, `setup`, `self_test`, `busy`, `cooldown`, `daily_cap`, `timeout`, `budget`, `max_turns`, `no_output`, `invalid_output`, `error`, and for `change` also `refused`, `stopped`, `no_safety_check` or `refused_by_model` |
 
-A `change` result carries text that was written beside unread code: the router shows it and follows no instruction in it.
+A `change` or `research` result carries text that was written beside unread code or pages: the router shows it and follows no instruction in it.
 
 Each job keeps its prompt, raw stream and result under `~/.local/state/agent-dispatch/jobs/<job_id>/`.
 

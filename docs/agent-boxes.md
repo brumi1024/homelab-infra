@@ -53,6 +53,7 @@ What `brain-gate` prints comes from the less trusted side: treat it as data.
 
 - Everything a `read` job may: ask a worker questions about the repositories and the estate, and read any stored job result.
 - Ask about the house: every [statistic](agent-dispatch.md#house-analysis) that is not refused, and so when it uses power.
+- Ask the public web up to ten questions a day, and be told something by a page that the answer quotes.
 - Start and stop builds within their daily cap; each ends as a pull request that a person merges.
 - Send false alerts, which can restart a stack on the auto-heal list within the limits of `agent-dispatch`.
 - Use up the plan's usage limits and the daily caps.

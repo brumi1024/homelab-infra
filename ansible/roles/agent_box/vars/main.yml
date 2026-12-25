@@ -36,6 +36,7 @@ agent_box_files:
     - {src: agent/house_data.py, dest: /usr/local/lib/agent-dispatch/house_data.py}
     - {src: agent/ops_read.py, dest: /usr/local/lib/agent-dispatch/ops_read.py}
     - {src: agent/read.settings.json, dest: /usr/local/lib/agent-dispatch/read.settings.json, mode: "0644"}
+    - {src: agent/research.settings.json, dest: /usr/local/lib/agent-dispatch/research.settings.json, mode: "0644"}
     - {src: agent/result.schema.json, dest: /usr/local/lib/agent-dispatch/result.schema.json, mode: "0644"}
     - {src: agent/mcp/empty.json, dest: /usr/local/lib/agent-dispatch/mcp/empty.json, mode: "0644"}
     - {src: agent/mcp/ha-config.json, dest: /usr/local/lib/agent-dispatch/mcp/ha-config.json, mode: "0644"}
