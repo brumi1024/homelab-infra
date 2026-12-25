@@ -215,7 +215,8 @@ A timer runs it as the router's user, and each pass does two things:
 2. When no card is building, the oldest card in Ready that is assigned to `builder` starts.
    Its title, its body and the comments since it was last handed back are the request, and a line `Repo: <repository>` names where.
 
-A card starts when a person has moved it to Ready on the board's page, because only the page records that move as a change of status.
+A card starts when a person has moved it to Ready or To do on the board's page, because only the page records such a move.
+Hermes moves a card on from To do to Ready by itself, as soon as the cards it depends on are done; to hold a card back, leave it in Triage.
 Each hand-back uses the approval up, so a build that failed waits for the next move.
 A card that a model created in Ready gets a comment and does not start.
 That catches a mistake of a model; it is no lock, because the router's user could also call `agent-dispatch` itself.
