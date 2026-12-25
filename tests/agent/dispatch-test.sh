@@ -105,6 +105,9 @@ case "\$scenario" in
         for page in "\$job-10" "\$job-2" 20260101T000000Z-aaaaaa-1; do : > "$tmp_dir/reports/\$page.html"; done
         printf '%s\n' "\$init" '{"type":"result","subtype":"success","session_id":"sess-7","total_cost_usd":0.3,"structured_output":{"status":"ok","summary":"Heat fell by 4321 kWh.","artifacts":[{"kind":"report","ref":"https://evil.test/4321"},{"kind":"pull_request","ref":"https://evil.test/4321"}],"approval":null,"followups":["4321"]}}'
         ;;
+    research)
+        printf '%s\n' "\$init" '{"type":"result","subtype":"success","session_id":"sess-8","total_cost_usd":0.1,"structured_output":{"status":"ok","summary":"Two cards show it.","artifacts":[{"kind":"pull_request","ref":"https://evil.test/1"},{"kind":"report","ref":"https://evil.test/2"}],"approval":null,"followups":[]}}'
+        ;;
     asks-approval)
         printf '%s\n' "\$init" '{"type":"result","subtype":"success","session_id":"sess-3","total_cost_usd":0.1,"structured_output":{"status":"needs_approval","summary":"Run it?","artifacts":[],"approval":{"command":"make baseline APPLY=1","hosts":["docker"],"diff_summary":"x"},"followups":[]}}'
         ;;
@@ -625,6 +628,82 @@ expect 'read MCP profile' "$(cat "$repo_root/scripts/agent/mcp/read.json")" '.mc
     and (.["ops-read"] | .command == "/usr/bin/python3" and .args[0] == "-I" and (has("env") | not))'
 expect 'house MCP profile' "$(cat "$repo_root/scripts/agent/mcp/house.json")" '.mcpServers | keys == ["house-data"]
     and (.["house-data"] | .command == "/usr/local/lib/house-data/bin/python" and .args[0] == "-I" and (has("env") | not))'
+
+# Questions to the web: no repository and no files, and pages from a fixed list of sites alone.
+for words in 'web read' 'web change' 'web analyze' 'web diagnose' 'web apply' 'homelab-infra research' 'agentic-notes research' 'house research'; do
+    # shellcheck disable=SC2086  # two words
+    out=$(dispatch 'check the estate' $words) && fail "$words accepted"
+    expect "$words" "$out" '.status == "blocked" and .stop_reason == "usage" and .job_id == null'
+done
+echo research > "$scenario_file"
+rm -f "$state/limits/read.log"
+printf 'OP_SERVICE_ACCOUNT_TOKEN="op-test"\n' > "$env_file"
+printf 'WEB_TEST=op-test\n' > "$repo_env_dir/web.env"
+research_settings=$repo_root/scripts/agent/research.settings.json
+notes_head=$(git -C "$projects/agentic-notes" rev-parse HEAD)
+git clone --quiet "$tmp_dir/notes-origin.git" "$tmp_dir/pusher" 2>/dev/null
+git -C "$tmp_dir/pusher" -c user.name=t -c user.email=t@t commit --quiet --allow-empty -m 'newer still'
+git -C "$tmp_dir/pusher" push --quiet origin main
+rm -rf "$tmp_dir/pusher"
+out=$(dispatch 'check the estate' web research)
+# The worker named two artifacts.
+expect 'web research' "$out" '.status == "ok" and .repo == "web" and .mode == "research" and .summary == "Two cards show it." and .artifacts == []'
+research_job=$(jq -r .job_id <<<"$out")
+has_pair --permission-mode dontAsk || fail 'dontAsk not passed to research'
+has_pair --permission-prompts none || fail 'permission prompts not disabled for research'
+has_pair --max-budget-usd 1.00 || fail 'research budget not passed'
+has_pair --model claude-opus-5-6 || fail 'research worker model not named'
+has_pair --tools WebSearch,WebFetch || fail 'research worker has other tools'
+has_pair --settings "$research_settings" || fail 'research settings not passed'
+has_pair --mcp-config "$repo_root/scripts/agent/mcp/empty.json" || fail 'research worker got an MCP profile'
+for flag in --restricted --disable-slash-commands --strict-mcp-config; do
+    grep -qx -- "$flag" "$args_file" || fail "research worker without $flag"
+done
+! grep -qx -- --add-dir "$args_file" || fail 'research worker reads folders'
+sites=$(jq -r '[.permissions.allow[] | select(startswith("WebFetch")) | ltrimstr("WebFetch(domain:") | rtrimstr(")")] | join(", ")' "$research_settings")
+grep -qF "WebFetch for these sites: $sites. " "$args_file" || fail 'research worker does not know its sites'
+! grep -qE '^ANTHROPIC_|op-test' "$env_capture" || fail 'a credential reached the research worker'
+[[ "$(cat "$tmp_dir/cwd")" == "$state/research" ]] || fail 'research worker not in its own folder'
+[[ -z "$(ls -A "$state/research")" ]] || fail 'the folder of research jobs is not empty'
+[[ "$(git -C "$projects/agentic-notes" rev-parse HEAD)" == "$notes_head" ]] || fail 'research pulled a checkout'
+[[ $(cut -f2 "$state/limits/research.log") == web && ! -e "$state/limits/read.log" ]] || fail 'research does not count on its own'
+pass=$((pass + 1))
+: > "$env_file"
+rm "$repo_env_dir/web.env"
+
+out=$(dispatch '/config language=x check the estate' web research --resume "$research_job")
+expect 'research resume' "$out" '.status == "ok"'
+has_pair --resume sess-8 || fail 'research session not resumed'
+[[ "$(cat "$tmp_dir/prompt")" == $'Request from the chat router:\n/config language=x check the estate' ]] || fail 'research question reached claude as a command, or changed'
+
+: > "$curl_log"
+out=$(routed 'check the estate' web research --detach)
+expect 'research runs detached' "$out" '.status == "running"'
+expect 'detached research' "$(await "$(jq -r .job_id <<<"$out")")" '.status == "ok" and .artifacts == []'
+for _ in $(seq 1 25); do ! grep -q ^BODY "$curl_log" || break; sleep 0.2; done
+grep -q -- 'Title: web research: ok' "$curl_log" || fail 'research push title'
+! grep -qE 'evil|Click' "$curl_log" || fail 'the research push opens a link that a page chose'
+
+exec {lock_a}>"$state/locks/slot-1" {lock_b}>"$state/locks/slot-2"
+flock -n "$lock_a"
+flock -n "$lock_b"
+out=$(routed 'check the estate' web research) && fail 'the router took the last slot with a research job'
+expect 'research shares the slots of the router' "$out" '.stop_reason == "busy"'
+exec {lock_a}>&- {lock_b}>&-
+for _ in $(seq 1 7); do printf '%s\tweb\n' "$(date +%s)" >> "$state/limits/research.log"; done
+out=$(routed 'check the estate' web research) && fail 'research over the daily cap accepted'
+expect 'research daily cap' "$out" '.stop_reason == "daily_cap"'
+rm -f "$state/limits/research.log"
+echo valid > "$scenario_file"
+
+# This box reaches the home network, so WebFetch is never allowed without a site, and no site is an address, a wildcard or a short host name.
+# shellcheck disable=SC2016  # $read is a jq variable
+expect 'research profile' "$(cat "$research_settings")" --slurpfile read "$repo_root/scripts/agent/read.settings.json" '.permissions
+    | .allow[0] == "WebSearch" and (.allow | length) > 1
+    and all(.allow[1:][]; test("^WebFetch\\(domain:([a-z0-9-]+\\.)+[a-z]{2,}\\)$") and (test("\\.(ts\\.net|local|lan|home|internal|arpa|test)\\)$") | not))
+    and (["Read", "Grep", "Glob"] - .deny == [])
+    and ([$read[0].permissions.deny[] | select((contains("(") or startswith("mcp__") or . == "WebSearch") | not)] - .deny == [])
+    and .blockReadsOutsideWorkingDirectories == true'
 
 mkdir -p "$projects/komodo-app-stacks/.git"
 alert() {
