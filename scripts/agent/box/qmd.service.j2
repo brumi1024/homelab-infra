@@ -1,0 +1,23 @@
+[Unit]
+Description=QMD search over the repository mirrors, loopback only
+
+[Service]
+{% if agent_box_search_model %}
+# The two paths are nowhere, so that no question makes QMD download its larger models.
+Environment=QMD_EMBED_MODEL=%h/.local/share/qmd/embed.gguf QMD_GENERATE_MODEL=/nowhere/generate QMD_RERANK_MODEL=/nowhere/rerank
+# llama.cpp divides the cores of the host by this, and more threads than the container may use wait for each other.
+Environment=QMD_FORCE_CPU=1 QMD_EMBED_PARALLELISM=2
+{% else %}
+Environment=CI=true
+{% endif %}
+ExecStart=/usr/bin/node %h/.local/share/qmd/node_modules/@tobilu/qmd/bin/qmd mcp --http --host 127.0.0.1 --port 8181
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+InaccessiblePaths=%h/.hermes
+MemoryHigh={{ '896M' if agent_box_search_model else '384M' }}
+MemoryMax={{ '1G' if agent_box_search_model else '512M' }}
+MemorySwapMax=0
+
+[Install]
+WantedBy=default.target

@@ -29,6 +29,10 @@ agent_box_briefs: []
 # docs/board.md.
 agent_box_board: false
 
+# Brain: let QMD find a note by its meaning too, with a model of 330 MB that runs
+# on the processor. The first index of all mirrors takes hours at low priority.
+agent_box_search_model: false
+
 # Brain: cards that build at the same time, one per repository. The builder's
 # builder_jobs and BUILDER_JOBS on the ops box are the limits behind it.
 agent_box_builds: 1

@@ -119,9 +119,14 @@ agent_box_brain_files:
   - {src: qmd/package-lock.json, dest: .local/share/qmd/package-lock.json}
   - {src: board-dispatch.service.j2, dest: .config/systemd/user/board-dispatch.service}
   - {src: board-dispatch.timer, dest: .config/systemd/user/board-dispatch.timer}
-  - {src: qmd.service, dest: .config/systemd/user/qmd.service}
+  - {src: qmd.service.j2, dest: .config/systemd/user/qmd.service}
   - {src: qmd-index.path, dest: .config/systemd/user/qmd-index.path}
-  - {src: qmd-index.service, dest: .config/systemd/user/qmd-index.service}
+  - {src: qmd-index.service.j2, dest: .config/systemd/user/qmd-index.service}
+
+# What turns a text into numbers for the search by meaning, under Google's Gemma terms.
+agent_box_embed_model:
+  url: https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/resolve/0f741b5a6585bd53aeb15cd1372c56f2a0f65e12/embeddinggemma-300M-Q8_0.gguf
+  checksum: sha256:b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63
 
 agent_box_brief_files:
   - {src: hermes-brief-sync.path, dest: .config/systemd/user/hermes-brief-sync.path}

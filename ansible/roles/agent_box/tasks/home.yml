@@ -39,6 +39,24 @@
         label: "{{ item.name }}"
       register: agent_box_servers_installed
 
+    - name: Install the model of the search by meaning
+      ansible.builtin.get_url:
+        url: "{{ agent_box_embed_model.url }}"
+        checksum: "{{ agent_box_embed_model.checksum }}"
+        dest: "{{ agent_box_home }}/.local/share/qmd/embed.gguf"
+        mode: "0644"
+        timeout: 60
+      when: agent_box_mode == 'brain' and agent_box_search_model
+
+    # QMD writes its default models there when it is set up, and they win over those that its unit names.
+    - name: Leave the choice of the models to the unit
+      ansible.builtin.replace:
+        path: "{{ agent_box_home }}/.config/qmd/index.yml"
+        regexp: '^models:\n(?:[ \t]+.*(?:\n|\Z))+'
+      register: agent_box_models_removed
+      when: agent_box_mode == 'brain' and agent_box_search_model
+      failed_when: agent_box_models_removed is failed and not ansible_check_mode
+
     # Always, because an earlier run may have failed between a new file and this.
     - name: Reload the user manager
       ansible.builtin.systemd:
@@ -53,7 +71,8 @@
              | select('match', '/usr/local/lib/board/') | list }}
         agent_box_changed: >-
           {{ (agent_box_home_installed.results | selectattr('changed') | map(attribute='item.dest') | map('basename'))
-             + (['board.service'] if agent_box_new_board else []) }}
+             + (['board.service'] if agent_box_new_board else [])
+             + (['qmd.service'] if agent_box_models_removed is changed else []) }}
       ansible.builtin.systemd:
         name: "{{ item }}"
         scope: user
