@@ -1,0 +1,17 @@
+#!/bin/sh
+# Updates Claude Code and restarts each Remote Control unit that is not on the installed version.
+set -eu
+C="$HOME/.local/bin/claude"
+"$C" update
+installed=$(readlink -f "$C")
+for unit in {{ agent_box_remote_control | map(attribute='name') | join(' ') }}; do
+  systemctl --user is-enabled --quiet "$unit" || continue
+  pid=$(systemctl --user show -p MainPID --value "$unit")
+  running=$([ "$pid" -gt 0 ] && readlink -f "/proc/$pid/exe" || echo none)
+  if [ "$running" = "$installed" ]; then
+    echo "$unit already on $(basename "$installed")"
+  else
+    echo "$unit $(basename "$running") -> $(basename "$installed"), restarting"
+    systemctl --user restart "$unit"
+  fi
+done

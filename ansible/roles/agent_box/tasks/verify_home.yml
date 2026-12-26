@@ -1,0 +1,51 @@
+---
+- name: Look at the scripts and units in the home of the user
+  ansible.builtin.stat:
+    path: "{{ agent_box_home }}/{{ item.dest }}"
+    checksum_algorithm: sha256
+  loop: "{{ agent_box_home_files[agent_box_mode] }}"
+  loop_control:
+    label: "{{ item.dest }}"
+  register: agent_box_home_installed
+
+- name: Record scripts and units that differ from this repository or belong to somebody else
+  vars:
+    agent_box_source: "{{ playbook_dir }}/../../scripts/agent/box/{{ item.item.src }}"
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' has another ~/' ~ item.item.dest ~ ' than this repository.'] }}"
+  loop: "{{ agent_box_home_installed.results }}"
+  loop_control:
+    label: "{{ item.item.dest }}"
+  when: >-
+    not item.stat.exists
+    or item.stat.pw_name != agent_box_side.user
+    or not item.item.keep | default(false) and (
+      item.stat.mode != item.item.mode | default('0644')
+      or item.stat.checksum | default('')
+        != lookup('ansible.builtin.template', agent_box_source, comment_start_string='<#', comment_end_string='#>') | hash('sha256')
+    )
+
+- name: Read the state of the units
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ agent_box_side.user }}"
+      - --
+      - sh
+      - -c
+      - XDG_RUNTIME_DIR=/run/user/$(id -u) exec systemctl --user show "$0" --property ActiveState,NeedDaemonReload,UnitFileState
+      - "{{ item }}"
+  loop: "{{ agent_box_units[agent_box_mode] + (agent_box_remote_control | map(attribute='name') | map('regex_replace', '$', '.service')) }}"
+  register: agent_box_unit_states
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record units that are not enabled and active as installed
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' has ' ~ item.item ~ ' with ' ~ ((item.stdout_lines | join(', ')) or item.stderr)] }}"
+  loop: "{{ agent_box_unit_states.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stdout_lines | sort != ['ActiveState=active', 'NeedDaemonReload=no', 'UnitFileState=enabled']

@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch merged Renovate patch updates
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+
+[Install]
+WantedBy=timers.target

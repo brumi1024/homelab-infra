@@ -67,7 +67,20 @@ A detached job runs under `agent` instead, where the job limits and daily caps o
 The role manages the system layer: users, sudo rules, SSH, the firewall of the brain, package sources and tools, and the root-owned programs.
 `agent_box_files` in the role's `vars/main.yml` lists those programs; a new one is one more line there.
 On the ops box the role also installs the Python packages of `house_data.py`, pinned with hashes in `scripts/agent/house-requirements.txt`, into `/usr/local/lib/house-data`.
-What lives in a home stays with its user: Hermes itself, Claude Code, logins, checkouts, credentials and user units.
+What lives in a home stays with its user: Hermes itself, Claude Code, logins, checkouts and credentials.
+
+The exception is the user units and their scripts, which lie in `scripts/agent/box/` and are listed in `agent_box_home_files`.
+The role writes them as that user, reloads its systemd, and keeps the units in `agent_box_units` enabled and started.
+A timer, a path or `qmd.service` restarts when its own file changed.
+The settings of a job stay in the files under `~/.config` that its unit names.
+
+- `agent_box_remote_control` lists the Remote Control servers of Claude Code on the ops box, each with a `name` and the `repo` that it serves.
+  The role enables them and never starts or restarts one, because that ends its sessions; it prints which one needs a restart by hand.
+  `claude-autoupdate` restarts them at night when Claude Code has a new version.
+- `agent_box_briefs` lists the files of a mirror that `hermes` gets a copy of in its home, each with a `source` and a `target`.
+- `agent_box_builds` is how many cards build at the same time; raise it together with `builder_jobs` and [`BUILDER_JOBS`](builder.md).
+- `~/.config/qmd/index.yml` is only written when it is missing, so its collections are edited on the box.
+- `hermes-gateway.service` belongs to Hermes, and the role leaves it alone.
 
 On the brain, the firewall table applies to `hermes` alone: over IPv4 it reaches the internet, its resolvers and the gate, and over IPv6 nothing.
 `agent-box-firewall.service` loads it at every start, and each run of the role loads it again.
@@ -93,6 +106,7 @@ Root's way in does not depend on `hermes` or its rules: use `pct exec <vmid> -- 
 2. Add both to the `agent_boxes` group as in `hosts.example.yml`, each with the address of the other in `agent_box_peer_address`, and leave the keys empty.
    Set `agent_box_remove_agent: true` on a brain that never had the user `agent`.
 3. Apply the role.
+   It starts the timers as well, and their jobs fail until steps 5 and 6 are done.
    Each box makes its own key pair, whose private half never leaves it, and the run ends by printing what the other box's entry needs.
 
    ```bash
@@ -104,10 +118,12 @@ Root's way in does not depend on `hermes` or its rules: use `pct exec <vmid> -- 
 4. Copy the printed `agent_box_peer_gate_key` and `agent_box_peer_host_key` into the entry of the other box, and apply again.
    Until then the gates are shut.
 5. As `agent` on the ops box, install Claude Code and log in, run `uv tool install shellcheck-py`, because Debian's shellcheck is too old for `make agent-test`, and set up the checkouts and files that [agent-dispatch.md](agent-dispatch.md#install) names.
-6. As `hermes` on the brain, install Hermes, and give the unit of `board-dispatch` this line:
+   Then start each server of `agent_box_remote_control` with `systemctl --user start <name>`.
+6. As `hermes` on the brain, install Hermes, and the packages of QMD, again whenever the role says that they changed:
 
-   ```
-   Environment=BOARD_DISPATCH_COMMAND=/usr/local/bin/ops-dispatch
+   ```bash
+   cd ~/.local/share/qmd && npm ci --ignore-scripts --omit=optional --omit=peer --no-audit --no-fund
+   systemctl --user restart qmd
    ```
 
 7. Run `make verify TAGS=agent_box`.
@@ -118,9 +134,9 @@ Root's way in does not depend on `hermes` or its rules: use `pct exec <vmid> -- 
 
 The role can run on a brain where `agent` still works: it keeps the rules that let `hermes` call `agent-dispatch` there, and leaves the programs of `agent` alone.
 
-1. Set up the ops box, and stop the timers of `agent` on the brain before those on the ops box start.
+1. Stop the timers of `agent` on the brain, then set up the ops box, where the role starts them.
 2. Stop `mirror-sync.timer` and `mirror-check.timer` of `agent` on the brain before its entry gets `agent_box_peer_gate_key`, because that run hands the mirrors to `mirror`.
-3. Point every caller of `agent-dispatch` on the brain at `ops-dispatch`: scripts, briefs and the unit of `board-dispatch`.
+3. Point every caller of `agent-dispatch` on the brain at `ops-dispatch`: scripts and briefs.
 4. Disable every timer and service of `agent` with `systemctl --user disable --now`, then end its session as root:
 
    ```bash
@@ -149,3 +165,4 @@ A new SSH host key goes into `agent_box_peer_host_key` of the other box in the s
 ## Tests
 
 `make agent-test` gives both gates hostile requests, archives and cards, and sends requests through a real SSH server with the role's own files.
+It also checks the user units and their scripts, and installs them into an empty home with a fake `systemctl`.

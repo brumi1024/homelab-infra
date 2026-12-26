@@ -56,7 +56,7 @@ maint-test: agent-test builder-test forgejo-runner-test rsync-push-test tailnet-
 	@bash tests/maint/auth-check-test.sh
 
 agent-test: ## Shellcheck and run the hermetic agent-dispatch and agent box tests
-	@shellcheck $(addprefix scripts/agent/,agent-dispatch brain-gate mirror-publish ops-dispatch ops-gate review-claude) $(ANSIBLE_DIR)/roles/agent_box/files/find-credentials tests/agent/*.sh
+	@shellcheck $(addprefix scripts/agent/,agent-dispatch brain-gate mirror-publish ops-dispatch ops-gate review-claude $(addprefix box/,alert-dispatch.sh checkout-sync mirror-sync renovate-triage)) $(ANSIBLE_DIR)/roles/agent_box/files/find-credentials tests/agent/*.sh
 	@bash tests/agent/dispatch-test.sh
 	@bash tests/agent/ssh-test.sh
 	@$(VENV_BIN)/python3 -m unittest discover -s tests/agent

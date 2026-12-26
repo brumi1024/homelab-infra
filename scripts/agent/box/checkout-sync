@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Fast-forwards each main checkout under ~/projects that sits clean on its default branch, and prunes worktree records whose directory is gone.
+# It fetches without writing FETCH_HEAD, so it never races a git pull running in the same checkout.
+
+set -uo pipefail
+
+projects=${CHECKOUT_SYNC_ROOT:-$HOME/projects}
+status=0
+
+for git_dir in "$projects"/*/.git; do
+    repo=$(dirname "$git_dir")
+    name=$(basename "$repo")
+    if ! timeout 120 git -C "$repo" fetch --quiet --prune --no-write-fetch-head; then
+        echo "checkout-sync: $name: fetch failed" >&2
+        status=1
+        continue
+    fi
+    git -C "$repo" worktree prune
+    default=$(git -C "$repo" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)
+    branch=$(git -C "$repo" symbolic-ref --quiet --short HEAD 2>/dev/null || echo detached)
+    if [[ "$branch" != "${default#origin/}" ]]; then
+        echo "checkout-sync: $name: on $branch, not ${default#origin/}; left alone"
+        continue
+    fi
+    if [[ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]]; then
+        echo "checkout-sync: $name: uncommitted changes; left alone"
+        continue
+    fi
+    before=$(git -C "$repo" rev-parse --short HEAD)
+    if git -C "$repo" merge --quiet --ff-only "$default" 2>/dev/null; then
+        after=$(git -C "$repo" rev-parse --short HEAD)
+        [[ "$before" == "$after" ]] || echo "checkout-sync: $name: $before -> $after"
+    else
+        echo "checkout-sync: $name: cannot fast-forward to $default; left alone" >&2
+        status=1
+    fi
+done
+
+exit "$status"

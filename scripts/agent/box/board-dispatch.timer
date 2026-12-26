@@ -1,0 +1,9 @@
+[Unit]
+Description=Look at the board every two minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=2min
+
+[Install]
+WantedBy=timers.target

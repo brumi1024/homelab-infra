@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Pushes to ntfy when the Claude plan login is within a week of expiring; no model call.
+set -Euo pipefail
+. "$HOME/.config/agent-hub/ntfy.env"
+expires=$("$HOME/.local/bin/claude" auth status 2>/dev/null | jq -r '.loginExpiresAt // empty')
+if [[ -z "$expires" ]]; then
+    title='{{ inventory_hostname }}: Claude login unreadable'
+    body='claude auth status gave no loginExpiresAt; agent-dispatch jobs and timers may be failing. Run claude auth login as agent.'
+else
+    days=$(( ($(date -d "$expires" +%s) - $(date +%s)) / 86400 ))
+    (( days < 7 )) || exit 0
+    title="{{ inventory_hostname }}: Claude login expires in $days days"
+    body="The plan login on {{ inventory_hostname }} ends $expires. Run claude auth login as agent from a Remote Control session or tmux."
+fi
+curl --fail --silent --show-error --max-time 20 --config <(printf 'header = "Authorization: Bearer %s"\n' "$NTFY_TOKEN") \
+    -H "Title: $title" -H 'Priority: 4' -H 'Tags: key' --data-binary "$body" "$NTFY_URL" >/dev/null

@@ -1,0 +1,14 @@
+[Unit]
+Description=Undo failed Renovate patch updates
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/agent-dispatch/env
+EnvironmentFile=%h/.config/agent-hub/ntfy.env
+EnvironmentFile=-%h/.config/renovate-undo.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/projects/homelab-infra/scripts/undo/renovate_undo.py --apply
+ExecStartPost=-/usr/bin/curl -fsS -m 10 --retry 2 -o /dev/null ${UNDO_HEARTBEAT_URL}
+TimeoutStartSec=2h

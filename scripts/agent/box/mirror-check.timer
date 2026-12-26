@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the age of the repository mirrors
+
+[Timer]
+OnBootSec=20min
+OnUnitActiveSec=30min
+
+[Install]
+WantedBy=timers.target

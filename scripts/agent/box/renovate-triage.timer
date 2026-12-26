@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly Renovate triage
+
+[Timer]
+OnCalendar=Sat *-*-* 08:23
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

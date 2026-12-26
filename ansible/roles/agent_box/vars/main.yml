@@ -47,6 +47,70 @@ agent_box_files:
     - {src: agent/mcp/house.json, dest: /usr/local/lib/agent-dispatch/mcp/house.json, mode: "0644"}
     - {src: agent/mcp/read.json, dest: /usr/local/lib/agent-dispatch/mcp/read.json, mode: "0644"}
 
+# Rendered from scripts/agent/box/ into the home of the user of this box, as that user. The mode is 0644 unless named, and keep leaves a file that is there.
+agent_box_home_files:
+  brain: "{{ agent_box_brain_files + (agent_box_brief_files if agent_box_briefs else []) }}"
+  ops:
+    - {src: checkout-sync, dest: .local/bin/checkout-sync, mode: "0755"}
+    - {src: claude-autoupdate.j2, dest: .local/bin/claude-autoupdate, mode: "0755"}
+    - {src: claude-login-check.j2, dest: .local/bin/claude-login-check, mode: "0755"}
+    - {src: mirror-check.j2, dest: .local/bin/mirror-check, mode: "0755"}
+    - {src: mirror-sync, dest: .local/bin/mirror-sync, mode: "0755"}
+    - {src: renovate-triage, dest: .local/bin/renovate-triage, mode: "0755"}
+    - {src: checkout-sync.service, dest: .config/systemd/user/checkout-sync.service}
+    - {src: checkout-sync.timer, dest: .config/systemd/user/checkout-sync.timer}
+    - {src: claude-autoupdate.service, dest: .config/systemd/user/claude-autoupdate.service}
+    - {src: claude-autoupdate.timer, dest: .config/systemd/user/claude-autoupdate.timer}
+    - {src: claude-login-check.service, dest: .config/systemd/user/claude-login-check.service}
+    - {src: claude-login-check.timer, dest: .config/systemd/user/claude-login-check.timer}
+    - {src: homelab-maint.service, dest: .config/systemd/user/homelab-maint.service}
+    - {src: homelab-maint.timer, dest: .config/systemd/user/homelab-maint.timer}
+    - {src: mirror-check.service, dest: .config/systemd/user/mirror-check.service}
+    - {src: mirror-check.timer, dest: .config/systemd/user/mirror-check.timer}
+    - {src: mirror-sync.service, dest: .config/systemd/user/mirror-sync.service}
+    - {src: mirror-sync.timer, dest: .config/systemd/user/mirror-sync.timer}
+    - {src: renovate-triage.service, dest: .config/systemd/user/renovate-triage.service}
+    - {src: renovate-triage.timer, dest: .config/systemd/user/renovate-triage.timer}
+    - {src: renovate-undo.service, dest: .config/systemd/user/renovate-undo.service}
+    - {src: renovate-undo.timer, dest: .config/systemd/user/renovate-undo.timer}
+
+agent_box_brain_files:
+  - {src: alert-dispatch.sh, dest: .hermes/scripts/alert-dispatch.sh, mode: "0755"}
+  # The collections are the operator's to edit on the box, so an index.yml that differs is no fault.
+  - {src: qmd/index.yml, dest: .config/qmd/index.yml, keep: true}
+  - {src: qmd/package.json, dest: .local/share/qmd/package.json}
+  - {src: qmd/package-lock.json, dest: .local/share/qmd/package-lock.json}
+  - {src: board-dispatch.service.j2, dest: .config/systemd/user/board-dispatch.service}
+  - {src: board-dispatch.timer, dest: .config/systemd/user/board-dispatch.timer}
+  - {src: qmd.service, dest: .config/systemd/user/qmd.service}
+  - {src: qmd-index.path, dest: .config/systemd/user/qmd-index.path}
+  - {src: qmd-index.service, dest: .config/systemd/user/qmd-index.service}
+
+agent_box_brief_files:
+  - {src: hermes-brief-sync.path, dest: .config/systemd/user/hermes-brief-sync.path}
+  - {src: hermes-brief-sync.service.j2, dest: .config/systemd/user/hermes-brief-sync.service}
+
+# Enabled and started, and restarted when their own file changed.
+agent_box_units:
+  brain: "{{ ['board-dispatch.timer', 'qmd.service', 'qmd-index.path'] + (['hermes-brief-sync.path'] if agent_box_briefs else []) }}"
+  ops:
+    - checkout-sync.timer
+    - claude-autoupdate.timer
+    - claude-login-check.timer
+    - homelab-maint.timer
+    - mirror-check.timer
+    - mirror-sync.timer
+    - renovate-triage.timer
+    - renovate-undo.timer
+
+agent_box_home: "/home/{{ agent_box_side.user }}"
+
+agent_box_house_wanted: >-
+  {{
+    lookup('ansible.builtin.file', playbook_dir ~ '/../../scripts/agent/house-requirements.txt')
+    | regex_findall('(?m)^[a-z0-9-]+==[^ ]+')
+  }}
+
 # What `sudo -l` may say of each user.
 agent_box_sudo_rules:
   brain:

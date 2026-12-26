@@ -1,0 +1,14 @@
+[Unit]
+Description=Read-only homelab maintenance report
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/projects/homelab-infra
+EnvironmentFile=%h/.config/agent-dispatch/env
+EnvironmentFile=%h/.config/agent-hub/ntfy.env
+EnvironmentFile=%h/.config/homelab-maint/env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/projects/homelab-infra/scripts/maint/run.sh
+TimeoutStartSec=45m

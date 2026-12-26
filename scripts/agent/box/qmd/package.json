@@ -1,0 +1,6 @@
+{
+  "name": "agent-hub-qmd",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "dependencies": { "@tobilu/qmd": "2.9.0" }
+}

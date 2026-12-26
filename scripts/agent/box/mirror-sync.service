@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish read-only snapshots of the six repositories
+After=network-online.target
+Wants=network-online.target
+OnFailure=mirror-check.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/agent-hub/mirrors.env
+ExecStart=%h/.local/bin/mirror-sync
+TimeoutStartSec=900

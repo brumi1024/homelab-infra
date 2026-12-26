@@ -225,8 +225,12 @@ all:
           agent_box_mirror_repos: [homelab-infra]
           agent_box_canaries:
             - 192.0.2.1 443
+          # agent_box_briefs:
+          #   - {source: notes/briefs/router.md, target: .hermes.md}
         agents:
           agent_box_mode: ops
           agent_box_peer_address: 192.0.2.24
           agent_box_peer_host_key: ""
           agent_box_peer_gate_key: ""
+          agent_box_remote_control:
+            - {name: rc-infra, repo: homelab-infra}
