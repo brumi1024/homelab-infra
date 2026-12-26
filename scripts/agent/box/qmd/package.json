@@ -3,7 +3,7 @@
   "private": true,
   "engines": { "node": ">=22" },
   "dependencies": {
-    "@node-llama-cpp/linux-x64": "3.22.3",
+    "@node-llama-cpp/linux-x64": "3.22.5",
     "@tobilu/qmd": "2.9.0",
     "sqlite-vec-linux-x64": "0.1.9"
   }
