@@ -303,6 +303,40 @@ class BoardServer(unittest.TestCase):
         self.assertTrue(self.shown(card)["queued"])
         self.assertEqual(self.demo.calls(), [["wake"]])
 
+    def test_a_waiting_card_says_what_it_waits_for(self):
+        behind, other = self.cards["Close"], self.cards["Pin"]
+        waits = lambda: (self.shown(behind)["waits_for"], self.shown(other)["waits_for"])  # noqa: E731
+        self.assertEqual(waits(), ("repo", "slots"))
+        self.assertEqual({card["waits_for"] for card in self.state()["cards"] if not card["queued"]}, {""})
+        self.status["slots"]["build"] = [1, 2]
+        self.demo.save_status(self.status)
+        self.assertEqual(waits(), ("repo", ""))
+        # The card has left the build, and the last status still names it until the next one comes.
+        self.cards["Give"]["status"] = "review"
+        self.assertEqual(waits(), ("repo", ""))
+        self.status["jobs"][0]["phase"] = "done"
+        self.demo.save_status(self.status)
+        self.assertEqual(waits(), ("", ""))
+
+    def test_a_build_without_a_card_keeps_its_repository_busy(self):
+        self.cards["Give"]["status"] = "review"
+        self.status["jobs"][0]["card"] = ""
+        self.demo.save_status(self.status)
+        self.assertEqual(self.shown(self.cards["Close"])["waits_for"], "repo")
+
+    def test_a_card_does_not_wait_for_its_own_build(self):
+        self.cards["Give"]["status"] = "review"
+        self.status["slots"]["build"] = [1, 2]
+        self.status["jobs"][0]["card"] = self.cards["Close"]["id"]
+        self.demo.save_status(self.status)
+        self.assertEqual(self.shown(self.cards["Close"])["waits_for"], "")
+
+    def test_an_old_status_gives_no_reason_to_wait(self):
+        self.time = self.status["at"] + 320
+        self.assertEqual((self.shown(self.cards["Close"])["waits_for"], self.shown(self.cards["Pin"])["waits_for"]), ("repo", ""))
+        self.cards["Give"]["status"] = "review"
+        self.assertEqual(self.shown(self.cards["Close"])["waits_for"], "")
+
     def test_what_cannot_start(self):
         other = self.world.add("For somebody", "Repo: ha-config", assignee="researcher")
         nobody = self.world.add("For nobody", "Repo: ha-config", assignee=None)

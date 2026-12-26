@@ -33,6 +33,9 @@ async function look(browser, theme) {
   for (const view of ["inbox", "live", "review", "infra", "capture"]) {
     await open(view);
     await page.locator("#view > :not(.empty)").first().waitFor();
+    if (view === "inbox" || view === "live") {
+      for (const note of ["Waiting: ha-config is busy with another build", "Waiting: all build slots are taken"]) await page.getByText(note).waitFor();
+    }
     if (view === "live") {
       await page.getByText("Log", { exact: true }).first().click();
       await page.getByText("build step 29 finished").first().waitFor();

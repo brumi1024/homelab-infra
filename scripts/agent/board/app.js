@@ -181,9 +181,14 @@ function startButton(card) {
   });
 }
 
+function waitNote(card) {
+  const text = { repo: `Waiting: ${card.repo} is busy with another build`, slots: "Waiting: all build slots are taken" }[card.waits_for];
+  return text ? el("p", { class: "lamp run note", text }) : null;
+}
+
 function inboxCard(card) {
   const body = bodyOf(card).replace(/\s+/g, " ");
-  return el("article", {}, cardHead(card, card.suggestion ? lamp("run", "Text suggested") : card.for_person ? lamp("wait", "Needs you") : null), body ? el("p", { class: "brief", text: body }) : null,
+  return el("article", {}, cardHead(card, card.suggestion ? lamp("run", "Text suggested") : card.for_person ? lamp("wait", "Needs you") : null), waitNote(card), body ? el("p", { class: "brief", text: body }) : null,
     card.can_start && !card.queued ? startButton(card) : null);
 }
 
@@ -201,7 +206,7 @@ function suggestionPanel(card) {
 }
 
 function stateLamp(card) {
-  if (card.queued) return lamp("run", "Waiting for a slot");
+  if (card.queued) return lamp("run", "Waiting to start");
   if (card.handed_back) return card.status === "review" ? lamp("plain", "In review") : lamp("wait", card.status === "triage" ? "Blocked again" : "Blocked");
   return lamp({ running: "run", done: "good" }[card.status] || "plain", STATUS_NAMES[card.status] || card.status);
 }
@@ -437,7 +442,7 @@ const VIEWS = {
     const cards = waiting();
     const parts = [
       ...group("Ready to start", cards.filter((card) => !card.for_person && !card.queued), inboxCard),
-      ...group("Waiting for a slot", cards.filter((card) => card.queued), inboxCard),
+      ...group("Waiting to start", cards.filter((card) => card.queued), inboxCard),
       ...group("Not for the builder", cards.filter((card) => card.for_person), inboxCard),
     ];
     return parts.length ? parts : [["empty", 0, () => empty("The Inbox is empty.", "Write an idea down under Capture.")]];
@@ -446,7 +451,7 @@ const VIEWS = {
     const parts = running().flatMap(jobParts);
     const known = new Set(state.jobs.map((job) => job.card));
     const silent = state.cards.filter((card) => card.status === "running" && !known.has(card.id));
-    parts.push(...group("No report yet", silent, inboxCard), ...group("Waiting for a slot", waiting().filter((card) => card.queued), inboxCard));
+    parts.push(...group("No report yet", silent, inboxCard), ...group("Waiting to start", waiting().filter((card) => card.queued), inboxCard));
     return parts.length ? parts : [["empty", 0, () => empty("Nothing is being built.", "Start a card from the Inbox.")]];
   },
   review() {
@@ -469,7 +474,7 @@ const VIEWS = {
     if (!card) return [["empty", id, () => empty("This card is not on the board.", "It may be archived, or finished long ago.")]];
     const job = running().find((one) => one.card === id);
     return [
-      [`page:${id}`, card, () => el("article", { class: "page" }, cardMarks(card, stateLamp(card)),
+      [`page:${id}`, card, () => el("article", { class: "page" }, cardMarks(card, card.waits_for ? null : stateLamp(card)), waitNote(card),
         bodyOf(card) ? el("p", { class: "words", text: bodyOf(card) }) : null, card.can_start && !card.queued ? startButton(card) : null,
         card.for_person ? el("p", { class: "quiet", text: "Needs you: it names no repository for the builder, so nothing here can start it." }) : null,
         suggestionPanel(card), card.handed_back ? null : pullPanel(card))],
