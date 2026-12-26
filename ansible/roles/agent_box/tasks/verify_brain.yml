@@ -157,3 +157,7 @@
   ansible.builtin.set_fact:
     agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' finds no note by its meaning: ' ~ agent_box_search.msg | default('no result')] }}"
   when: agent_box_search_model and (agent_box_search.json | default({})).results | default([]) | length == 0
+
+- name: Look at Hindsight
+  ansible.builtin.import_tasks: verify_hindsight.yml
+  when: agent_box_hindsight

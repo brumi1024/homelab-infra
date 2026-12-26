@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Copy <name>/SKILL.md of every skill below the folder $1 to the folder $2, and remove there what is gone. See docs/agent-boxes.md.
+# Hermes resolves a link once and keeps the old snapshot, so the skills cannot stay in the mirror.
+
+set -Eeuo pipefail
+
+export LC_ALL=C
+
+readonly max_bytes=65536
+source_dir=$(readlink -e -- "$1") || { printf 'hermes-skill-sync: %s is missing, so the skills stay as they are\n' "$1" >&2; exit 1; }
+target=$2
+code=0
+declare -A found=()
+
+for folder in "$source_dir"/*/; do
+    name=$(basename -- "$folder")
+    skill=${folder}SKILL.md
+    [[ -e "$skill" || -L "$skill" ]] || continue
+    if [[ ! "$name" =~ ^[a-z0-9-]+$ || -L "${folder%/}" || -L "$skill" || ! -f "$skill" ]] || (( $(stat -c %s -- "$skill") > max_bytes )); then
+        printf 'hermes-skill-sync: left out: %q\n' "$name" >&2
+        found[$name]=1
+        code=1
+        continue
+    fi
+    mkdir -p -- "$target/$name"
+    sed "s|@BOARD_URL@|${BOARD_PUBLIC_URL:-}|g" "$skill" > "$target/$name/SKILL.md.new"
+    mv -- "$target/$name/SKILL.md.new" "$target/$name/SKILL.md"
+    found[$name]=1
+done
+
+(( ${#found[@]} )) || { printf 'hermes-skill-sync: %s holds no skill, so the skills stay as they are\n' "$1" >&2; exit 1; }
+
+for folder in "$target"/*/; do
+    name=$(basename -- "$folder")
+    # A link could lead out of the folder.
+    [[ -d "$folder" && ! -L "${folder%/}" && -z "${found[$name]:-}" ]] || continue
+    rm -rf -- "${folder%/}"
+done
+exit "$code"

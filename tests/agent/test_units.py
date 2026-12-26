@@ -22,14 +22,19 @@ BOX = ROOT / "scripts/agent/box"
 VARS = yaml.safe_load((ROOT / "ansible/roles/agent_box/vars/main.yml").read_text())
 UNITS = ".config/systemd/user/"
 SERVERS = [{"name": "rc-infra", "repo": "infra"}, {"name": "rc-house", "repo": "house", "env_file": True}]
+PLUGIN = ROOT / "scripts/agent/hermes"
+SKILLS = "notes/config/skills"
+FLAGS = {f"agent_box_{name}": True for name in (
+    "board", "search_model", "merge_deploy", "infra_preview", "enrichment", "briefing", "hermes_plugin", "hindsight")}
 BRIEFS = [{"source": "notes/brief.md", "target": ".hermes.md"}]
 FILES = {
-    "brain": VARS["agent_box_brain_files"] + VARS["agent_box_brief_files"] + VARS["agent_box_board_files"],
-    "ops": VARS["agent_box_ops_files"] + VARS["agent_box_merge_deploy_files"] + VARS["agent_box_infra_preview_files"],
+    "brain": [file for name in ("brain", "brief", "skill", "board", "enrichment", "plugin", "hindsight") for file in VARS[f"agent_box_{name}_files"]]
+    + VARS["agent_box_briefing_files"]["brain"],
+    "ops": [file for name in ("ops", "merge_deploy", "infra_preview") for file in VARS[f"agent_box_{name}_files"]] + VARS["agent_box_briefing_files"]["ops"],
 }
 STARTED = {
-    "brain": ["board-dispatch.timer", "qmd.service", "qmd-index.path", "hermes-brief-sync.path", "board.service"],
-    "ops": [*VARS["agent_box_ops_units"], "merge-deploy.timer", "infra-preview.timer"],
+    "brain": ["board-dispatch.timer", "qmd.service", "qmd-index.path", "hermes-brief-sync.path", "board.service", "board-triage.timer", "briefing.timer", "hindsight.service"],
+    "ops": [*VARS["agent_box_ops_units"], "merge-deploy.timer", "infra-preview.timer", "briefing-push.timer"],
 }
 PRIVATE = re.compile(
     r"(?<![\d.])(?!127\.0\.0\.1(?![\d.]))\d{1,3}(?:\.\d{1,3}){3}(?![\d.])"
@@ -58,6 +63,11 @@ else:
         print(verb, unit, file=calls)
     {"enable": enabled, "start": active, "restart": active}.get(verb, world / "reloaded").touch()
 """
+# Makes a virtual environment whose pip only writes down what it was told.
+PYTHON = f"""#!/bin/sh
+[ "$1 $2" = "-m venv" ] || exec '{sys.executable}' "$@"
+mkdir -p "$3/bin" && printf '#!/bin/sh\\necho "$@" >> "$WORLD/pip"\\n' > "$3/bin/pip" && chmod +x "$3/bin/pip" && cp "$3/bin/pip" "$3/bin/python"
+"""
 RUNUSER = '#!/bin/sh\nshift 3\nexec "$@"\n'
 PLAYBOOK = """
 - hosts: localhost
@@ -78,7 +88,7 @@ def render(name: str, **variables: object) -> str:
     environment = jinja2.Environment(
         trim_blocks=True, keep_trailing_newline=True, undefined=jinja2.StrictUndefined, comment_start_string="<#", comment_end_string="#>"
     )
-    known = {"inventory_hostname": "ops", "agent_box_remote_control": SERVERS, "agent_box_briefs": BRIEFS, "agent_box_builds": 1, "agent_box_board": True, "agent_box_search_model": True, **variables}
+    known = {"inventory_hostname": "ops", "agent_box_remote_control": SERVERS, "agent_box_briefs": BRIEFS, "agent_box_skills": SKILLS, "agent_box_builds": 1, **FLAGS, **variables}
     return environment.from_string((BOX / name).read_text()).render(known)
 
 
@@ -92,7 +102,7 @@ def units(side: str) -> dict[str, str]:
 class FilesTest(unittest.TestCase):
     def test_every_file_is_installed_once_and_only_a_template_is_rendered(self):
         installed = [file["src"] for files in FILES.values() for file in files] + ["remote-control.service.j2"]
-        there = [str(path.relative_to(BOX)) for path in BOX.rglob("*") if path.is_file()]
+        there = [os.path.relpath(path, BOX) for folder in (BOX, PLUGIN) for path in folder.rglob("*") if path.is_file() and "__pycache__" not in path.parts]
         self.assertEqual(sorted(installed), sorted(there))
         for name in there:
             if not name.endswith(".j2"):
@@ -110,7 +120,7 @@ class FilesTest(unittest.TestCase):
             with self.subTest(side):
                 known = units(side)
                 self.assertLessEqual(set(started), set(known))
-                self.assertEqual({name for name in known if name.endswith((".timer", ".path"))}, {name for name in started if name not in ("qmd.service", "board.service")})
+                self.assertEqual({name for name in known if name.endswith((".timer", ".path"))}, {name for name in started if not name.endswith(".service")})
                 self.assertLessEqual({Path(name).stem + ".service" for name in started}, set(known))
 
     def test_every_program_of_a_unit_is_there(self):
@@ -120,6 +130,8 @@ class FilesTest(unittest.TestCase):
             for name, text in units(side).items():
                 for program in re.findall(r"^Exec\w+=[-@:+!|]*(\S+)", text, re.MULTILINE):
                     with self.subTest(unit=name, program=program):
+                        if program == "%h/.local/share/hindsight/venv/bin/hindsight-api":
+                            continue
                         checkout = program.removeprefix("%h/projects/homelab-infra/")
                         if checkout != program:
                             self.assertTrue(os.access(ROOT / checkout, os.X_OK))
@@ -141,6 +153,16 @@ class FilesTest(unittest.TestCase):
         for path in BOX.rglob("*"):
             if path.is_file():
                 self.assertIsNone(PRIVATE.search(path.read_text()), path.name)
+
+    def test_the_gate_may_read_the_briefing_only_where_there_is_one(self):
+        environment = jinja2.Environment(trim_blocks=True, undefined=jinja2.StrictUndefined)
+        rules = environment.from_string((ROOT / "ansible/roles/agent_box/templates/sudoers.j2").read_text())
+        listed = environment.from_string(VARS["agent_box_sudo_rules"]["brain"]["mirror"])
+        for flag in (True, False):
+            known = {"agent_box_mode": "brain", "agent_box_remove_agent": True, "agent_box_briefing": flag}
+            lines = re.findall(r"^mirror ALL=(.*)$", rules.render(known), re.MULTILINE)
+            self.assertEqual(lines, yaml.safe_load(listed.render(known)))
+            self.assertEqual(flag, "(hermes) NOPASSWD: /usr/local/bin/briefing --read" in lines)
 
     @unittest.skipUnless(shutil.which("systemd-analyze"), "needs systemd-analyze")
     def test_systemd_accepts_the_units(self):
@@ -172,20 +194,22 @@ class RoleTest(unittest.TestCase):
         for name in ("bin", "home", "ansible/playbooks"):
             (self.world / name).mkdir(parents=True)
         shutil.copytree(BOX, self.world / "scripts/agent/box")
-        for name, text in (("systemctl", SYSTEMCTL), ("runuser", RUNUSER)):
+        shutil.copytree(PLUGIN, self.world / "scripts/agent/hermes")
+        for name, text in (("systemctl", SYSTEMCTL), ("runuser", RUNUSER), ("python3", PYTHON)):
             (self.world / "bin" / name).write_text(text)
             (self.world / "bin" / name).chmod(0o755)
         (self.world / "ansible/playbooks/test.yml").write_text(PLAYBOOK)
         (self.world / "model").write_text("numbers")
         self.model = {"url": (self.world / "model").as_uri(), "checksum": "sha256:" + hashlib.sha256(b"numbers").hexdigest()}
+        self.memory = {"url": self.world.as_uri(), "files": [{"src": "model", "dest": "model.onnx", "checksum": self.model["checksum"]}]}
 
-    def play(self, side: str, *options: str, parts: tuple[str, ...] = ("home",)) -> tuple[int, list[str], str]:
+    def play(self, side: str, *options: str, parts: tuple[str, ...] = ("home",), **more: object) -> tuple[int, list[str], str]:
         """The number of changed tasks, what systemctl was told beside a reload, and the output."""
         user = getpass.getuser()
         variables = {
             "world": str(self.world), "parts": parts, "agent_box_mode": side, "agent_box_home": str(self.home), "agent_box_user": {"uid": os.getuid()},
-            "agent_box_side": {"user": user}, "agent_box_remote_control": SERVERS if side == "ops" else [], "agent_box_briefs": BRIEFS, "agent_box_board": True,
-            "agent_box_merge_deploy": True, "agent_box_infra_preview": True, "agent_box_search_model": True, "agent_box_embed_model": self.model,
+            "agent_box_side": {"user": user}, "agent_box_remote_control": SERVERS if side == "ops" else [], "agent_box_briefs": BRIEFS, "agent_box_skills": SKILLS,
+            **FLAGS, "agent_box_embed_model": self.model, "agent_box_hindsight_model": self.memory, **more,
             "ansible_python_interpreter": sys.executable,
         }
         result = subprocess.run(
@@ -242,6 +266,14 @@ class RoleTest(unittest.TestCase):
         self.assertIn("The packages of QMD changed", output)
         self.assertEqual("collections: {}\n", index.read_text())
         self.assertEqual([], self.failures())
+        self.assertIn("brain-guard changed", output)
+        self.assertTrue((self.home / ".hermes/plugins/brain-guard/__init__.py").is_file())
+        self.assertEqual("numbers", (self.home / ".local/share/hindsight/model/model.onnx").read_text())
+        [asked] = [line for line in (self.world / "pip").read_text().splitlines() if line.startswith("install")]
+        for word in ("--require-hashes", "--only-binary=:all:", f"-r {self.home}/.local/share/hindsight/requirements.txt"):
+            self.assertIn(word, asked)
+        self.append(self.world / "scripts/agent/box/hindsight/requirements.txt")
+        self.assertEqual(["restart hindsight.service"], self.play("brain")[1])
 
         self.append(self.world / "scripts/agent/box/qmd.service.j2")
         self.assertEqual([], self.play("brain", "--check")[1])
@@ -263,6 +295,12 @@ class RoleTest(unittest.TestCase):
         index.write_text("collections: {}\n" + own.replace("/nowhere/rerank", "/nowhere/rerank-large"))
         self.assertEqual(["restart qmd.service"], self.play("brain")[1])
         self.assertEqual("collections: {}\n", index.read_text())
+
+    def test_a_box_without_the_extras_gets_none_of_them(self):
+        self.play("brain", **{name: False for name in FLAGS}, agent_box_skills="", agent_box_briefs=[])
+        there = {str(path.relative_to(self.home)) for path in self.home.rglob("*") if path.is_file()}
+        self.assertEqual({file["dest"] for file in VARS["agent_box_brain_files"]}, there)
+        self.assertFalse((self.world / "pip").exists())
 
 
 if __name__ == "__main__":

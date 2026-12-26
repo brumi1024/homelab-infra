@@ -1,0 +1,38 @@
+[Unit]
+Description=Hindsight, the memory of Hermes, with its own Postgres, loopback only
+
+[Service]
+# HINDSIGHT_API_LLM_API_KEY and nothing else.
+EnvironmentFile=%h/.config/hindsight.env
+Environment=HINDSIGHT_API_HOST=127.0.0.1 HINDSIGHT_API_PORT=8652
+Environment="HINDSIGHT_API_DATABASE_URL=pg0://hindsight:8653?listen_addresses=127.0.0.1&shared_buffers=64MB&max_connections=40"
+Environment=HINDSIGHT_API_LLM_PROVIDER=anthropic HINDSIGHT_API_LLM_MODEL=claude-haiku-5-5
+# Each start would cost a call.
+Environment=HINDSIGHT_API_SKIP_LLM_VERIFICATION=true
+Environment=HINDSIGHT_API_EMBEDDINGS_PROVIDER=onnx HINDSIGHT_API_RERANKER_PROVIDER=rrf
+Environment=HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_PATH=%h/.local/share/hindsight/model/model.onnx
+Environment=HINDSIGHT_API_EMBEDDINGS_ONNX_TOKENIZER_NAME_OR_PATH=%h/.local/share/hindsight/model
+Environment=HINDSIGHT_API_WORKERS=1 HINDSIGHT_API_WORKER_MAX_SLOTS=2 HINDSIGHT_API_WORKER_CONSOLIDATION_RESERVED_SLOTS=1
+Environment=HINDSIGHT_API_LLM_MAX_CONCURRENT=2 HINDSIGHT_API_RECALL_MAX_CONCURRENT=4
+Environment=HINDSIGHT_API_DB_POOL_MIN_SIZE=1 HINDSIGHT_API_DB_POOL_MAX_SIZE=10
+# By default it keeps each prompt and answer for a day.
+Environment=HINDSIGHT_API_LLM_TRACE_ENABLED=false HINDSIGHT_API_OTEL_TRACES_ENABLED=false
+# Nothing is fetched while it runs: no model, no list of prices, no telemetry.
+Environment=HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 LITELLM_LOCAL_MODEL_COST_MAP=True DO_NOT_TRACK=1
+ExecStart=%h/.local/share/hindsight/venv/bin/hindsight-api
+Restart=on-failure
+RestartSec=30
+UMask=0077
+NoNewPrivileges=true
+InaccessiblePaths=%h/.hermes -%h/.config/board.env
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+MemoryMax=1536M
+MemorySwapMax=0
+TasksMax=256
+
+[Install]
+WantedBy=default.target

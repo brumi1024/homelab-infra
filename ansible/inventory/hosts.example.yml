@@ -242,6 +242,11 @@ all:
             - 192.0.2.1 443
           # agent_box_briefs:
           #   - {source: notes/briefs/router.md, target: .hermes.md}
+          # agent_box_skills: notes/skills
+          # agent_box_hermes_plugin: true
+          # agent_box_hindsight: true
+          # agent_box_enrichment: true
+          # agent_box_briefing: true
         agents:
           agent_box_mode: ops
           agent_box_peer_address: 192.0.2.24
@@ -249,3 +254,4 @@ all:
           agent_box_peer_gate_key: ""
           agent_box_remote_control:
             - {name: rc-infra, repo: homelab-infra}
+          # agent_box_briefing: true

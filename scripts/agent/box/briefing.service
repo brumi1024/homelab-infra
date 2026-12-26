@@ -1,0 +1,18 @@
+[Unit]
+Description=Leave a briefing for the ops box to fetch when something waits
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/briefing
+# Less than the ten minutes until it is fetched.
+TimeoutStartSec=8min
+UMask=0077
+NoNewPrivileges=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=64

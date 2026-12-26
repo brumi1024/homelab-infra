@@ -179,10 +179,42 @@ The page shows it with a choice of the repository, and only "Use this text" puts
 The build still needs its own tap on Start Build.
 `agent_box_board` turns it on, one card a pass and ten a day.
 
+## What the notes say about a card
+
+With `agent_box_enrichment`, `board-triage` on the brain looks at Triage every ten minutes and writes on a card without a `Repo:` line what the notes already say about it: whether it happened before, and what fixed it then.
+
+- It searches the notes in QMD itself, by the names, the errors and the title on the card, and leaves out `Reports/` and `Archive/`.
+- It then asks Haiku once, without any tool, with the key in `~/.hermes/.env`; when the search finds nothing, it asks nobody.
+- A card has its turn once, at most three in a run and twenty in a day, and both are written down before the question, so a failed one is not repeated.
+- Captured ideas and the weekly Renovate card are left out.
+- The card and the notes are data to the model, and its answer is data to the board: at most 1200 characters, without an address and without a `Repo:` line, below a first line that says who wrote it.
+- The script only lists, shows and comments; it cannot move, change or start a card, and a build never gets its comments.
+
+To turn it off, set the flag to `false`, apply, and run `systemctl --user disable --now board-triage.timer` as `hermes`.
+What it has done is in `~/.local/state/board-triage`.
+
+## The morning's briefing
+
+With `agent_box_briefing` on both boxes, the phone gets one push in the morning when something waits, and none when nothing does.
+
+1. At 08:00 `briefing` on the brain looks at the status of the ops box, the cards that are blocked, in review or handed back, and the skills that wait for approval.
+   Code decides whether that is worth a push: a status older than five minutes, a login that ends within seven days, changes that are merged and not applied, red checks, or a card or skill that waits.
+2. It asks Sonnet once a day to word it, from counts, states and card titles only; when that fails, the plain list goes out.
+   The last nightly report is named with its day and result, and is never a reason by itself.
+3. At 08:10 `briefing-push` on the ops box fetches the text through `brain-gate`, because the brain has no way to the phone.
+   It refuses one that is older than two hours or malformed, takes every address out of the text, and builds the links from `BOARD_URL` and the checked card ids.
+   It then pushes with the settings in `~/.config/agent-hub/ntfy.env`, at most once a day, and never again after a push that failed.
+
+Both timers skip a morning on which their box was off.
+`BRIEFING_COMMAND` in the environment of `briefing-push.service` replaces the command that fetches it, `ssh -F /etc/agent-box/brain.ssh_config -- brain briefing`.
+When the fetch fails, its journal says so and the unit is failed.
+To turn it off, set the flag to `false`, apply, and run `systemctl --user disable --now briefing.timer` as `hermes` and `systemctl --user disable --now briefing-push.timer` as `agent`.
+
 ## Tests
 
 `make agent-test` runs `tests/agent/test_board_server.py`, which sends requests through the real server to a fake Hermes, and `tests/agent/test_estate_status.py`, which gives the ops box fake answers of GitHub, Forgejo, `hactl` and Komodo.
 `tests/agent/test_infra_preview.py` makes dry runs with real Git repositories and a fake `make`, and checks that every role and folder of scripts has a rule in the map.
+`tests/agent/test_board_triage.py`, `test_briefing.py` and `test_briefing_push.py` use a fake Hermes that knows three verbs, a fake model that obeys a hostile card, and a fake push service.
 To see the app with made-up cards, run `python3 tests/agent/board_demo.py 8651` and sign in with any password.
 `tests/agent/board_shots.js` drives that in a browser with Playwright and saves a picture of each view in both themes; it is not part of the suite.
 After a change to `icons/make.py`, run it and commit the icons.

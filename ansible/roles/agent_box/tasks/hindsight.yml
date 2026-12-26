@@ -1,0 +1,43 @@
+---
+# As the user of the box, from home.yml.
+- name: Create the folder of the model
+  ansible.builtin.file:
+    path: "{{ agent_box_home }}/.local/share/hindsight/model"
+    state: directory
+    mode: "0755"
+
+- name: Install the model
+  ansible.builtin.get_url:
+    url: "{{ agent_box_hindsight_model.url }}/{{ item.src }}"
+    checksum: "{{ item.checksum }}"
+    dest: "{{ agent_box_home }}/.local/share/hindsight/model/{{ item.dest }}"
+    mode: "0644"
+    timeout: 60
+  loop: "{{ agent_box_hindsight_model['files'] }}"
+  loop_control:
+    label: "{{ item.dest }}"
+  register: agent_box_hindsight_model_installed
+  when: not ansible_check_mode
+
+# pip leaves this copy only behind a finished installation.
+- name: Look for the packages that are installed
+  ansible.builtin.stat:
+    path: "{{ agent_box_home }}/.local/share/hindsight/venv/requirements.txt"
+    checksum_algorithm: sha256
+  register: agent_box_hindsight_installed
+
+- name: Install the packages
+  ansible.builtin.pip:
+    requirements: "{{ agent_box_home }}/.local/share/hindsight/requirements.txt"
+    virtualenv: "{{ agent_box_home }}/.local/share/hindsight/venv"
+    virtualenv_command: python3 -m venv
+    extra_args: "--require-hashes --only-binary=:all: --no-cache-dir"
+  register: agent_box_hindsight_packages
+  when: agent_box_hindsight_installed.stat.checksum | default('') != agent_box_hindsight_wanted
+
+- name: Keep what was installed
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../scripts/agent/box/hindsight/requirements.txt"
+    dest: "{{ agent_box_home }}/.local/share/hindsight/venv/requirements.txt"
+    mode: "0644"
+  when: not ansible_check_mode

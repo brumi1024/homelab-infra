@@ -30,7 +30,7 @@ The request may still have arrived, so look before you repeat a build.
 ## From the ops box to the brain
 
 `agent` reaches `brain-gate` with `/etc/agent-box/brain.ssh_config`.
-It takes three requests:
+It takes four requests:
 
 - `publish <repo> <commit>`, with a tar of at most 128 MiB on standard input, replaces the copy of a repository under `/srv/agent-hub/mirrors`.
   The repository must be in `agent_box_mirror_repos`.
@@ -41,6 +41,8 @@ It takes three requests:
   A person decides whether the card goes any further.
 - `status`, with one JSON object of at most 256 KiB on standard input, replaces `/srv/agent-hub/status/status.json`, which `hermes` can only read.
   The [board](board.md#what-the-ops-box-tells) shows what is in it.
+- `briefing` prints the [morning's briefing](board.md#the-mornings-briefing), or `{}`.
+  `brain-gate` passes on its known fields only: a time, a text of at most 1500 characters and at most eight card ids.
 
 Scripts that take a command line use these:
 
@@ -82,7 +84,10 @@ The settings of a job stay in the files under `~/.config` that its unit names.
   The role enables them and never starts or restarts one, because that ends its sessions; it prints which one needs a restart by hand.
   `claude-autoupdate` restarts them at night when Claude Code has a new version.
 - `agent_box_briefs` lists the files of a mirror that `hermes` gets a copy of in its home, each with a `source` and a `target`.
+- `agent_box_skills` names a folder of a mirror whose [skills](#skills) `hermes` gets a copy of.
+- `agent_box_hermes_plugin` installs [`brain-guard`](#readers-and-a-limit-on-skill-reviews), and `agent_box_hindsight` the [memory](#memory-with-hindsight).
 - `agent_box_board` installs the [board on the phone](board.md).
+- `agent_box_enrichment` and `agent_box_briefing` start [what the notes say about a card](board.md#what-the-notes-say-about-a-card) and the [morning's briefing](board.md#the-mornings-briefing).
 - `agent_box_infra_preview` starts the timer that [shows what a merge to this repository would change](board.md#what-a-merge-would-change).
 - `agent_box_builds` is how many cards build at the same time; raise it together with `builder_jobs` and [`BUILDER_JOBS`](builder.md).
 - `agent_box_search_model` lets QMD find a note by its meaning (`vec`) beside the search for words (`lex`).
@@ -92,6 +97,8 @@ The settings of a job stay in the files under `~/.config` that its unit names.
 - `~/.config/qmd/index.yml` is only written when it is missing, so its collections are edited on the box.
 - `hermes-gateway.service` belongs to Hermes, and the role leaves it alone.
 
+The role takes nothing away: after a flag goes back to `false`, disable its units by hand as below.
+
 On the brain, the firewall table applies to `hermes` alone: over IPv4 it reaches the internet, its resolvers and the gate, and over IPv6 nothing.
 `agent-box-firewall.service` loads it at every start, and each run of the role loads it again.
 The units of `hermes` wait for it: when the rules do not load, or that unit is stopped, `hermes` does not run.
@@ -99,6 +106,81 @@ Load rules by hand with `systemctl reload agent-box-firewall`, which does not to
 Debian's `nftables.service` is masked, because each start, stop and reload of it flushes every table.
 The role removes Postfix, whose daemon would connect to port 25 of any address at home that `hermes` names as a recipient.
 On both boxes only root and the group `tailscale` reach the socket of `tailscaled`, which would otherwise dial past that table for any user.
+
+`agent_box_hermes_ports` lists the loopback ports that only `hermes` and root may open: those of Hermes, of the board, of QMD (8181) and of Hindsight (8652 and 8653).
+
+## What Hermes gets beside its brief
+
+Hermes reads its own `~/.hermes/config.yaml`, which the role leaves alone.
+Each part below names the keys to set there by hand; keep a copy of the file, and restart `hermes-gateway` once after all of them.
+The names are those of Hermes 1.1.1.
+
+### Skills
+
+`hermes-brief-sync` copies every `<name>/SKILL.md` below `agent_box_skills` to `~/.hermes/external-skills/` whenever a mirror changes, and removes a skill that is gone.
+A name is made of `a-z`, `0-9` and dashes, a file is no link and has at most 64 KiB, and `@BOARD_URL@` becomes the address of the board.
+While the source is missing or holds no skill, the copies stay as they are.
+
+```yaml
+skills:
+  external_dirs: ["~/.hermes/external-skills"]
+  write_approval: true
+```
+
+Hermes looks for that folder when it starts, so run `systemctl --user start hermes-brief-sync` as `hermes` before the restart.
+
+### Readers and a limit on skill reviews
+
+`delegate_task` gives a subagent the tools of its parent, the shell included, and no key of Hermes changes that.
+The plugin `brain-guard` in `scripts/agent/hermes/` provides a route that does:
+
+- Every subagent gets the tools of the MCP server `qmd`, Sonnet and fixed instructions, whatever the model asks for.
+- As a second layer, a hook blocks every other tool in the session of a subagent, except the two that look up the description of a tool.
+- At most three reviews of the skills run in a day, or `BRAIN_GUARD_REVIEWS` in the environment of the gateway; when the count cannot be written, none does.
+
+```yaml
+plugins:
+  enabled: [brain-guard]  # beside those that are there
+  auto_apply: false
+delegation:
+  backend: notes-readers
+  inherit_mcp_toolsets: false
+  orchestrator_enabled: false
+  max_spawn_depth: 1
+  max_concurrent_children: 3
+  max_iterations: 12
+  child_timeout_seconds: 180
+  max_cost_usd_per_call: 1
+  fallback_providers: []
+auxiliary:
+  background_review: {enabled: true, provider: anthropic, model: claude-haiku-5-5}
+memory:
+  nudge_interval: 0
+```
+
+`delegation` also has to leave `agent.disabled_toolsets` and join the lists under `platform_toolsets` that should have it.
+Set `delegation.backend` first: while it names a route that no plugin provides, Hermes refuses to delegate, and without the key a subagent has the shell.
+`child_timeout_seconds` counts from the last sign of life, so it does not bound a reader that keeps working.
+To turn the readers off, put `delegation` back into `agent.disabled_toolsets`; to turn the reviews off, set `auxiliary.background_review.enabled: false`.
+
+### Memory with Hindsight
+
+`hindsight.service` runs [Hindsight](https://github.com/hindsightai/hindsight) with a Postgres of its own and an embedding model on the processor, and asks Haiku to extract what is worth keeping.
+Nothing goes to a cloud service but those questions, and nothing is downloaded while it runs.
+
+- The API listens on `127.0.0.1:8652` and Postgres on `127.0.0.1:8653`.
+  Postgres has a login that everybody knows, so the firewall rule for `agent_box_hermes_ports` is what keeps other users out.
+- The packages come from `scripts/agent/box/hindsight/requirements.txt`, all pinned with hashes, into `~/.local/share/hindsight/venv`, 1.2 GB; its first line says how to renew it.
+- It needs about 1 GB of memory and gets at most 1.5 GB, and it sees neither `~/.hermes` nor `board.env`.
+- It has no daily limit of its own: each turn of the chat that is remembered costs a question, two at a time at most.
+- The memories are in `~/.pg0`.
+
+1. As `hermes`, write `HINDSIGHT_API_LLM_API_KEY=<key>` into `~/.config/hindsight.env` with mode 0600, and nothing else.
+2. Set `agent_box_hindsight: true` and apply the role.
+3. Install the Hindsight plugin of Hermes, let it talk to `http://127.0.0.1:8652` in its mode `local_external`, and set `memory.provider: hindsight`.
+
+`make verify` then fails when Hindsight is not healthy, when one of its ports listens on another address, or when less than 2 GB of memory is available.
+To turn it off, run `hermes memory off` and `systemctl --user disable --now hindsight`, and set the flag to `false`.
 
 ## When the firewall does not load
 
@@ -176,3 +258,4 @@ A new SSH host key goes into `agent_box_peer_host_key` of the other box in the s
 
 `make agent-test` gives both gates hostile requests, archives and cards, and sends requests through a real SSH server with the role's own files.
 It also checks the user units and their scripts, and installs them into an empty home with a fake `systemctl`.
+The plugin is tested with a stand-in for the one module of Hermes that it needs.

@@ -1,0 +1,10 @@
+[Unit]
+Description=Push the briefing ten minutes after it is made
+
+[Timer]
+OnCalendar=*-*-* 08:10
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
