@@ -1,0 +1,97 @@
+---
+- name: Require an address that proves the isolation
+  ansible.builtin.assert:
+    that: web_reader_must_not_reach | length > 0
+    fail_msg: Name at least one "<address> <port>" in web_reader_must_not_reach.
+  tags: web_reader
+
+# The only way in is pct exec from the Proxmox host.
+- name: Look for an SSH server from the container template
+  ansible.builtin.stat:
+    path: "/usr/lib/systemd/system/{{ item }}"
+  loop: [ssh.socket, ssh.service]
+  register: web_reader_ssh_units
+  check_mode: false
+  tags: web_reader
+
+- name: Switch the SSH server off
+  ansible.builtin.systemd:
+    name: "{{ item.item }}"
+    state: stopped
+    enabled: false
+    masked: true
+  loop: "{{ web_reader_ssh_units.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.exists
+  tags: web_reader
+
+# systemd-run hands its input and output to a unit over D-Bus.
+- name: Install what the reader needs
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - dbus
+      - iproute2
+      - python3
+      - unattended-upgrades
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+  tags: web_reader
+
+- name: Create the web-reader group
+  ansible.builtin.group:
+    name: web-reader
+    system: true
+  tags: web_reader
+
+- name: Create the web-reader user, without a password, a home or a shell
+  ansible.builtin.user:
+    name: web-reader
+    group: web-reader
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+    password_lock: true
+  tags: web_reader
+
+- name: Create the directories of the reader
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/web-reader
+    - /usr/local/lib/web-reader
+  tags: web_reader
+
+- name: Install the list of addresses that must not answer
+  ansible.builtin.copy:
+    content: "{{ web_reader_must_not_reach | join('\n') }}\n"
+    dest: /etc/web-reader/must-not-reach
+    owner: root
+    group: root
+    mode: "0644"
+  tags: web_reader
+
+- name: Install the programs of the reader
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - {src: "{{ role_path }}/../isolated_guest/files/reachable", dest: /usr/local/lib/web-reader/reachable}
+    - {src: check-isolation, dest: /usr/local/lib/web-reader/check-isolation}
+    - {src: page_read.py, dest: /usr/local/lib/web-reader/page_read.py}
+    - {src: page-read, dest: /usr/local/bin/page-read}
+  loop_control:
+    label: "{{ item.dest }}"
+  tags: web_reader

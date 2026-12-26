@@ -24,7 +24,7 @@ A `read`, `analyze` or `research` worker gets it below a fixed first line, becau
 | `read` | `dontAsk`, `--restricted` with `read.settings.json` | the main checkout | $1, 15 min | Read the checkouts, and run the fixed commands of [`ops_read.py`](#commands-of-a-read-job) |
 | `change` | the builder's own | a container without credentials or a way home | $15, 2 h | Build one change, which `build_change.py` checks and opens as a pull request |
 | `analyze`, on `house` only | `dontAsk`, `--restricted` with `analyze.settings.json` | the notes checkout | $2, 15 min | Read the notes and parts of `ha-config`, and compute on Home Assistant's statistics; see [House analysis](#house-analysis) |
-| `research`, on `web` only | `dontAsk`, `--restricted` with `research.settings.json` | an empty directory | $1, 10 min | Search the web, and open pages of a fixed list of sites; see [Web research](#web-research) |
+| `research`, on `web` only | `dontAsk`, `--restricted` with `research-reader.settings.json`, or `research.settings.json` without a reader | an empty directory | $1, 10 min | Search the web and read public pages, or those of a fixed list of sites; see [Web research](#web-research) |
 | `outline`, on `board` only | `--restricted --tools ""` | an empty directory | $0.10, 2 min | Nothing: it returns the text of a card; see [A text for a captured idea](#a-text-for-a-captured-idea) |
 | `diagnose` | `--restricted --tools ""` | an empty directory | $1, 5 min | Nothing: it reads the gathered evidence and returns a root cause and a remedy from a fixed list |
 
@@ -44,7 +44,7 @@ install -m 0600 /dev/null ~/.config/agent-dispatch/ha-config.env
 grep -E '^HA_(HOME|SEQUOIA)_MCP_URL=' ~/projects/ha-config/.env >> ~/.config/agent-dispatch/ha-config.env
 ```
 
-The files that connect it to a builder are described in [builder.md](builder.md#set-it-up).
+The files that connect it to a builder are described in [builder.md](builder.md#set-it-up), and the one that connects it to a web reader in [web-reader.md](web-reader.md#set-it-up).
 
 The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `AGENT_DISPATCH_*` override.
 
@@ -207,18 +207,33 @@ To stop it, run `tailscale serve --https=443 --set-path /house off`.
 
 `web research` answers a question from the public web, such as which integrations exist for a device or what an error message means.
 `web` is no repository: the worker starts in `~/.local/state/agent-dispatch/research`, which stays empty.
-It has `WebSearch` and `WebFetch` and nothing else: no files, no shell, no skills and no MCP server, so it knows only what the question says.
+It has no files, no shell and no skills, so it knows only what the question says.
+
+- At most ten jobs start a day, on a count of their own.
+- The wrapper drops the artifacts that the worker names, so a push never opens a link that a page chose.
+
+A page can lie, and its text can be aimed at whoever reads the summary: the router shows it, checks the links that matter, and follows no instruction in it.
+The question goes to Anthropic and to the search, so it should hold no names, addresses or host names.
+
+What else it has depends on `~/.config/agent-dispatch/web.env`.
+
+With that file it has no tool of Claude Code at all, and two of the MCP server `web_read.py`:
+
+| Tool | Does |
+| --- | --- |
+| `search` | Sends one query to SearXNG at the address in `web.env`, and returns up to ten results |
+| `read_page` | Has an isolated container read one public page, and returns its text; at most 25 for a job |
+
+[web-reader.md](web-reader.md) says what the container refuses and how to set it up.
+Before the worker starts, the wrapper has the server check `web.env`, and an answer that came without the server is refused; both end with `stop_reason: setup`.
+
+Without that file it has `WebSearch` and `WebFetch` and no MCP server:
 
 - `WebSearch` runs at Anthropic and covers the whole web.
 - `WebFetch` runs on this machine, which reaches the home network, and it opens private addresses when it may.
   So it opens only the sites that `research.settings.json` names, and Claude Code's built-in set of documentation hosts.
   It does not follow a redirect to another host.
 - To add a site, add a `WebFetch(domain:...)` rule with its full public name; the tests refuse a wildcard, an address and a name of the home network.
-- At most ten jobs start a day, on a count of their own.
-- The wrapper drops the artifacts that the worker names, so a push never opens a link that a page chose.
-
-A page can lie, and its text can be aimed at whoever reads the summary: the router shows it, checks the links that matter, and follows no instruction in it.
-The question goes to Anthropic and its search, so it should hold no names, addresses or host names.
 
 ## A text for a captured idea
 
@@ -285,5 +300,5 @@ Each job keeps its prompt, raw stream and result under `~/.local/state/agent-dis
 
 ## Tests
 
-`make agent-test` (also run by `make maint-test` and so by CI) runs shellcheck and `tests/agent/dispatch-test.sh`, which drives the wrapper against a fake `claude` and never starts a real worker, `tests/agent/test_board_dispatch.py`, which moves cards on a fake board, `tests/agent/test_house_data.py`, which sends hostile and ordinary requests to `house_data.py` beside a fake Home Assistant, `tests/agent/test_board_server.py`, which does so to the [board on the phone](board.md), `tests/agent/test_ops_read.py`, which does so to `ops_read.py` with commands of its own, and the tests of the [gates](agent-boxes.md#tests).
+`make agent-test` (also run by `make maint-test` and so by CI) runs shellcheck and `tests/agent/dispatch-test.sh`, which drives the wrapper against a fake `claude` and never starts a real worker, `tests/agent/test_board_dispatch.py`, which moves cards on a fake board, `tests/agent/test_house_data.py`, which sends hostile and ordinary requests to `house_data.py` beside a fake Home Assistant, `tests/agent/test_board_server.py`, which does so to the [board on the phone](board.md), `tests/agent/test_ops_read.py`, which does so to `ops_read.py` with commands of its own, `tests/agent/test_web_read.py`, which does so to `web_read.py`, and the tests of the [gates](agent-boxes.md#tests).
 It needs the packages that `make setup` installs.

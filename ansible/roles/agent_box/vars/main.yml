@@ -50,16 +50,19 @@ agent_box_files:
     - {src: agent/progress.py, dest: /usr/local/lib/agent-dispatch/progress.py, mode: "0644"}
     - {src: agent/read.settings.json, dest: /usr/local/lib/agent-dispatch/read.settings.json, mode: "0644"}
     - {src: agent/reconcile.py, dest: /usr/local/lib/agent-dispatch/reconcile.py, mode: "0644"}
+    - {src: agent/research-reader.settings.json, dest: /usr/local/lib/agent-dispatch/research-reader.settings.json, mode: "0644"}
     - {src: agent/research.settings.json, dest: /usr/local/lib/agent-dispatch/research.settings.json, mode: "0644"}
     - {src: agent/review-claude, dest: /usr/local/lib/agent-dispatch/review-claude}
     - {src: agent/review.py, dest: /usr/local/lib/agent-dispatch/review.py, mode: "0644"}
     - {src: agent/review.schema.json, dest: /usr/local/lib/agent-dispatch/review.schema.json, mode: "0644"}
     - {src: agent/result.schema.json, dest: /usr/local/lib/agent-dispatch/result.schema.json, mode: "0644"}
     - {src: agent/usage.py, dest: /usr/local/lib/agent-dispatch/usage.py, mode: "0644"}
+    - {src: agent/web_read.py, dest: /usr/local/lib/agent-dispatch/web_read.py}
     - {src: agent/mcp/empty.json, dest: /usr/local/lib/agent-dispatch/mcp/empty.json, mode: "0644"}
     - {src: agent/mcp/ha-config.json, dest: /usr/local/lib/agent-dispatch/mcp/ha-config.json, mode: "0644"}
     - {src: agent/mcp/house.json, dest: /usr/local/lib/agent-dispatch/mcp/house.json, mode: "0644"}
     - {src: agent/mcp/read.json, dest: /usr/local/lib/agent-dispatch/mcp/read.json, mode: "0644"}
+    - {src: agent/mcp/web.json, dest: /usr/local/lib/agent-dispatch/mcp/web.json, mode: "0644"}
 
 # Rendered from scripts/agent/box/ into the home of the user of this box, as that user. The mode is 0644 unless named, and keep leaves a file that is there.
 agent_box_home_files:

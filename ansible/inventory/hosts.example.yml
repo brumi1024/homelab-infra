@@ -181,6 +181,9 @@ all:
             - vmid: 113
               name: runner
               resolvers: ["192.0.2.53"]
+            - vmid: 115
+              name: reader
+              resolvers: ["192.0.2.53"]
           isolated_guest_canaries:
             - 192.0.2.1 443
             - public 443
@@ -208,6 +211,18 @@ all:
           builder_must_not_reach: "{{ hostvars['pve-1'].isolated_guest_canaries }}"
           builder_plan_token_item: ""
           builder_api_key_item: ""
+
+    # Optional. Isolated guests that open web pages for the agent box; see
+    # docs/web-reader.md. Reached through pct exec, because nothing listens there.
+    web_readers:
+      hosts:
+        reader:
+          ansible_connection: community.proxmox.proxmox_pct_remote
+          ansible_host: pve-1
+          proxmox_vmid: 115
+          web_reader_must_not_reach: "{{ hostvars['pve-1'].isolated_guest_canaries }}"
+          web_reader_must_not_read:
+            - http://192.0.2.1/
 
     # Optional. The two halves of an unattended agent; see docs/agent-boxes.md.
     # A baseline prints the keys that the other box's entry needs.

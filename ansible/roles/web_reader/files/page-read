@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Prints the text of one public web page as a JSON object; its address comes on standard input.
+# Reads only while nothing at home answers this container, and as a user that can write nothing.
+
+set -Eeuo pipefail
+
+readonly lib=/usr/local/lib/web-reader
+
+if ! "$lib/check-isolation" </dev/null; then
+    printf '{"error": "the reader is not closed off from the network at home, so it reads nothing"}\n'
+    exit 1
+fi
+
+readonly sandbox=(
+    User=web-reader
+    Group=web-reader
+    NoNewPrivileges=yes
+    CapabilityBoundingSet=
+    LockPersonality=yes
+    MemoryDenyWriteExecute=yes
+    PrivateDevices=yes
+    PrivateTmp=yes
+    ProtectHome=yes
+    ProtectKernelTunables=yes
+    ProtectSystem=strict
+    RestrictAddressFamilies=AF_INET
+    RestrictNamespaces=yes
+    RestrictRealtime=yes
+    RestrictSUIDSGID=yes
+    SystemCallArchitectures=native
+    LimitCORE=0
+    # Nothing goes into a file, its own /tmp included.
+    LimitFSIZE=0
+    MemoryMax=256M
+    MemorySwapMax=0
+    TasksMax=16
+    # The program itself stops after 20 seconds, unless a page keeps it from that.
+    RuntimeMaxSec=25
+    KillSignal=SIGKILL
+)
+
+answer=$(systemd-run --quiet --collect --wait --pipe --service-type=exec "${sandbox[@]/#/--property=}" \
+    /usr/bin/python3 -I "$lib/page_read.py") || answer=
+[[ -n "$answer" ]] || answer='{"error": "the reader was stopped before it had read the page"}'
+printf '%s\n' "$answer"

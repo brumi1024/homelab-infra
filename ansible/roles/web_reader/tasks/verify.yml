@@ -1,0 +1,103 @@
+---
+- name: Start with a clean reader failure list
+  ansible.builtin.set_fact:
+    web_reader_failures: []
+  tags: web_reader
+
+- name: List what listens beyond the loopback interface
+  ansible.builtin.command: ss -H -t -u -l -n
+  register: web_reader_listeners
+  changed_when: false
+  check_mode: false
+  tags: web_reader
+
+- name: Record listeners the network could reach
+  vars:
+    web_reader_open_listeners: >-
+      {{ web_reader_listeners.stdout_lines | map('split') | map(attribute=4) | reject('match', '127[.]|\[::1\]') | list }}
+  ansible.builtin.set_fact:
+    web_reader_failures: "{{ web_reader_failures + [inventory_hostname ~ ' listens on ' ~ (web_reader_open_listeners | join(', ')) ~ '.'] }}"
+  when: web_reader_open_listeners | length > 0
+  tags: web_reader
+
+- name: Run the check that comes before every page
+  ansible.builtin.command: /usr/local/lib/web-reader/check-isolation
+  register: web_reader_isolation
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: web_reader
+
+- name: Record a container that is not closed off
+  ansible.builtin.set_fact:
+    web_reader_failures: >-
+      {{ web_reader_failures + [inventory_hostname ~ ' ' ~ (web_reader_isolation.stderr | default(web_reader_isolation.msg, true) | trim)] }}
+  when: web_reader_isolation.rc != 0
+  tags: web_reader
+
+- name: Read a page on the internet
+  ansible.builtin.command:
+    cmd: /usr/local/bin/page-read
+    stdin: "{{ web_reader_test_page }}"
+  register: web_reader_page
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: web_reader
+
+- name: Record a reader that reads nothing
+  vars:
+    web_reader_answer: "{{ web_reader_page.stdout | default('', true) | from_json if web_reader_page.stdout | default('') is match('[{]') else {} }}"
+  ansible.builtin.set_fact:
+    web_reader_failures: >-
+      {{
+        web_reader_failures
+        + [inventory_hostname ~ ' cannot read ' ~ web_reader_test_page ~ ': '
+           ~ (web_reader_answer.error | default(web_reader_page.stderr, true) | default('no answer', true) | trim)]
+      }}
+  when: web_reader_answer.status | default(0) != 200
+  tags: web_reader
+
+# Without the sandbox and its check, so that each refusal is the program's own.
+- name: Try to read addresses that are not public
+  ansible.builtin.command:
+    argv: [runuser, -u, web-reader, --, /usr/bin/python3, -I, /usr/local/lib/web-reader/page_read.py]
+    stdin: "{{ item }}"
+  loop: "{{ web_reader_never_read + web_reader_must_not_read }}"
+  register: web_reader_refusals
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: web_reader
+
+- name: Record addresses that it does not refuse
+  ansible.builtin.set_fact:
+    web_reader_failures: "{{ web_reader_failures + [inventory_hostname ~ ' does not refuse ' ~ item.item ~ '.'] }}"
+  loop: "{{ web_reader_refusals.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stdout | default('', true) is not match('[{]"error"')
+  tags: web_reader
+
+- name: List failed units
+  ansible.builtin.command: systemctl list-units --failed --plain --no-legend  # noqa: command-instead-of-module
+  register: web_reader_failed_units
+  changed_when: false
+  check_mode: false
+  tags: web_reader
+
+- name: Record failed units
+  ansible.builtin.set_fact:
+    web_reader_failures: >-
+      {{
+        web_reader_failures
+        + [inventory_hostname ~ ' has failed units: ' ~ (web_reader_failed_units.stdout_lines | map('split') | map('first') | join(', '))]
+      }}
+  when: web_reader_failed_units.stdout_lines | length > 0
+  tags: web_reader
+
+- name: Require every reader check to have passed
+  ansible.builtin.assert:
+    that: web_reader_failures | length == 0
+    fail_msg: "{{ web_reader_failures }}"
+  tags: web_reader

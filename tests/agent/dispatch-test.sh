@@ -62,7 +62,7 @@ git branch --show-current > "$tmp_dir/branch" 2>/dev/null || true
 prompt=\$(cat)
 printf '%s' "\$prompt" > "$tmp_dir/prompt"
 [[ "\$prompt" == *"check the estate"* || "\$prompt" == *"Alert from"* ]]
-init='{"type":"system","subtype":"init","apiKeySource":"none","mcp_servers":[{"name":"house-data","status":"connected"},{"name":"ops-read","status":"connected"}]}'
+init='{"type":"system","subtype":"init","apiKeySource":"none","mcp_servers":[{"name":"house-data","status":"connected"},{"name":"ops-read","status":"connected"},{"name":"web-read","status":"connected"}]}'
 ok='{"status":"ok","summary":"All hosts match.","artifacts":[{"kind":"report","ref":"make verify"}],"approval":null,"followups":[]}'
 case "\$scenario" in
     valid)
@@ -690,7 +690,7 @@ expect 'read MCP profile' "$(cat "$repo_root/scripts/agent/mcp/read.json")" '.mc
 expect 'house MCP profile' "$(cat "$repo_root/scripts/agent/mcp/house.json")" '.mcpServers | keys == ["house-data"]
     and (.["house-data"] | .command == "/usr/local/lib/house-data/bin/python" and .args[0] == "-I" and (has("env") | not))'
 
-# Questions to the web: no repository and no files, and pages from a fixed list of sites alone.
+# Questions to the web: no repository and no files, and without a reader pages from a fixed list of sites alone.
 for words in 'web read' 'web change' 'web analyze' 'web diagnose' 'web apply' 'homelab-infra research' 'agentic-notes research' 'house research'; do
     # shellcheck disable=SC2086  # two words
     out=$(dispatch 'check the estate' $words) && fail "$words accepted"
@@ -699,7 +699,7 @@ done
 echo research > "$scenario_file"
 rm -f "$state/limits/read.log"
 printf 'OP_SERVICE_ACCOUNT_TOKEN="op-test"\n' > "$env_file"
-printf 'WEB_TEST=op-test\n' > "$repo_env_dir/web.env"
+[[ ! -e "$repo_env_dir/web.env" ]] || fail 'the first research jobs need a machine without a reader'
 research_settings=$repo_root/scripts/agent/research.settings.json
 notes_head=$(git -C "$projects/agentic-notes" rev-parse HEAD)
 git clone --quiet "$tmp_dir/notes-origin.git" "$tmp_dir/pusher" 2>/dev/null
@@ -730,7 +730,6 @@ grep -qF "WebFetch for these sites: $sites. " "$args_file" || fail 'research wor
 [[ $(cut -f2 "$state/limits/research.log") == web && ! -e "$state/limits/read.log" ]] || fail 'research does not count on its own'
 pass=$((pass + 1))
 : > "$env_file"
-rm "$repo_env_dir/web.env"
 
 out=$(dispatch '/config language=x check the estate' web research --resume "$research_job")
 expect 'research resume' "$out" '.status == "ok"'
@@ -790,6 +789,59 @@ expect 'research profile' "$(cat "$research_settings")" --slurpfile read "$repo_
     and (["Read", "Grep", "Glob"] - .deny == [])
     and ([$read[0].permissions.deny[] | select((contains("(") or startswith("mcp__") or . == "WebSearch") | not)] - .deny == [])
     and .blockReadsOutsideWorkingDirectories == true'
+
+# With a reader the same job has two tools of web_read.py, and nothing on this machine opens a page.
+reader_settings=$repo_root/scripts/agent/research-reader.settings.json
+echo research > "$scenario_file"
+printf 'OP_SERVICE_ACCOUNT_TOKEN="op-test"\n' > "$env_file"
+printf 'SEARX_URL=http://search.op-test:8888\nREADER_HOST=pve-1\nREADER_VMID=115\n' > "$repo_env_dir/web.env"
+out=$(dispatch 'check the estate' web research)
+expect 'web research with a reader' "$out" '.status == "ok" and .repo == "web" and .mode == "research" and .summary == "Two cards show it." and .artifacts == []'
+research_job=$(jq -r .job_id <<<"$out")
+[[ "$(grep -A1 -x -- --tools "$args_file" | tail -n1)" == '' ]] || fail 'the research worker with a reader has tools of its own'
+has_pair --settings "$reader_settings" || fail 'reader settings not passed'
+has_pair --mcp-config "$repo_root/scripts/agent/mcp/web.json" || fail 'research worker did not get web-read'
+[[ $(grep -cE '\.json$' "$args_file") == 2 ]] || fail 'research worker got another profile as well'
+has_pair --permission-mode dontAsk || fail 'dontAsk not passed to research with a reader'
+has_pair --permission-prompts none || fail 'permission prompts not disabled for research with a reader'
+for flag in --restricted --disable-slash-commands --strict-mcp-config; do
+    grep -qx -- "$flag" "$args_file" || fail "research worker with a reader without $flag"
+done
+! grep -qE -- '^--add-dir$|WebSearch|WebFetch' "$args_file" || fail 'research worker with a reader reads folders or opens pages here'
+grep -q '^Your tools are search, .* and read_page, ' "$args_file" || fail 'research worker does not know the tools of the reader'
+! grep -qE '^ANTHROPIC_|op-test|^SEARX_|^READER_' "$env_capture" || fail 'the configuration of the reader or a credential reached the research worker'
+[[ "$(cat "$tmp_dir/cwd")" == "$state/research" ]] || fail 'research worker with a reader not in its own folder'
+pass=$((pass + 1))
+: > "$env_file"
+out=$(dispatch 'check the estate' web research --resume "$research_job")
+expect 'research resume with a reader' "$out" '.status == "ok"'
+has_pair --resume sess-8 || fail 'research session with a reader not resumed'
+
+echo unconnected > "$scenario_file"
+out=$(dispatch 'check the estate' web research) && fail 'an answer without web-read accepted'
+expect 'research without its server' "$out" '.stop_reason == "setup" and (.summary | contains("web-read"))'
+echo research > "$scenario_file"
+for line in 'READER_HOST=-oProxyCommand=id' 'READER_VMID=115 -- id' 'SEARX_URL=file:///etc/passwd'; do
+    printf 'SEARX_URL=http://search:8888\nREADER_HOST=pve-1\nREADER_VMID=115\n%s\n' "$line" > "$repo_env_dir/web.env"
+    : > "$args_file"
+    out=$(dispatch 'check the estate' web research) && fail "$line accepted"
+    expect "$line" "$out" '.stop_reason == "setup" and (.summary | startswith("self-test: web-read: "))'
+    [[ ! -s "$args_file" ]] || fail 'a broken reader falls back to pages opened here'
+done
+rm -f "$repo_env_dir/web.env" "$state/limits/research.log"
+echo unconnected > "$scenario_file"
+out=$(dispatch 'check the estate' web research)
+expect 'research without a reader needs no server' "$out" '.status == "ok"'
+rm -f "$state/limits/research.log"
+echo valid > "$scenario_file"
+
+# shellcheck disable=SC2016  # $old is a jq variable
+expect 'reader profile' "$(cat "$reader_settings")" --slurpfile old "$research_settings" '.permissions
+    | .allow == ["mcp__web-read__search", "mcp__web-read__read_page"]
+    and (["WebFetch", "WebSearch"] - .deny == []) and ($old[0].permissions.deny - .deny == [])
+    and .blockReadsOutsideWorkingDirectories == true'
+expect 'web MCP profile' "$(cat "$repo_root/scripts/agent/mcp/web.json")" '.mcpServers | keys == ["web-read"]
+    and (.["web-read"] | .command == "/usr/bin/python3" and .args[0] == "-I" and (has("env") | not))'
 
 mkdir -p "$projects/komodo-app-stacks/.git"
 alert() {

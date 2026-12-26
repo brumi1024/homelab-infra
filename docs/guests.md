@@ -87,7 +87,7 @@ Proxmox storage shrink is outside this role, so confirm the value is larger than
 ## Close a guest off
 
 `isolated_guest` puts a container that runs code nobody has read behind the Proxmox firewall: it reaches the internet and its resolvers, and nothing at home.
-The [builder](builder.md) needs it, and so does a self-hosted [CI runner](forgejo-runner.md), which runs every pull request before anybody has read it.
+The [builder](builder.md) needs it, and so do the [web reader](web-reader.md), which opens pages that anybody can write, and a self-hosted [CI runner](forgejo-runner.md), which runs every pull request before anybody has read it.
 
 Three things have to be true first.
 
