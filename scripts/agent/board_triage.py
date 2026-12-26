@@ -27,7 +27,11 @@ from ask_claude import CARD, REPO, Allowance, Failed, api_key, ask, clean, harml
 AUTHOR = "board-triage"
 MODEL = "claude-haiku-5-5"
 CARDS_A_RUN = 3
+# With those that fail and get no turn.
+TRIES_A_RUN = 6
 CALLS_A_DAY = 20
+# Thinking counts too.
+MAX_TOKENS = 4000
 MAX_NOTED = 5000
 # What board-dispatch and the weekly Renovate digest put on their cards.
 CAPTURED = "Captured from the phone."
@@ -79,7 +83,11 @@ class Board:
         return sorted(cards, key=lambda card: card.get("created_at") or 0)
 
     def authors(self, card: str) -> set[str]:
-        return {comment["author"] for comment in json.loads(self.run("show", card, "--json"))["comments"]}
+        shown = self.run("show", card, "--json")
+        try:
+            return {comment["author"] for comment in json.loads(shown)["comments"]}
+        except (ValueError, KeyError, TypeError) as error:
+            raise Failed(f"kanban show: {type(error).__name__}") from None
 
     def comment(self, card: str, text: str) -> None:
         # Its fixed first line keeps the text from being read as an option.
@@ -96,6 +104,29 @@ class Noted:
     def add(self, card: str) -> None:
         self.cards = [*self.cards, card][-MAX_NOTED:]
         write(self.file, json.dumps(self.cards) + "\n")
+
+
+class Tried:
+    """The cards whose last try did not end, the longest ago first. They come after all others, so that they block none."""
+
+    def __init__(self, file: Path):
+        self.file = file
+        self.cards: list[str] = json.loads(file.read_text()) if file.exists() else []
+
+    def order(self, cards: list[dict]) -> list[dict]:
+        places = {card: place for place, card in enumerate(self.cards)}
+        return sorted(cards, key=lambda card: places.get(card["id"], -1))
+
+    def keep(self, cards: list[str]) -> None:
+        self.cards = cards[-MAX_NOTED:]
+        write(self.file, json.dumps(self.cards) + "\n")
+
+    def start(self, card: str) -> None:
+        """Before the try, because a run that is killed notes nothing any more."""
+        self.keep([*(one for one in self.cards if one != card), card])
+
+    def done(self, card: str) -> None:
+        self.keep([one for one in self.cards if one != card])
 
 
 def wanted(card: dict) -> bool:
@@ -200,7 +231,7 @@ def serve(board: Board, noted: Noted, calls: Allowance, card: dict, keys: Path, 
         print(f"board-triage: {calls.limit} calls today, the rest waits until tomorrow")
         return False
     noted.add(name)
-    text = harmless(ask(key, MODEL, SYSTEM, {"card": {"title": title, "body": body}, "notes": notes}, 1500), MAX_COMMENT - len(FIRST_LINE) - 2)
+    text = harmless(ask(key, MODEL, SYSTEM, {"card": {"title": title, "body": body}, "notes": notes}, MAX_TOKENS), MAX_COMMENT - len(FIRST_LINE) - 2)
     if text and not text.upper().startswith(NOTHING) and not REPO.search(text):
         board.comment(name, text)
     return True
@@ -213,14 +244,22 @@ def main() -> int:
     mirror = Path(environment("BOARD_TRIAGE_NOTES", f"/srv/agent-hub/mirrors/{COLLECTION}"))
     failed = False
     try:
-        noted, calls = Noted(state / "cards.json"), Allowance(state / "calls.json", CALLS_A_DAY)
-        for card in [card for card in board.triage() if wanted(card) and card["id"] not in noted.cards][:CARDS_A_RUN]:
+        noted, tried, calls = Noted(state / "cards.json"), Tried(state / "tried.json"), Allowance(state / "calls.json", CALLS_A_DAY)
+        turns = 0
+        for card in tried.order([card for card in board.triage() if wanted(card) and card["id"] not in noted.cards])[:TRIES_A_RUN]:
+            tried.start(card["id"])
             try:
-                if not serve(board, noted, calls, card, Path.home() / ".hermes/.env", mirror):
+                more = serve(board, noted, calls, card, Path.home() / ".hermes/.env", mirror)
+                tried.done(card["id"])
+                if not more:
                     break
             except Failed as error:
                 print(f"board-triage: {card['id']}: {error}", file=sys.stderr)
                 failed = True
+            # A card that is noted had its turn, and perhaps its question, also when it failed after that.
+            turns += card["id"] in noted.cards
+            if turns == CARDS_A_RUN:
+                break
     except (Failed, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"board-triage: {error if isinstance(error, Failed) else type(error).__name__}", file=sys.stderr)
         return 1

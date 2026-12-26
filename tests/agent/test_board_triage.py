@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -69,7 +70,8 @@ class BoardTriage(unittest.TestCase):
         self.assertEqual(("test-key", "2026-10-21"), (asked[0]["headers"]["x-api-key"], asked[0]["headers"]["anthropic-version"]))
         self.assertEqual(("claude-haiku-5-5", {"effort": "low"}), (asked[0]["content"]["model"], asked[0]["content"]["output_config"]))
         self.assertNotIn("tools", asked[0]["content"])
-        self.assertLessEqual(asked[0]["content"]["max_tokens"], 2000)
+        # Its thinking counts too.
+        self.assertEqual(4000, asked[0]["content"]["max_tokens"])
         self.assertNotIn("other-secret", json.dumps(self.web.server.asked))
         self.assertEqual({"card": {"title": "The photo backup fails", "body": "It stops at night."},
                           "notes": [{"file": "Incidents/one-offs.md", "text": "The photo backup stopped: the disk was full.\nThe old copies were deleted."}]},
@@ -190,6 +192,51 @@ class BoardTriage(unittest.TestCase):
         with mock.patch.object(ask_claude.time, "strftime", return_value="2999-01-01"):
             self.run_once()
         self.assertEqual(23, len(self.comments()))
+
+    def test_cards_that_fail_block_no_other(self):
+        bad = [fake.card(f"t_{number:04x}", created_at=number, comments=broken) for number, broken in enumerate([None, [5], [{}], None, None, None, None])]
+        self.cards(*bad, *(fake.card(f"t_{number:04x}", created_at=number) for number in range(16, 20)))
+        self.assertEqual(1, self.run_once())
+        shown = [words for words in self.load()["calls"] if words[1] == "show"]
+        self.assertEqual(bt.TRIES_A_RUN, len(shown))
+        self.assertEqual([1, 1, 1], [self.run_once() for _ in range(3)])
+        # Each of the others has its comment, and those that fail are still tried.
+        done = {card["id"] for card in self.load()["cards"][len(bad):] if card["comments"]}
+        self.assertEqual({"t_0010", "t_0011", "t_0012", "t_0013"}, done)
+        self.assertEqual(4, len(self.web.asked("/messages")))
+
+    def test_a_run_that_is_killed_does_not_start_with_the_same_card(self):
+        self.cards(fake.card("t_0001", created_at=1), fake.card("t_0002", created_at=2))
+        with mock.patch.object(bt, "serve", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_once()
+        with mock.patch.object(bt, "CARDS_A_RUN", 1):
+            self.assertEqual(0, self.run_once())
+        self.assertEqual(["t_0002"], list(self.comments()))
+
+    def test_a_failed_question_uses_up_a_place(self):
+        self.cards(*(fake.card(f"t_{number:04x}") for number in range(9)))
+        self.web.answers["/messages"] = (500, {})
+        self.assertEqual(1, self.run_once())
+        self.assertEqual(3, len(self.web.asked("/messages")))
+
+    def test_two_at_once_count_every_call(self):
+        file = self.root / "state/calls.json"
+        code = "import sys; from pathlib import Path; from ask_claude import Allowance; print(sum(Allowance(Path(sys.argv[1]), 60).take() for _ in range(25)))"
+        runs = [subprocess.Popen([sys.executable, "-c", code, file], cwd=HERE.parents[1] / "scripts/agent", stdout=subprocess.PIPE, text=True) for _ in range(4)]
+        self.assertEqual(60, sum(int(run.communicate(timeout=60)[0]) for run in runs))
+        self.assertEqual(60, json.loads(file.read_text())["calls"])
+
+    def test_a_clock_that_goes_back_gives_no_new_calls(self):
+        (self.root / "state").mkdir()
+        (self.root / "state/calls.json").write_text('{"day": "2999-01-01", "calls": 1}')
+        self.assertEqual(1, self.run_once())
+        self.assertIn("later day", self.said.getvalue())
+        self.assertEqual([], self.web.asked("/messages"))
+
+    def test_an_address_without_a_scheme_is_one(self):
+        for text in ("[x](//host/a)", "![](//host/p.png)", r"[x](/\host/a)", r"[x](\\host\a)", "//host"):
+            self.assertEqual("See now", " ".join(ask_claude.harmless(f"See {text} now", 100).split()), text)
+        self.assertEqual("See Repos/a.md and/or 3/4", ask_claude.harmless("See Repos/a.md and/or 3/4", 100))
 
     def test_a_failed_call_counts_and_is_not_repeated(self):
         for answer in ((500, {}), (200, b"{"), (200, {"content": []}), fake.says("x", "refusal"), fake.says("x", "max_tokens"), fake.says(" "), (307, {})):

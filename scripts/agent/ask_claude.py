@@ -5,6 +5,7 @@ What goes in holds text of other people, and what comes out was written by a mod
 
 from __future__ import annotations
 
+import fcntl
 import http.client
 import json
 import os
@@ -12,6 +13,8 @@ import re
 import time
 import unicodedata
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,7 +25,8 @@ HIDDEN = ("C", "Zl", "Zp")
 CARD = re.compile(r"t_[0-9a-f]{4,32}")
 # The line that board_dispatch.py builds from; the tests compare them.
 REPO = re.compile(r"^\W*Repo\W*:\W*([a-z0-9][a-z0-9-]*)\W*$", re.IGNORECASE | re.MULTILINE)
-ADDRESS = re.compile(r":/|www\.|mailto:", re.IGNORECASE)
+# Two slashes of either kind start an address without a scheme.
+ADDRESS = re.compile(r":/|[/\\]{2}|www\.|mailto:", re.IGNORECASE)
 
 
 class Failed(Exception):
@@ -66,6 +70,15 @@ def write(file: Path, text: str) -> None:
     new.replace(file)
 
 
+@contextmanager
+def locked(file: Path) -> Iterator[None]:
+    """Alone with this file, among all processes that ask for it here."""
+    file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(os.open(file.with_suffix(".lock"), os.O_WRONLY | os.O_CREAT, 0o600), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 @dataclass(frozen=True)
 class Allowance:
     """Calls a local day, counted before each one, so that a failed call counts and a crash repeats none."""
@@ -74,18 +87,21 @@ class Allowance:
     limit: int
 
     def used(self) -> int:
-        """A file that cannot be read raises, because a count from zero would be no limit."""
+        """A file that cannot be read raises, because a count from zero would be no limit, and so does a clock that went back."""
         if not self.file.exists():
             return 0
-        count = json.loads(self.file.read_text())
-        return int(count["calls"]) if count["day"] == time.strftime("%Y-%m-%d") else 0
+        count, today = json.loads(self.file.read_text()), time.strftime("%Y-%m-%d")
+        if count["day"] > today:
+            raise Failed("the calls are counted for a later day than today")
+        return int(count["calls"]) if count["day"] == today else 0
 
     def take(self) -> bool:
-        used = self.used()
-        if used >= self.limit:
-            return False
-        write(self.file, json.dumps({"day": time.strftime("%Y-%m-%d"), "calls": used + 1}) + "\n")
-        return True
+        with locked(self.file):
+            used = self.used()
+            if used >= self.limit:
+                return False
+            write(self.file, json.dumps({"day": time.strftime("%Y-%m-%d"), "calls": used + 1}) + "\n")
+            return True
 
 
 def api_key(file: Path) -> str:

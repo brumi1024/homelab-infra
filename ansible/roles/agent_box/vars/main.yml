@@ -132,6 +132,7 @@ agent_box_brain_files:
   - {src: qmd/package-lock.json, dest: .local/share/qmd/package-lock.json}
   - {src: board-dispatch.service.j2, dest: .config/systemd/user/board-dispatch.service}
   - {src: board-dispatch.timer, dest: .config/systemd/user/board-dispatch.timer}
+  - {src: knowledge.slice, dest: .config/systemd/user/knowledge.slice}
   - {src: qmd.service.j2, dest: .config/systemd/user/qmd.service}
   - {src: qmd-index.path, dest: .config/systemd/user/qmd-index.path}
   - {src: qmd-index.service.j2, dest: .config/systemd/user/qmd-index.service}
@@ -158,11 +159,11 @@ agent_box_enrichment_files:
 agent_box_briefing_files:
   brain:
     - {src: briefing.service, dest: .config/systemd/user/briefing.service}
-    - {src: briefing.timer, dest: .config/systemd/user/briefing.timer}
+    - {src: briefing.timer.j2, dest: .config/systemd/user/briefing.timer}
   ops:
     - {src: briefing-push, dest: .local/bin/briefing-push, mode: "0755"}
     - {src: briefing-push.service, dest: .config/systemd/user/briefing-push.service}
-    - {src: briefing-push.timer, dest: .config/systemd/user/briefing-push.timer}
+    - {src: briefing-push.timer.j2, dest: .config/systemd/user/briefing-push.timer}
 
 agent_box_plugin_files:
   - {src: ../hermes/brain-guard/plugin.yaml, dest: .hermes/plugins/brain-guard/plugin.yaml}
@@ -239,7 +240,7 @@ agent_box_sudo_rules:
     brain: ['(agent) NOPASSWD: /usr/local/bin/agent-dispatch']
 
 agent_box_packages:
-  brain: [jq, nftables, openssh-client, openssh-server, python3, python3-venv, sudo]
+  brain: [jq, nftables, openssh-client, openssh-server, python3, python3-packaging, python3-venv, sudo]
   ops:
     - ca-certificates
     - curl

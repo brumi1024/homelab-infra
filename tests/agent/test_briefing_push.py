@@ -73,6 +73,21 @@ class BriefingPush(unittest.TestCase):
         self.run_once(self.good, again=True)
         self.assertEqual(1, len(self.server.pushed))
 
+    def test_a_clock_that_goes_back_gives_no_second_push(self):
+        (self.root / "state").mkdir()
+        (self.root / "state/day").write_text("2999-01-01\n")
+        done = self.run_once(self.good, again=True)
+        self.assert_silent(done, 1)
+        self.assertIn("later day", done.stderr)
+
+    def test_two_at_once_push_once(self):
+        (self.root / "answer").write_text(json.dumps(self.good))
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "BRIEFING_COMMAND": f"sh -c 'sleep 1; cat {self.root}/answer'",
+               "BRIEFING_PUSH_STATE": str(self.root / "state"), "AGENT_DISPATCH_NTFY_FILE": str(self.root / "ntfy.env")}
+        runs = [subprocess.Popen([sys.executable, SCRIPT], env=env) for _ in range(3)]
+        self.assertEqual([0, 0, 0], [run.wait(timeout=60) for run in runs])
+        self.assertEqual(1, len(self.server.pushed))
+
     def test_nothing_to_say_is_silence(self):
         self.assert_silent(self.run_once({}), 0)
         # A later run of the day may still find something.
@@ -94,7 +109,7 @@ class BriefingPush(unittest.TestCase):
                 self.assert_silent(self.run_once(content), 1)
 
     def test_no_address_of_the_text_gets_out(self):
-        bad = ["https://evil.example/x", "HTTP://EVIL", "(evil.example)", "www.evil", "me@evil", "[a](//evil.example)", "192.0.2.7:80", "2001:db8::1", "tel.evil", "evil\u3002example",
+        bad = ["https://evil.example/x", "HTTP://EVIL", "(evil.example)", "www.evil", "me@evil", "[a](//evil.example)", "[a](//evil/x)", "![](//evil/p.png)", r"\\evil", "192.0.2.7:80", "2001:db8::1", "tel.evil", "evil\u3002example",
                "ht\u200btps://evil.example", "javascript:/evil", "mailto:evil", "\u202eelpmaxe.live"]
         done = self.run_once(self.good | {"text": f"Before {' '.join(bad)} after 2.5 days.\n{bad[0]}\nThe end.\x1b[1m\x00", "cards": []})
         self.assertEqual(0, done.returncode, done.stderr)

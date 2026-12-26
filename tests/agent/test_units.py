@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.parse
+import venv
 from pathlib import Path
 
 import jinja2
@@ -26,6 +28,7 @@ PLUGIN = ROOT / "scripts/agent/hermes"
 SKILLS = "notes/config/skills"
 FLAGS = {f"agent_box_{name}": True for name in (
     "board", "search_model", "merge_deploy", "infra_preview", "enrichment", "briefing", "hermes_plugin", "hindsight")}
+ZONE = "Europe/London"
 BRIEFS = [{"source": "notes/brief.md", "target": ".hermes.md"}]
 FILES = {
     "brain": [file for name in ("brain", "brief", "skill", "board", "enrichment", "plugin", "hindsight") for file in VARS[f"agent_box_{name}_files"]]
@@ -51,8 +54,17 @@ verb, unit = words[0], (words[1:] or [""])[0]
 enabled, active = world / f"enabled-{unit}", world / f"active-{unit}"
 known = (world / "home/.config/systemd/user" / unit).is_file()
 if verb == "show":
+    if "Transient" in words:
+        print("yes" if unit.startswith("run-") else "no")
+        sys.exit()
     print(f"LoadState={'loaded' if known else 'not-found'}\\nNeedDaemonReload=no" if "--property" not in words else "NeedDaemonReload=no")
     print(f"ActiveState={'active' if active.exists() else 'inactive'}\\nUnitFileState={'enabled' if enabled.exists() else 'disabled'}")
+elif verb == "list-units":
+    assert words == ["list-units", "--failed", "--plain", "--no-legend"], words
+    if (world / "no-manager").exists():
+        sys.exit("Failed to connect to bus")
+    for unit in sorted(path.name.removeprefix("failed-") for path in world.glob("failed-*")):
+        print(unit, "loaded failed failed Some words")
 elif verb == "is-enabled":
     print("enabled" if enabled.exists() else "disabled")
     sys.exit(not enabled.exists())
@@ -88,7 +100,7 @@ def render(name: str, **variables: object) -> str:
     environment = jinja2.Environment(
         trim_blocks=True, keep_trailing_newline=True, undefined=jinja2.StrictUndefined, comment_start_string="<#", comment_end_string="#>"
     )
-    known = {"inventory_hostname": "ops", "agent_box_remote_control": SERVERS, "agent_box_briefs": BRIEFS, "agent_box_skills": SKILLS, "agent_box_builds": 1, **FLAGS, **variables}
+    known = {"inventory_hostname": "ops", "agent_box_remote_control": SERVERS, "agent_box_briefs": BRIEFS, "agent_box_skills": SKILLS, "agent_box_builds": 1, "agent_box_briefing_zone": ZONE, **FLAGS, **variables}
     return environment.from_string((BOX / name).read_text()).render(known)
 
 
@@ -114,6 +126,49 @@ class FilesTest(unittest.TestCase):
             self.assertIn("Environment=CI=true\n", text)
             self.assertNotIn("embed", text)
             self.assertNotIn("CI=", render(name))
+
+    def test_what_searches_and_remembers_shares_one_limit(self):
+        known = units("brain")
+        self.assertEqual({"qmd.service", "qmd-index.service", "hindsight.service"}, {name for name, text in known.items() if "\nSlice=knowledge.slice\n" in text})
+        self.assertIn("\nMemoryMax=3G\n", known["knowledge.slice"])
+        self.assertIn("\nMemoryMax=1280M\n", known["hindsight.service"])
+
+    def test_they_see_no_key_of_the_gate_and_postgres_has_no_socket_for_others(self):
+        known = units("brain")
+        for name in ("qmd.service", "qmd-index.service", "hindsight.service"):
+            self.assertIn("/etc/agent-box", re.search(r"^InaccessiblePaths=(.*)$", known[name], re.MULTILINE)[1].split(), name)
+        [address] = re.findall(r'"HINDSIGHT_API_DATABASE_URL=(\S+)"', known["hindsight.service"])
+        # As Hindsight reads it: an empty value would be dropped, and Postgres takes a blank one for no socket.
+        settings = dict(urllib.parse.parse_qsl(address.partition("?")[2]))
+        self.assertEqual((" ", "127.0.0.1"), (settings["unix_socket_directories"], settings["listen_addresses"]))
+
+    def test_hindsight_repeats_little_and_answers_briefly(self):
+        settings = dict(re.findall(r"(HINDSIGHT_API_\w+)=(\S+)", units("brain")["hindsight.service"]))
+        self.assertEqual("1", settings["HINDSIGHT_API_LLM_MAX_RETRIES"])
+        # It refuses to start with less than the 3000 signs of a piece of text.
+        self.assertTrue(3000 < int(settings["HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS"]) <= 8000)
+
+    def test_the_briefing_is_made_and_fetched_in_the_same_zone(self):
+        for zone in (ZONE, yaml.safe_load((ROOT / "ansible/roles/agent_box/defaults/main.yml").read_text())["agent_box_briefing_zone"]):
+            times = [re.findall(r"^OnCalendar=(.*)$", render(name, agent_box_briefing_zone=zone), re.MULTILINE) for name in ("briefing.timer.j2", "briefing-push.timer.j2")]
+            self.assertEqual([[f"*-*-* 08:00 {zone}"], [f"*-*-* 08:10 {zone}"]], times)
+
+    def test_every_box_that_installs_with_pip_has_what_ansible_needs_for_it(self):
+        def modes(tasks: list[dict], here: frozenset[str]) -> set[str]:
+            """The boxes on which one of these tasks, or of those that they import, uses pip."""
+            found = set()
+            for task in tasks:
+                there = here & set(re.findall(r"agent_box_mode == '(\w+)'", str(task.get("when", ""))) or here)
+                found |= there if "ansible.builtin.pip" in task else set()
+                found |= modes(task.get("block", []), there)
+                if name := task.get("ansible.builtin.import_tasks"):
+                    found |= modes(yaml.safe_load((ROOT / "ansible/roles/agent_box/tasks" / name).read_text()), there)
+            return found
+
+        using = modes([{"ansible.builtin.import_tasks": "main.yml"}], frozenset(FILES))
+        self.assertEqual({"brain", "ops"}, using)
+        for mode in using:
+            self.assertLessEqual({"python3-packaging", "python3-venv"}, set(VARS["agent_box_packages"][mode]), mode)
 
     def test_every_started_unit_is_installed_and_starts_an_installed_service(self):
         for side, started in STARTED.items():
@@ -209,8 +264,8 @@ class RoleTest(unittest.TestCase):
         variables = {
             "world": str(self.world), "parts": parts, "agent_box_mode": side, "agent_box_home": str(self.home), "agent_box_user": {"uid": os.getuid()},
             "agent_box_side": {"user": user}, "agent_box_remote_control": SERVERS if side == "ops" else [], "agent_box_briefs": BRIEFS, "agent_box_skills": SKILLS,
-            **FLAGS, "agent_box_embed_model": self.model, "agent_box_hindsight_model": self.memory, **more,
-            "ansible_python_interpreter": sys.executable,
+            **FLAGS, "agent_box_embed_model": self.model, "agent_box_hindsight_model": self.memory, "agent_box_briefing_zone": ZONE,
+            "ansible_python_interpreter": sys.executable, **more,
         }
         result = subprocess.run(
             [Path(sys.executable).with_name("ansible-playbook"), "-i", "localhost,", "-e", json.dumps(variables), *options,
@@ -252,8 +307,10 @@ class RoleTest(unittest.TestCase):
         for name in ("remote-control.service.j2", "mirror-sync.timer", "mirror-check.service"):
             self.append(self.world / "scripts/agent/box" / name)
         (self.world / "enabled-mirror-check.timer").unlink()
+        (self.world / "failed-mirror-sync.service").touch()
         _, told, output = self.play("ops", parts=("verify_home", "home"))
-        self.assertEqual(3, len(self.failures()), self.failures())
+        self.assertEqual(4, len(self.failures()), self.failures())
+        self.assertIn("failed units", self.failures()[-1])
         self.assertEqual(["enable mirror-check.timer", "restart mirror-sync.timer"], sorted(told))
         self.assertIn("systemctl --user restart rc-infra", output)
 
@@ -295,6 +352,53 @@ class RoleTest(unittest.TestCase):
         index.write_text("collections: {}\n" + own.replace("/nowhere/rerank", "/nowhere/rerank-large"))
         self.assertEqual(["restart qmd.service"], self.play("brain")[1])
         self.assertEqual("collections: {}\n", index.read_text())
+
+    def test_a_first_dry_run_has_no_packaging_yet(self):
+        venv.create(self.world / "bare")
+        changed, told, output = self.play("brain", "--check", agent_box_search_model=False, ansible_python_interpreter=str(self.world / "bare/bin/python"))
+        self.assertGreater(changed, 1)
+        self.assertEqual([], told, output)
+
+    def test_a_failed_unit_of_the_user_is_told(self):
+        def told(*failed: str) -> list[str]:
+            for unit in failed:
+                (self.world / f"failed-{unit}").touch()
+            self.play("ops", parts=("verify_user_units",))
+            return self.failures()
+
+        self.assertEqual([], told())
+        # A single job, and the report that fails with this very check.
+        self.assertEqual([], told("run-1.service", "homelab-maint.service"))
+        [one] = told("qmd-index.service", "hermes-gateway.service")
+        self.assertTrue(one.endswith(": hermes-gateway.service, qmd-index.service"), one)
+        (self.world / "no-manager").touch()
+        self.assertIn("does not answer", told()[0])
+
+    def test_a_plugin_that_hermes_does_not_use_is_told(self):
+        file = self.home / ".hermes/config.yaml"
+        file.parent.mkdir(parents=True)
+        on = "secret: test-secret\nplugins:\n  enabled: [other, brain-guard]\n"
+        for text, wanted in (
+            (on + "delegation: {backend: notes-readers}\n", []),
+            (on + "agent: {disabled_toolsets: [delegation]}\ndelegation:\n", []),
+            (on + "delegation: {backend: default}\nagent:\n", ["past brain-guard"]),
+            (on, ["past brain-guard"]),
+            (on + "  disabled: [brain-guard]\ndelegation: {backend: notes-readers}\n", ["does not turn it on"]),
+            ("secret: test-secret\nplugins:\ndelegation: {backend: notes-readers}\n", ["does not turn it on"]),
+            ("test-secret", ["does not turn it on", "past brain-guard"]),
+            ("secret: test-secret\nother: {test-secret", ["does not turn it on", "past brain-guard"]),
+            (None, ["does not turn it on", "past brain-guard"]),
+        ):
+            with self.subTest(text=text):
+                file.unlink(missing_ok=True)
+                if text is not None:
+                    file.write_text(text)
+                output = self.play("brain", "-vvv", parts=("verify_plugin",))[2]
+                found = self.failures()
+                self.assertEqual(len(wanted), len(found), found)
+                for words, one in zip(wanted, found):
+                    self.assertIn(words, one)
+                self.assertNotIn("test-secret", output + str(found))
 
     def test_a_box_without_the_extras_gets_none_of_them(self):
         self.play("brain", **{name: False for name in FLAGS}, agent_box_skills="", agent_box_briefs=[])

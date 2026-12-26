@@ -92,6 +92,7 @@ The settings of a job stay in the files under `~/.config` that its unit names.
 - `agent_box_builds` is how many cards build at the same time; raise it together with `builder_jobs` and [`BUILDER_JOBS`](builder.md).
 - `agent_box_search_model` lets QMD find a note by its meaning (`vec`) beside the search for words (`lex`).
   The role then downloads the embedding model once, checks its hash, and gives the server up to 1 GB and the index up to 1.5 GB of memory.
+  Together with Hindsight they get at most 3 GB, the limit of `knowledge.slice`.
   The first index of all mirrors takes hours at low priority on a small processor, and `lex` answers all the while.
   The larger models that expand a question or rank the answers again stay off: a question must pass `rerank: false`, and `hyde` and a plain `query` return an error.
 - `~/.config/qmd/index.yml` is only written when it is missing, so its collections are edited on the box.
@@ -136,7 +137,8 @@ The plugin `brain-guard` in `scripts/agent/hermes/` provides a route that does:
 
 - Every subagent gets the tools of the MCP server `qmd`, Sonnet and fixed instructions, whatever the model asks for.
 - As a second layer, a hook blocks every other tool in the session of a subagent, except the two that look up the description of a tool.
-- At most three reviews of the skills run in a day, or `BRAIN_GUARD_REVIEWS` in the environment of the gateway; when the count cannot be written, none does.
+  It knows only the sessions that Hermes named to it, so a subagent without a session id has the first layer alone.
+- At most three reviews of the skills run in a day, or `BRAIN_GUARD_REVIEWS` in the environment of the gateway; when the count cannot be written or is of a later day, none does.
 
 ```yaml
 plugins:
@@ -161,6 +163,7 @@ memory:
 `delegation` also has to leave `agent.disabled_toolsets` and join the lists under `platform_toolsets` that should have it.
 Set `delegation.backend` first: while it names a route that no plugin provides, Hermes refuses to delegate, and without the key a subagent has the shell.
 `child_timeout_seconds` counts from the last sign of life, so it does not bound a reader that keeps working.
+`make verify` reads that file without printing it, and fails while the plugin is not on or `delegate_task` could go past it.
 To turn the readers off, put `delegation` back into `agent.disabled_toolsets`; to turn the reviews off, set `auxiliary.background_review.enabled: false`.
 
 ### Memory with Hindsight
@@ -168,14 +171,15 @@ To turn the readers off, put `delegation` back into `agent.disabled_toolsets`; t
 `hindsight.service` runs [Hindsight](https://github.com/hindsightai/hindsight) with a Postgres of its own and an embedding model on the processor, and asks Haiku to extract what is worth keeping.
 Nothing goes to a cloud service but those questions, and nothing is downloaded while it runs.
 
-- The API listens on `127.0.0.1:8652` and Postgres on `127.0.0.1:8653`.
+- The API listens on `127.0.0.1:8652` and Postgres on `127.0.0.1:8653`, and neither on a Unix socket.
   Postgres has a login that everybody knows, so the firewall rule for `agent_box_hermes_ports` is what keeps other users out.
 - The packages come from `scripts/agent/box/hindsight/requirements.txt`, all pinned with hashes, into `~/.local/share/hindsight/venv`, 1.2 GB; its first line says how to renew it.
-- It needs about 1 GB of memory and gets at most 1.5 GB, and it sees neither `~/.hermes` nor `board.env`.
-- It has no daily limit of its own: each turn of the chat that is remembered costs a question, two at a time at most.
+- It needs about 1 GB of memory and gets at most 1.25 GB, and it sees neither `~/.hermes` nor `board.env` nor the key of the gate.
+- It has no daily limit of its own: each turn of the chat that is remembered costs a question of at most 8000 tokens in the answer, two at a time at most, and more of them when one fails.
 - The memories are in `~/.pg0`.
 
-1. As `hermes`, write `HINDSIGHT_API_LLM_API_KEY=<key>` into `~/.config/hindsight.env` with mode 0600, and nothing else.
+1. Make a key in a workspace of its own in the Claude Console, with a small monthly spend limit: Hindsight has no limit of its own, so this one is the only bound.
+   As `hermes`, write `HINDSIGHT_API_LLM_API_KEY=<key>` into `~/.config/hindsight.env` with mode 0600, and nothing else.
 2. Set `agent_box_hindsight: true` and apply the role.
 3. Install the Hindsight plugin of Hermes, let it talk to `http://127.0.0.1:8652` in its mode `local_external`, and set `memory.provider: hindsight`.
 
@@ -219,6 +223,7 @@ Root's way in does not depend on `hermes` or its rules: use `pct exec <vmid> -- 
    ```
 
 7. Run `make verify TAGS=agent_box`.
+   It fails for a failed unit of the system or of the box's user, except single jobs and `homelab-maint`, which report for themselves.
    It sends a harmless request through both gates, tries `agent_box_canaries` as `hermes`, lists the `sudo` rules of the users, and looks for credentials on the brain.
    It fails for as long as a user `agent` or its home is there.
 

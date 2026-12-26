@@ -49,3 +49,6 @@
   loop_control:
     label: "{{ item.item }}"
   when: item.stdout_lines | sort != ['ActiveState=active', 'NeedDaemonReload=no', 'UnitFileState=enabled']
+
+- name: Look for failed units of the user
+  ansible.builtin.import_tasks: verify_user_units.yml

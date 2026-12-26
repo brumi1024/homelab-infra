@@ -5,6 +5,7 @@ A model on a box that reads the outside world wrote the text, so it goes out as 
 the links are built here, from the board's own address and checked card ids.
 """
 
+import fcntl
 import http.client
 import json
 import os
@@ -27,7 +28,7 @@ MAX_CARDS = 8
 MAX_BYTES = 4000
 CARD = re.compile(r"t_[0-9a-f]{4,32}")
 # A scheme, a mail address, an IP address, and a name with a dot that a phone would make a link of.
-ADDRESS = re.compile(r":/|www\.|mailto:|@|(?:\d{1,3}\.){3}\d|(?:[0-9a-f]{0,4}:){2,}[0-9a-f]|[^\W_][.\u3002\uff0e\uff61][^\W\d_]{2}", re.IGNORECASE)
+ADDRESS = re.compile(r":/|[/\\]{2}|www\.|mailto:|@|(?:\d{1,3}\.){3}\d|(?:[0-9a-f]{0,4}:){2,}[0-9a-f]|[^\W_][.\u3002\uff0e\uff61][^\W\d_]{2}", re.IGNORECASE)
 
 
 class Refused(ValueError):
@@ -78,10 +79,18 @@ def main() -> int:
     home, now = Path.home(), time.time()
     told = Path(os.environ.get("BRIEFING_PUSH_STATE", home / ".local/state/briefing-push")) / "day"
     today = time.strftime("%Y-%m-%d", time.localtime(now))
-    if told.exists() and told.read_text().strip() == today:
-        return 0
-    step = "it was not fetched"
+    step = "the day of the last push cannot be read"
     try:
+        told.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Until this process ends, so that a second one finds the day that this one writes.
+        lock = told.with_suffix(".lock").open("w")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        last = told.read_text().strip() if told.exists() else ""
+        if last == today:
+            return 0
+        step = "it was not fetched"
+        if last > today:
+            raise Refused("the last push has a later day than today")
         briefing = fetch(shlex.split(os.environ.get("BRIEFING_COMMAND") or COMMAND))
         if briefing == {}:
             return 0
@@ -89,7 +98,6 @@ def main() -> int:
         text, cards = checked(briefing, now)
         step = "the phone was not told"
         # Before the push, because twice is worse than not at all.
-        told.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         told.write_text(today + "\n")
         push(text, cards, Path(os.environ.get("AGENT_DISPATCH_NTFY_FILE", home / ".config/agent-hub/ntfy.env")))
     except (OSError, subprocess.SubprocessError, http.client.HTTPException, ValueError, KeyError, TypeError, RecursionError) as error:

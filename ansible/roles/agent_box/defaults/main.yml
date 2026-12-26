@@ -35,7 +35,7 @@ agent_box_skills: ""
 # names it, see docs/agent-boxes.md.
 agent_box_hermes_plugin: false
 
-# Brain: keep Hindsight, the memory of Hermes, on this box, with 1.5 GB of memory
+# Brain: keep Hindsight, the memory of Hermes, on this box, with 1.25 GB of memory
 # at most. It needs ~/.config/hindsight.env, see docs/agent-boxes.md.
 agent_box_hindsight: false
 
@@ -50,6 +50,8 @@ agent_box_enrichment: false
 # Both: on a morning when something waits, make a briefing on the brain at 08:00
 # and push it to the phone from the ops box at 08:10. See docs/board.md.
 agent_box_briefing: false
+# Both: the time zone of these two times, such as Europe/London. Set it once for the group.
+agent_box_briefing_zone: UTC
 
 # Brain: let QMD find a note by its meaning too, with a model of 330 MB that runs
 # on the processor. The first index of all mirrors takes hours at low priority.

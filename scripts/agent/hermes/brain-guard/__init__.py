@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import threading
@@ -91,7 +92,7 @@ class Children:
 
 
 class Reviews:
-    """Skill reviews a local day, counted before each one. Without a count that can be written there is none."""
+    """Skill reviews a local day, counted before each one. Without a count that can be written, or with one of a later day, there is none."""
 
     def __init__(self, file: Path, limit: int):
         self.file = file
@@ -101,12 +102,14 @@ class Reviews:
     def check(self, **_: object) -> dict[str, str] | None:
         # Hermes takes an error here for a yes.
         try:
-            with self.lock:
+            self.file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with self.lock, self.file.with_suffix(".lock").open("w") as others:
+                # The chat in a terminal is a process of its own.
+                fcntl.flock(others, fcntl.LOCK_EX)
                 today = time.strftime("%Y-%m-%d")
                 count = json.loads(self.file.read_text()) if self.file.exists() else {"day": today, "reviews": 0}
                 done = int(count["reviews"]) if count["day"] == today else 0
-                if done < self.limit:
-                    self.file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                if done < self.limit and count["day"] <= today:
                     new = self.file.with_suffix(".new")
                     new.write_text(json.dumps({"day": today, "reviews": done + 1}) + "\n")
                     new.replace(self.file)

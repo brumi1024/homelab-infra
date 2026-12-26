@@ -33,6 +33,9 @@
     virtualenv_command: python3 -m venv
     extra_args: "--require-hashes --only-binary=:all: --no-cache-dir"
   register: agent_box_hindsight_packages
+  # A dry run before the first real one has no python3-packaging yet.
+  changed_when: agent_box_hindsight_packages is changed or agent_box_hindsight_packages is failed
+  failed_when: agent_box_hindsight_packages is failed and not ansible_check_mode
   when: agent_box_hindsight_installed.stat.checksum | default('') != agent_box_hindsight_wanted
 
 - name: Keep what was installed

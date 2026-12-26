@@ -5,8 +5,11 @@ Description=Hindsight, the memory of Hermes, with its own Postgres, loopback onl
 # HINDSIGHT_API_LLM_API_KEY and nothing else.
 EnvironmentFile=%h/.config/hindsight.env
 Environment=HINDSIGHT_API_HOST=127.0.0.1 HINDSIGHT_API_PORT=8652
-Environment="HINDSIGHT_API_DATABASE_URL=pg0://hindsight:8653?listen_addresses=127.0.0.1&shared_buffers=64MB&max_connections=40"
+# The plus is a space, which stands for no Unix socket: by default there is one in /tmp that every user can open.
+Environment="HINDSIGHT_API_DATABASE_URL=pg0://hindsight:8653?listen_addresses=127.0.0.1&unix_socket_directories=+&shared_buffers=64MB&max_connections=40"
 Environment=HINDSIGHT_API_LLM_PROVIDER=anthropic HINDSIGHT_API_LLM_MODEL=claude-haiku-5-5
+# By default it repeats a call three times and lets an answer have 64000 tokens.
+Environment=HINDSIGHT_API_LLM_MAX_RETRIES=1 HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS=8000
 # Each start would cost a call.
 Environment=HINDSIGHT_API_SKIP_LLM_VERIFICATION=true
 Environment=HINDSIGHT_API_EMBEDDINGS_PROVIDER=onnx HINDSIGHT_API_RERANKER_PROVIDER=rrf
@@ -24,13 +27,14 @@ Restart=on-failure
 RestartSec=30
 UMask=0077
 NoNewPrivileges=true
-InaccessiblePaths=%h/.hermes -%h/.config/board.env
+InaccessiblePaths=%h/.hermes -%h/.config/board.env /etc/agent-box
 LockPersonality=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictRealtime=true
 RestrictSUIDSGID=true
 SystemCallArchitectures=native
-MemoryMax=1536M
+Slice=knowledge.slice
+MemoryMax=1280M
 MemorySwapMax=0
 TasksMax=256
 

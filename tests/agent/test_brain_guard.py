@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import types
@@ -110,6 +111,24 @@ class BrainGuard(unittest.TestCase):
         self.assertEqual([False], self.reviews(1))
         with mock.patch.object(self.plugin.time, "strftime", return_value="2999-01-01"):
             self.assertEqual([True, True, True, False], self.reviews(4))
+
+    def test_a_clock_that_goes_back_gives_no_new_reviews(self):
+        with mock.patch.object(self.plugin.time, "strftime", return_value="2999-01-01"):
+            self.assertEqual([True], self.reviews(1))
+        self.assertEqual([False], self.reviews(1))
+
+    def test_processes_side_by_side_count_every_review(self):
+        file = self.home / "count/reviews.json"
+        stub = self.home / "stub/agent"
+        stub.mkdir(parents=True)
+        (stub / "__init__.py").touch()
+        (stub / "delegation_provider.py").write_text("class DelegationProvider: pass\n")
+        code = ("import importlib.util, sys; from pathlib import Path\n"
+                "spec = importlib.util.spec_from_file_location('guard', sys.argv[1]); guard = importlib.util.module_from_spec(spec); spec.loader.exec_module(guard)\n"
+                "reviews = guard.Reviews(Path(sys.argv[2]), 60)\nprint(sum(reviews.check() is None for _ in range(25)))")
+        runs = [subprocess.Popen([sys.executable, "-B", "-c", code, PLUGIN / "__init__.py", file], env={"PYTHONPATH": str(stub.parent)}, stdout=subprocess.PIPE, text=True)
+                for _ in range(4)]
+        self.assertEqual(60, sum(int(run.communicate(timeout=60)[0]) for run in runs))
 
     def test_another_limit(self):
         for value, wanted in (("1", 1), ("0", 0), ("x", 0), ("-4", 0), ("", 3)):

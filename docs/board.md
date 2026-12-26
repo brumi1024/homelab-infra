@@ -186,6 +186,7 @@ With `agent_box_enrichment`, `board-triage` on the brain looks at Triage every t
 - It searches the notes in QMD itself, by the names, the errors and the title on the card, leaves out `Reports/` and `Archive/`, and takes the few lines around the words out of at most five notes.
 - It then asks Haiku once, without any tool, with the key in `~/.hermes/.env`; when the search finds nothing, it asks nobody.
 - A card has its turn once, at most three in a run and twenty in a day, and both are written down before the question, so a failed one is not repeated.
+  A card that fails before that is tried again after all others, and a run looks at six cards at most.
 - Captured ideas and the weekly Renovate card are left out.
 - The card and the notes are data to the model, and its answer is data to the board: at most 1200 characters, without an address and without a `Repo:` line, below a first line that says who wrote it.
 - The script only lists, shows and comments; it cannot move, change or start a card, and a build never gets its comments.
@@ -205,6 +206,7 @@ With `agent_box_briefing` on both boxes, the phone gets one push in the morning 
    It refuses one that is older than two hours or malformed, takes every address out of the text, and builds the links from `BOARD_URL` and the checked card ids.
    It then pushes with the settings in `~/.config/agent-hub/ntfy.env`, at most once a day, and never again after a push that failed.
 
+Both times are in `agent_box_briefing_zone`, which is UTC unless the inventory sets it for both boxes.
 Both timers skip a morning on which their box was off.
 `BRIEFING_COMMAND` in the environment of `briefing-push.service` replaces the command that fetches it, `ssh -F /etc/agent-box/brain.ssh_config -- brain briefing`.
 When the fetch fails, its journal says so and the unit is failed.

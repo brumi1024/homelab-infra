@@ -255,3 +255,5 @@ all:
           agent_box_remote_control:
             - {name: rc-infra, repo: homelab-infra}
           # agent_box_briefing: true
+      # vars:
+      #   agent_box_briefing_zone: Europe/London
