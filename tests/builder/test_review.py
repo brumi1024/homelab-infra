@@ -110,12 +110,13 @@ class Review(base.Case):
         self.assertIn("belongs to CI", self.body)
 
     def test_a_broken_reviewer_holds_nothing_up(self):
-        for answer in ("", "not json", '{"risk": "none", "summary": "x", "findings": []}', {"findings": [finding("P9")]}, {"summary": ""}):
+        answers = ("", "not json", '{"risk": "none", "summary": "x", "findings": []}', {"findings": [finding("P9")]}, {"summary": ""})
+        for number, answer in enumerate(answers):
             with self.subTest(answer=answer):
                 (self.fake / "count").unlink(missing_ok=True)
                 self.answers(answer)
-                result = self.world.run()
-                self.assertEqual(("ok", None), (result["status"], result["review"]))
+                result = self.world.run(job=f"20260102T030405Z-{number:06x}")
+                self.assertEqual(("ok", None), (result["status"], result.get("review", "missing")), result)
                 self.assertIn("Not reviewed", self.body)
 
     def test_what_the_reviewer_writes_is_harmless(self):
