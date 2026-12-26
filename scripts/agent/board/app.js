@@ -246,7 +246,7 @@ function jobTail(job) {
   // A build that ends while its log is open leaves it open.
   const box = el("details", { class: "log", open: logs.get(job.job)?.box.open }, el("summary", { text: "Log" }), lines);
   const ended = Boolean(ENDED[job.phase]);
-  const log = { box, lines, busy: false, ended, read: false };
+  const log = { box, lines, busy: false, ended, endedAt: job.updated_at || 0, read: false };
   logs.set(job.job, log);
   box.addEventListener("toggle", () => readLog(job.job));
   const stop = ended ? null : el("button", {
@@ -268,8 +268,8 @@ async function readLog(job) {
   try {
     const answer = await call(`/jobs/${job}/log`);
     if (!answer.waiting) {
-      // The log of an ended job does not change; one that could not be read is asked for again.
-      log.read = log.ended && !answer.error;
+      // The log of an ended job does not change, but the server may still give the answer from before the end.
+      log.read = log.ended && !answer.error && answer.updated_at > log.endedAt;
       const atEnd = log.lines.scrollHeight - log.lines.scrollTop - log.lines.clientHeight < 40;
       const text = answer.error || answer.lines.join("\n") || "The log is empty.";
       if (text !== log.lines.textContent) {

@@ -58,7 +58,7 @@ async function page(hash, cards, jobs, more = {}) {
   const timers = [];
   const asked = [];
   const answers = { state: { now: NOW, at: NOW, stale: false, login: { days_left: 20 }, slots: { build: [0, 2] }, spend: { day: 1, week: 1, month: 1, cache_hit: 0.5, by_kind: {} },
-    infra: [], capture_url: "", repos: ["ha-config", "homelab-infra", "stacks"], cards, jobs, ...more }, log: { lines: ["one", "two"] } };
+    infra: [], capture_url: "", repos: ["ha-config", "homelab-infra", "stacks"], cards, jobs, ...more }, log: { lines: ["one", "two"], updated_at: NOW } };
   const context = vm.createContext({
     document: { hidden: false, activeElement: null, title: "", createElement: (name) => new Node(name), addEventListener() {}, querySelectorAll: () => [],
       getElementById: (id) => (byId[id] ||= Object.assign(new Node(), { root: true })), querySelector: () => (byId.badge ||= new Node()) },
@@ -113,7 +113,7 @@ const TESTS = {
     await shown.openLog();
     shown.answers.log = { lines: [], error: "no answer" };
     await shown.tick();
-    shown.answers.log = { lines: ["three"] };
+    shown.answers.log = { lines: ["three"], updated_at: NOW };
     await shown.tick();
     await shown.tick();
     assert.match(shown.view.textContent, /three/);
@@ -136,6 +136,16 @@ const TESTS = {
     await shown.again();
     assert.ok(!shown.buttons().includes("Stop build"));
     assert.ok(shown.view.all("details").find((node) => node.attributes.class === "log").open);
+  },
+  async "a log from before the end is not taken for the last one"() {
+    const shown = await page(`#/card/${CARD}`, [card()], [job(NEW, "failed")]);
+    shown.answers.log = { lines: ["still building"], updated_at: NOW - 3600 };
+    await shown.openLog();
+    shown.answers.log = { lines: ["the reason"], updated_at: NOW };
+    await shown.tick();
+    await shown.tick();
+    assert.match(shown.view.textContent, /the reason/);
+    assert.equal(shown.logs().length, 2);
   },
   async "a card that builds again shows under No report yet"() {
     const cards = [card({ status: "running" })];

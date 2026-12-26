@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import http.client
+import itertools
 import json
 import os
 import re
@@ -13,7 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from unittest import mock
 
@@ -276,7 +277,27 @@ class BoardServer(unittest.TestCase):
         token, folder = self.token(), self.demo.root
         demo.write(folder / "card", f"#!/bin/sh\nmkdir {folder}/busy || exit 1\nsleep 0.2\nrmdir {folder}/busy\necho '{{\"id\": \"t_1\"}}'\n")
         self.demo.app.settings = dataclasses.replace(self.demo.app.settings, board_card=(str(folder / "card"),))
-        self.assertEqual(self.together(lambda number: self.drop(token, {"text": f"Idea {number}"})[0], 4), [200] * 4)
+        self.assertEqual(self.together(lambda number: self.drop(token, {"text": f"Idea {number}"})[0], board.MAX_CAPTURES), [200] * board.MAX_CAPTURES)
+
+    def test_captures_that_wait_leave_threads_for_the_page(self):
+        token, app, begun, go = self.token(), self.demo.app, threading.Event(), threading.Event()
+
+        def slow(text: str, url: str) -> dict:
+            begun.set()
+            go.wait(10)
+            return {"id": "t_1"}
+
+        with mock.patch.object(app, "save", side_effect=slow) as save, ThreadPoolExecutor(8) as pool:
+            drops = [pool.submit(self.drop, token, {"text": f"Idea {number}"}) for number in range(8)]
+            self.assertTrue(begun.wait(5))
+            refused = [drop.result()[0] for drop in itertools.islice(as_completed(drops, 5), 8 - board.MAX_CAPTURES)]
+            self.assertEqual(self.get("/")[0], 200)
+            self.assertEqual(save.call_count, 1)
+            go.set()
+            answers = [drop.result(5)[0] for drop in drops]
+        self.assertEqual(set(refused), {503})
+        self.assertEqual(sorted(answers), [200] * board.MAX_CAPTURES + [503] * (8 - board.MAX_CAPTURES))
+        self.assertEqual(self.drop(token, {"text": "Later"})[0], 200)
 
     def together(self, one, count: int) -> list:
         with ThreadPoolExecutor(count) as pool:

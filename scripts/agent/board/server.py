@@ -55,6 +55,7 @@ MAX_DETAILS = 24
 MAX_DONE = 20
 MAX_REPOS = 50
 CAPTURE_SECONDS = 30
+MAX_CAPTURES = 3
 # The notes have a mirror like the others, and no build changes them.
 NOT_BUILT = {"agentic-notes"}
 
@@ -626,6 +627,8 @@ class App:
         self.logs = Logs(settings.ops_dispatch, clock)
         self.inbox = Inbox(settings.state, now)
         self.capturing = threading.Lock()
+        # One that is saved and those that wait for it, so that they leave threads for the page.
+        self.captures = threading.BoundedSemaphore(MAX_CAPTURES)
         # For the two below; never held while Hermes is asked.
         self.lock = threading.Lock()
         self.details: dict[str, tuple[tuple, dict]] = {}
@@ -827,12 +830,17 @@ class App:
         if not text and not url:
             raise Refused(400, "Send a text, a url or both.")
         # One at a time, because each starts the Hermes CLI within the memory of this service.
-        if not self.capturing.acquire(timeout=CAPTURE_SECONDS):
-            raise Refused(503, "Another capture is still being saved.")
+        if not self.captures.acquire(blocking=False):
+            raise Refused(503, "Other captures are still being saved.")
         try:
-            return self.save(text, url)
+            if not self.capturing.acquire(timeout=CAPTURE_SECONDS):
+                raise Refused(503, "Another capture is still being saved.")
+            try:
+                return self.save(text, url)
+            finally:
+                self.capturing.release()
         finally:
-            self.capturing.release()
+            self.captures.release()
 
     def save(self, text: str, url: str) -> dict:
         if not self.inbox.admit():
