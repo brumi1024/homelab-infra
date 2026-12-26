@@ -1,0 +1,16 @@
+[Unit]
+Description=Deploy labelled Home Assistant merges
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/merge-deploy.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -I /usr/local/bin/merge-deploy --apply
+TimeoutStartSec=4h
+# No private mounts and no umask: `hactl` keeps its SSH sockets and caches in the home, and its files go to the host with their modes.
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native

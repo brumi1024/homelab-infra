@@ -24,11 +24,11 @@ SERVERS = [{"name": "rc-infra", "repo": "infra"}, {"name": "rc-house", "repo": "
 BRIEFS = [{"source": "notes/brief.md", "target": ".hermes.md"}]
 FILES = {
     "brain": VARS["agent_box_brain_files"] + VARS["agent_box_brief_files"] + VARS["agent_box_board_files"],
-    "ops": VARS["agent_box_home_files"]["ops"],
+    "ops": VARS["agent_box_ops_files"] + VARS["agent_box_merge_deploy_files"],
 }
 STARTED = {
     "brain": ["board-dispatch.timer", "qmd.service", "qmd-index.path", "hermes-brief-sync.path", "board.service"],
-    "ops": VARS["agent_box_units"]["ops"],
+    "ops": [*VARS["agent_box_ops_units"], "merge-deploy.timer"],
 }
 PRIVATE = re.compile(
     r"(?<![\d.])(?!127\.0\.0\.1(?![\d.]))\d{1,3}(?:\.\d{1,3}){3}(?![\d.])"
@@ -165,7 +165,7 @@ class RoleTest(unittest.TestCase):
         user = getpass.getuser()
         variables = {
             "world": str(self.world), "parts": parts, "agent_box_mode": side, "agent_box_home": str(self.home), "agent_box_user": {"uid": os.getuid()},
-            "agent_box_side": {"user": user}, "agent_box_remote_control": SERVERS if side == "ops" else [], "agent_box_briefs": BRIEFS, "agent_box_board": True,
+            "agent_box_side": {"user": user}, "agent_box_remote_control": SERVERS if side == "ops" else [], "agent_box_briefs": BRIEFS, "agent_box_board": True, "agent_box_merge_deploy": True,
             "ansible_python_interpreter": sys.executable,
         }
         result = subprocess.run(

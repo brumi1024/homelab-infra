@@ -37,6 +37,10 @@ agent_box_builds: 1
 # the repo under ~/projects that it serves. env_file loads the .env of that repo.
 agent_box_remote_control: []
 
+# Ops: deploy labelled merges of a Home Assistant configuration by itself. It
+# needs ~/.config/merge-deploy.env and a checkout, see docs/merge-deploy.md.
+agent_box_merge_deploy: false
+
 # Brain: remove the user agent and the rules that let hermes call it here, and
 # move its home to /root/agent-home. Refused while either still uses the other.
 agent_box_remove_agent: false

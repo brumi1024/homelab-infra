@@ -13,8 +13,10 @@ import threading
 import time
 import unittest
 from concurrent.futures import ProcessPoolExecutor
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -51,6 +53,7 @@ class World:
         self.pulls, self.timelines, self.runs = {}, {}, []
         self.labels = [{"id": 7, "name": md.LABEL}, {"id": 8, "name": "bug"}]
         self.protected, self.event_id, self.on_call = True, 0, None
+        self.seconds, self.frozen = 1_800_000_000, False
         self.calls, self.answers, self.on_apply, self.on_hactl, self.probes = [], {}, None, None, 0
         self.hosts = {"home": start, "cabin": start}
 
@@ -67,31 +70,60 @@ class World:
 
     # Forgejo, as a person or an agent uses it
 
+    def now(self):
+        self.seconds += not self.frozen
+        return datetime.fromtimestamp(self.seconds, UTC).isoformat().replace("+00:00", "Z")
+
     def event(self, number, kind, user, body="", label=None):
         self.event_id += 1
-        self.timelines[number].append({"id": self.event_id, "type": kind, "user": {"login": user}, "body": body, "label": label})
+        self.timelines[number].append({"id": self.event_id, "type": kind, "user": {"login": user}, "body": body, "label": label,
+                                       "created_at": self.now()})
 
     def label(self, number, user=OWNER, add=True, label=None):
         self.event(number, "label", user, "1" if add else "", label or self.labels[0])
 
     def check(self, sha, status="success", **changes):
         self.runs.append({"id": len(self.runs) + 1, "commit_sha": sha, "event": "push", "workflow_id": "validate.yml",
-                          "prettyref": "main", "status": status, **changes})
+                          "prettyref": "main", "status": status, "created": self.now(), **changes})
+
+    def check_pull(self, number):
+        self.check(self.git("rev-parse", f"topic-{number}"), event="pull_request", prettyref=f"#{number}")
 
     def open(self, files=None):
         number = len(self.pulls) + 1
         self.timelines[number] = []
         self.git("checkout", "-q", "-B", f"topic-{number}", "main")
-        self.pulls[number] = {"number": number, "merged": False, "merge_commit_sha": None, "merged_by": None, "base": {"ref": "main"}}
+        self.pulls[number] = {"number": number, "merged": False, "merge_commit_sha": None, "merged_by": None, "base": {"ref": "main"},
+                              "html_url": f"https://git.example.com/o/r/pulls/{number}"}
         self.commit(files or {CONFIG: f"a: {number + 1}\n"})
         self.git("push", "-q", "--force", "origin", f"HEAD:refs/pull/{number}/head")
+        self.check_pull(number)
         return number
+
+    def push(self, number, user=AGENT, force=False, silent=False, check=True, files=None):
+        """Push another commit; a silent one leaves no entry, as when Forgejo takes it along with a reopening."""
+        self.git("checkout", "-q", f"topic-{number}")
+        old = self.git("rev-parse", "HEAD")
+        if force:
+            self.git("reset", "-q", "--hard", "HEAD^")
+        new = self.commit(files or {f"instances/home/pushed-{self.event_id}.yaml": "1\n"})
+        self.git("push", "-q", "--force", "origin", f"HEAD:refs/pull/{number}/head")
+        if not silent:
+            self.event(number, "pull_push", user, json.dumps({"is_force_push": force, "commit_ids": [old, new] if force else [new]}))
+        if check:
+            self.check_pull(number)
+        return new
 
     def merge(self, number, user=OWNER, style="merge"):
         self.git("checkout", "-q", "main")
         if style == "squash":
             self.git("merge", "-q", "--squash", f"topic-{number}")
             self.git("commit", "-q", "-m", "Squash")
+        elif style == "rebase":
+            self.git("checkout", "-q", "-B", "rebased", f"topic-{number}")
+            self.git("rebase", "-q", "main")
+            self.git("checkout", "-q", "main")
+            self.git("merge", "-q", "--ff-only", "rebased")
         elif style == "fast-forward":
             self.git("merge", "-q", "--ff-only", f"topic-{number}")
         else:
@@ -109,8 +141,22 @@ class World:
         self.label(number)
         return sha
 
-    def direct(self, files):
+    def labelled(self, files=None):
+        """Merge a pull request that the owner labelled before."""
+        number = self.open(files)
+        self.label(number)
+        return self.merge(number)
+
+    def direct(self, files, link=None, submodule=None, mode=None):
         self.git("checkout", "-q", "main")
+        if link:
+            (self.work / link).parent.mkdir(parents=True, exist_ok=True)
+            (self.work / link).symlink_to("../secrets.yaml")
+        if submodule:
+            self.git("update-index", "--add", "--cacheinfo", f"160000,{self.start},{submodule}")
+            (self.work / submodule).mkdir(parents=True)
+        if mode:
+            (self.work / mode).chmod(0o755)
         sha = self.commit(files)
         self.git("push", "-q", "origin", "main")
         self.check(sha)
@@ -129,7 +175,8 @@ class World:
         if path == "branches/main":
             return {"protected": self.protected}
         if path == "pulls":
-            return [{**pull, "labels": self.labels_of(number)} for number, pull in self.pulls.items()][cut]
+            return [{**pull, "labels": self.labels_of(number)} for number, pull in self.pulls.items()
+                    if query["state"] == "all" or pull["merged"]][cut]
         if path == "labels":
             return self.labels[cut]
         if path == "actions/runs":
@@ -275,10 +322,10 @@ class MergeDeployTest(unittest.TestCase):
 
     # Approval
 
-    def test_a_label_counts_only_if_the_owner_set_it_last_and_after_the_merge(self):
+    def test_a_label_counts_only_if_the_owner_set_it_last(self):
         for before, after, word in (
             ([], [], None), ([], [(OWNER, True), (AGENT, False)], None), ([], [(AGENT, True)], "added by robot"),
-            ([(OWNER, True)], [], "added before the merge"), ([(OWNER, True)], [(OWNER, False), (OWNER, True)], ""),
+            ([(OWNER, True)], [], ""), ([(OWNER, True)], [(OWNER, False), (OWNER, True)], ""),
             ([(AGENT, True)], [(AGENT, False), (OWNER, True)], ""),
         ):
             with self.subTest(before=before, after=after):
@@ -300,8 +347,10 @@ class MergeDeployTest(unittest.TestCase):
     def test_a_label_set_again_as_the_message_asks_deploys(self):
         number = self.world.open()
         self.world.label(number)
+        self.world.push(number)
         self.world.merge(number)
         self.run_pass()
+        self.assertIn("remove the label and add it again", self.sent[0][1])
         self.world.label(number, add=False)
         self.world.label(number)
         self.run_pass()
@@ -373,6 +422,445 @@ class MergeDeployTest(unittest.TestCase):
             self.world.label(number, add=add, label=self.world.labels[1])
         self.run_pass()
         self.assertEqual(self.world.applied, [("home", sha)])
+
+    def test_a_label_on_an_open_pull_request_from_before_the_first_run_does_not_count(self):
+        (self.state / "state.json").unlink()
+        number = self.world.open()
+        self.world.label(number, label=self.world.labels[1])
+        self.world.labels = [{"id": 8, "name": md.LABEL}]
+        self.run_pass()
+        sha = self.world.merge(number)
+        self.assert_only_a_new_label_counts(number, sha, self.world.labels[0])
+
+    # A label from before the merge
+
+    def assert_refused_before_the_merge(self, *words, style="merge", user=OWNER, number=1):
+        """Merge what was labelled, and want no deploy, one message, and a new label to be enough unless somebody else merged."""
+        sha = self.world.merge(number, user, style=style)
+        self.assert_held(*words)
+        self.assertEqual(self.world.calls, [])
+        self.assertEqual(self.status()[0]["state"], "by hand")
+        self.world.label(number, add=False)
+        self.world.label(number)
+        self.run_pass()
+        self.assertEqual(self.world.applied, [("home", sha)] if user == OWNER else [])
+
+    def status(self):
+        return json.loads((self.state / "status.json").read_text())["items"]
+
+    def open_and_label(self):
+        number = self.world.open()
+        self.world.label(number)
+        return number
+
+    def test_the_owner_labels_and_merges_with_nothing_in_between(self):
+        for style in ("merge", "squash"):
+            with self.subTest(style=style):
+                number = self.world.open({f"instances/home/{style}.yaml": "1\n"})
+                self.world.push(number)
+                self.world.push(number, force=True)
+                self.world.label(number)
+                sha = self.world.merge(number, style=style)
+                self.run_pass()
+                self.assertEqual(self.world.applied[-1], ("home", sha), self.log)
+        self.assertEqual(self.titles(), ["home deployed"] * 2)
+
+    def test_what_leaves_the_content_alone_does_not_matter(self):
+        number = self.open_and_label()
+        for kind in sorted(md.HARMLESS - {"label"}):
+            self.world.event(number, kind, AGENT, "2")
+        self.world.label(number, AGENT, label=self.world.labels[1])
+        self.world.direct({"docs/x.md": "x\n"})
+        sha = self.world.merge(number)
+        self.world.event(number, "delete_branch", OWNER)
+        self.run_pass()
+        self.assertEqual(self.world.applied, [("home", sha)], self.log)
+
+    def test_a_push_after_the_label_is_refused(self):
+        for force in (False, True):
+            with self.subTest(force=force):
+                self.setUp()
+                self.world.push(self.open_and_label(), force=force)
+                self.assert_refused_before_the_merge("changed after its label (pull_push)")
+
+    def test_a_push_that_is_recorded_only_after_the_merge_is_refused(self):
+        number = self.open_and_label()
+        self.world.push(number, silent=True)
+        self.world.merge(number)
+        self.world.event(number, "pull_push", AGENT, json.dumps({"is_force_push": False, "commit_ids": ["a" * 40]}))
+        self.assert_held("changed after its label (pull_push)")
+
+    def test_a_push_in_the_second_of_the_label_is_refused(self):
+        number = self.world.open()
+        self.world.push(number, check=False)
+        self.world.frozen = True
+        self.world.label(number)
+        self.world.frozen = False
+        self.assert_refused_before_the_merge("changed in the same second")
+
+    def test_another_target_branch_after_the_label_is_refused(self):
+        number = self.open_and_label()
+        self.world.event(number, "change_target_branch", AGENT)
+        self.world.event(number, "change_target_branch", AGENT)
+        self.assert_refused_before_the_merge("changed after its label (change_target_branch)")
+
+    def test_an_event_of_an_unknown_type_after_the_label_is_refused(self):
+        self.world.event(self.open_and_label(), "swap_head", AGENT)
+        self.assert_refused_before_the_merge("changed after its label (swap_head)")
+
+    def test_a_label_removed_before_or_after_the_merge_does_not_count(self):
+        for user, merge_first in ((OWNER, False), (AGENT, False), (AGENT, True)):
+            with self.subTest(user=user, merge_first=merge_first):
+                number = self.open_and_label()
+                if merge_first:
+                    self.world.merge(number)
+                self.world.label(number, user, add=False)
+                if not merge_first:
+                    self.world.merge(number)
+                self.run_pass()
+                self.assertEqual((self.world.calls, self.sent), ([], []))
+
+    def test_a_label_added_twice_counts_from_the_second_time(self):
+        number = self.open_and_label()
+        self.world.push(number)
+        self.world.label(number)
+        sha = self.world.merge(number)
+        self.run_pass()
+        self.run_pass()
+        self.assertEqual(self.world.applied, [("home", sha)])
+
+    def test_a_label_by_the_agent_after_the_owner_does_not_count(self):
+        number = self.open_and_label()
+        self.world.label(number, AGENT)
+        self.assert_refused_before_the_merge("added by robot")
+
+    def test_a_labelled_merge_by_anyone_else_does_not_count(self):
+        self.open_and_label()
+        self.assert_refused_before_the_merge("merged by robot", user=AGENT)
+
+    def test_a_label_older_than_the_first_run_does_not_count(self):
+        number = self.open_and_label()
+        (self.state / "state.json").write_text(json.dumps({"label_id": 7, "labels_after": self.world.event_id}))
+        self.assert_refused_before_the_merge("before this script knew the label", number=number)
+
+    def test_a_fast_forward_of_what_was_labelled_is_refused(self):
+        self.open_and_label()
+        self.world.merge(1, style="fast-forward")
+        self.assert_held("carry unlabelled commits")
+
+    def test_a_rebase_is_deployed_only_when_every_commit_is_accounted_for(self):
+        number = self.open_and_label()
+        self.world.direct({"docs/x.md": "x\n"})
+        sha = self.world.merge(number, style="rebase")
+        self.run_pass()
+        self.assertEqual(self.world.applied, [("home", sha)], self.log)
+        number = self.world.open({"instances/home/a.yaml": "1\n"})
+        self.world.push(number)
+        self.world.label(number)
+        self.world.direct({"docs/x.md": "y\n"})
+        self.world.merge(number, style="rebase")
+        self.run_pass()
+        self.assertEqual(len(self.world.applied), 1)
+        self.assertIn("direct push or has no label", self.log)
+
+    def test_a_push_that_the_timeline_lacks_is_found_in_the_merge(self):
+        for style, check in (("merge", True), ("squash", True), ("merge", False), ("squash", False)):
+            with self.subTest(style=style, check=check):
+                self.setUp()
+                number = self.open_and_label()
+                self.world.event(number, "close", AGENT)
+                self.world.push(number, silent=True, check=check)
+                self.world.event(number, "reopen", AGENT)
+                self.assert_refused_before_the_merge("another last commit than it had when it was labelled", style=style)
+
+    def test_a_pull_request_ref_moved_back_after_the_merge_hides_nothing(self):
+        for style in ("merge", "squash"):
+            with self.subTest(style=style):
+                self.setUp()
+                number = self.open_and_label()
+                head = self.world.git("rev-parse", f"topic-{number}")
+                self.world.push(number, silent=True)
+                self.world.merge(number, style=style)
+                self.world.git("push", "-q", "--force", "origin", f"{head}:refs/pull/{number}/head")
+                self.assert_held("does not show that it is what was labelled")
+
+    def test_a_merge_of_another_commit_with_the_same_files_is_refused(self):
+        number = self.open_and_label()
+        head = self.world.git("rev-parse", f"topic-{number}")
+        self.world.git("commit", "-q", "--amend", "-m", "Other")
+        self.world.merge(number)
+        self.assertEqual(self.world.git("rev-parse", f"refs/pull/{number}/head", cwd=self.world.origin), head)
+        self.assert_held("does not show that it is what was labelled")
+
+    def test_a_branch_deleted_after_the_label_and_before_the_merge_is_refused(self):
+        self.world.event(self.open_and_label(), "delete_branch", AGENT)
+        self.assert_refused_before_the_merge("changed after its label (delete_branch)")
+
+    def test_a_reopening_before_the_label_needs_a_check_after_it(self):
+        number = self.world.open()
+        self.world.event(number, "reopen", AGENT)
+        self.world.label(number)
+        self.assert_refused_before_the_merge("check shows which commit")
+        number = self.world.open({"instances/home/a.yaml": "1\n"})
+        self.world.event(number, "reopen", AGENT)
+        self.world.check_pull(number)
+        self.world.label(number)
+        sha = self.world.merge(number)
+        self.run_pass()
+        self.assertEqual(self.world.applied[-1], ("home", sha))
+
+    def test_only_a_check_of_this_pull_request_from_before_the_label_shows_its_commit(self):
+        for changes in ({"event": "push"}, {"prettyref": "#2"}, {"workflow_id": "other.yml"}, {"created": "2099-01-01T00:00:00Z"}):
+            with self.subTest(changes=changes):
+                self.setUp()
+                self.open_and_label()
+                self.world.runs[0].update(changes)
+                self.assert_refused_before_the_merge("check shows which commit")
+
+    def test_a_time_that_cannot_be_read_is_refused(self):
+        for change in ({"created_at": None}, {"created_at": "yesterday"}, {"created_at": "2026-01-01T00:00:00"}):
+            with self.subTest(change=change):
+                self.setUp()
+                self.world.timelines[self.open_and_label()][0].update(change)
+                self.assert_refused_before_the_merge("cannot be read")
+
+    def test_a_push_whose_entry_cannot_be_read_is_refused(self):
+        for body in ("no json", "[]", "null", "{}", '{"commit_ids": 1}'):
+            with self.subTest(body=body):
+                self.setUp()
+                number = self.world.open()
+                self.world.event(number, "pull_push", AGENT, body)
+                self.world.label(number)
+                self.world.merge(number)
+                self.assert_held("cannot be read")
+        self.setUp()
+        number = self.world.open()
+        self.world.event(number, "pull_push", AGENT, '{"is_force_push": false, "commit_ids": null}')
+        self.world.label(number)
+        self.assert_refused_before_the_merge("another last commit")
+
+    def test_a_timeline_that_is_not_complete_is_refused_and_said(self):
+        self.world.push(self.open_and_label())
+        self.world.merge(1)
+        real = self.world.get
+        for name, change in (
+            ("cut", lambda whole: whole[:1]), ("without the push", lambda whole: [e for e in whole if e["type"] != "pull_push"]),
+            ("broken entry", lambda whole: [*whole, None]), ("entry without a type", lambda whole: [*whole, {"id": 99}]),
+            ("twice", lambda whole: whole + whole[:1]), ("empty", lambda whole: None),
+        ):
+            with self.subTest(name=name):
+                self.sent.clear()
+                (self.state / "state.json").write_text(self.known)
+                self.world.get = lambda path, page=None, change=change, **query: (
+                    change(real(path)) if path.startswith("issues/") and page is None else real(path, page=page, **query))
+                self.assert_held("was not read completely")
+                self.assertIn("not read completely", self.sent[0][1])
+        self.world.get = lambda path, page=None, **query: (
+            (real(path, page=page) or [])[:1] if path.startswith("issues/") and page is None else [] if path.startswith("issues/") else
+            real(path, page=page, **query))
+        self.sent.clear()
+        (self.state / "state.json").write_text(self.known)
+        self.assert_held("names 0 merges")
+
+    def test_the_order_of_the_timeline_does_not_matter(self):
+        number = self.open_and_label()
+        self.world.push(number)
+        self.world.timelines[number].reverse()
+        self.assert_refused_before_the_merge("changed after its label")
+        number = self.world.open({"instances/home/a.yaml": "1\n"})
+        self.world.push(number)
+        self.world.label(number)
+        sha = self.world.merge(number)
+        self.world.timelines[number].reverse()
+        self.run_pass()
+        self.assertEqual(self.world.applied[-1], ("home", sha))
+
+    # Direct pushes that change nothing
+
+    def test_a_direct_push_of_only_docs_between_two_merges_holds_nothing(self):
+        self.world.labelled({"instances/home/a.yaml": "1\n"})
+        self.world.direct({"docs/notes/x.md": "x\n", "state/home.json": "{}\n", "docs/caf\udce9.md": "x\n"})
+        sha = self.world.labelled({"instances/home/b.yaml": "1\n"})
+        self.run_pass()
+        self.assertEqual(self.world.applied, [("home", sha)], self.log)
+
+    def test_any_other_direct_push_still_holds(self):
+        for name, change in {
+            "dependencies": {"files": {"docs/dependencies.md": "x\n"}}, "a mixed push": {"files": {"docs/x.md": "x\n", CONFIG: "b: 1\n"}},
+            "a like name": {"files": {"docs.md": "x\n"}}, "a symlink": {"files": {}, "link": "docs/x.md"},
+            "a submodule": {"files": {}, "submodule": "docs/x"},
+            "a mode": {"files": {}, "mode": "docs/old.md"},
+        }.items():
+            with self.subTest(name=name):
+                self.setUp()
+                self.world.hosts["home"] = self.world.direct({"docs/old.md": "x\n"})
+                self.world.labelled({"instances/home/a.yaml": "1\n"})
+                self.world.direct(**change)
+                self.assert_held("direct push or has no label", messages=0)
+
+    def test_a_submodule_that_the_checkout_is_told_to_ignore_is_seen(self):
+        with_file = self.world.direct({".gitmodules": '[submodule "x"]\n\tpath = docs/x\n\turl = ./x\n\tignore = all\n'})
+        added = self.world.direct({"docs/y.md": "y\n"}, submodule="docs/x")
+        checkout = md.Checkout(self.checkout)
+        checkout.fetch_main()
+        checkout.move(with_file)
+        self.assertFalse(checkout.is_inert(added))
+
+    def test_a_rename_into_docs_or_a_merge_of_docs_still_holds(self):
+        self.world.labelled({"instances/home/a.yaml": "1\n"})
+        (self.world.work / "docs").mkdir()
+        self.world.git("mv", CONFIG, "docs/x.md")
+        self.world.direct({})
+        self.assert_held("direct push or has no label", messages=0)
+        self.setUp()
+        self.world.labelled({"instances/home/a.yaml": "1\n"})
+        self.world.merge(self.world.open({"docs/x.md": "x\n"}))
+        self.assert_held("direct push or has no label", messages=0)
+
+    def test_an_inert_push_that_hactl_refuses_is_left_to_a_person_once(self):
+        self.world.direct({"state/home.json": "{}\n"})
+        sha = self.world.labelled()
+        self.world.answers[("home", False)] = (3, {"state": "refused", "reasons": ["it changes state/home.json"]})
+        for _ in range(3):
+            self.run_pass()
+        self.assertEqual((len(self.world.calls), len(self.sent)), (1, 1))
+        self.assertIn("Deploy it by hand", self.sent[0][1])
+        self.assertEqual([(item["merge"], item["state"]) for item in self.status()], [(sha, "by hand")])
+
+    # Waiting within a run
+
+    def poll(self, on_sleep=lambda count: None, **kwargs):
+        """Run as the timer does, with a clock that only sleeping moves; return the exit code and the number of sleeps."""
+        slept = []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            on_sleep(len(slept))
+
+        clock = SimpleNamespace(sleep=sleep, monotonic=lambda: sum(slept), time=time.time)
+        with mock.patch.object(md, "time", clock), \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(out):
+            code = md.poll(self.job(**kwargs))
+        self.log = out.getvalue()
+        self.assertLessEqual(sum(slept), md.POLL_FOR)
+        return code, len(slept)
+
+    def test_a_merge_that_waits_for_its_check_is_looked_at_again_soon(self):
+        sha = self.world.labelled()
+        self.world.runs[-1]["status"] = "running"
+
+        def finish(count):
+            self.assertEqual((self.status()[0]["state"], self.world.probes), ("waiting", 1))
+            if count == 3:
+                self.world.check(sha)
+
+        self.assertEqual(self.poll(finish), (0, 3))
+        self.assertEqual(self.world.applied, [("home", sha)])
+
+    def test_nothing_else_is_worth_waiting_for(self):
+        self.assertEqual(self.poll(), (0, 0))
+        self.world.merge(self.world.open())
+        self.assertEqual(self.poll(), (0, 0))
+        self.world.labelled({"instances/home/a.yaml": "1\n"})
+        self.assertEqual(self.poll(), (0, 0))
+        self.world.hosts["home"] = self.world.git("rev-parse", "main")
+        self.world.labelled({"instances/home/b.yaml": "1\n"})
+        self.world.runs[-1]["status"] = "failure"
+        self.assertEqual(self.poll(), (0, 0))
+        self.world.runs[-1]["status"] = "running"
+        self.assertEqual(self.poll(apply=False), (0, 0))
+        self.world.on_call = lambda _path: 1 / 0
+        self.assertEqual(self.poll(), (1, 0))
+
+    def test_another_deploy_on_the_host_is_waited_for(self):
+        sha = self.world.labelled()
+        self.world.answers[("home", True)] = (75, {"state": "refused", "reasons": ["locked"]})
+        self.assertEqual(self.poll(lambda count: self.world.answers.clear()), (0, 1))
+        self.assertEqual(self.world.hosts["home"], sha)
+
+    def test_waiting_ends_and_counts_by_time_towards_the_message(self):
+        self.world.labelled()
+        self.world.runs.pop()
+        self.assertEqual(self.poll(), (0, md.POLL_FOR // md.POLL))
+        held = [merge["held"] for merge in json.loads((self.state / "state.json").read_text())["merges"].values()]
+        self.assertEqual(held, [md.POLL_FOR // md.INTERVAL + 1])
+        for _ in range(3):
+            self.poll()
+        self.assertEqual(len(self.sent), 1)
+
+    # The status
+
+    def test_the_status_names_each_merge_and_instance(self):
+        sha = self.world.labelled()
+        states = []
+        self.world.on_hactl = lambda _sha, _apply: states.append(self.status()[0]["state"] if (self.state / "status.json").exists() else None)
+        self.world.answers[("cabin", False)] = (3, {"state": "refused", "reasons": ["it deletes\x1b[31m\u202e 1\nfile " + "x" * 999]})
+        self.run_pass(instances=("home", "cabin"))
+        self.assertEqual(states[:3], [None, "waiting", "running"])
+        status = json.loads((self.state / "status.json").read_text())
+        self.assertEqual((status["v"], type(status["at"]), len(status["items"])), (1, int, 1))
+        item = status["items"][0]
+        self.assertTrue(item["note"].startswith("cabin: Deploy it by hand. It deletes[31m 1 file xxx"), item["note"])
+        self.assertEqual((len(item["note"]), type(item.pop("at"))), (md.SHOWN_TEXT, int))
+        self.assertEqual({**item, "note": ""}, {
+            "pull": 1, "url": "https://git.example.com/o/r/pulls/1", "merge": sha, "state": "by hand",
+            "instances": {"home": "done", "cabin": "by hand"}, "note": ""})
+        self.assertEqual([path.name for path in self.state.glob("*.tmp")], [])
+
+    def test_the_status_follows_a_label_a_stop_and_a_deploy_by_hand(self):
+        sha = self.world.labelled()
+        self.world.runs[-1]["status"] = "running"
+        self.run_pass()
+        self.assertEqual(self.status()[0]["state"], "waiting")
+        (self.state / "stop").touch()
+        self.run_pass()
+        self.assertEqual((self.status()[0]["state"], self.status()[0]["note"]), ("by hand", "Automatic deploys are stopped."))
+        (self.state / "stop").unlink()
+        self.run_pass()
+        self.assertEqual(self.status()[0]["state"], "waiting")
+        self.world.label(1, add=False)
+        self.run_pass()
+        self.assertEqual(self.status()[0]["state"], "none")
+        self.world.hosts["home"] = self.world.labelled({"instances/home/a.yaml": "1\n"})
+        self.world.label(1)
+        self.run_pass()
+        self.assertEqual({item["merge"]: item["state"] for item in self.status()}, {sha: "done", self.world.hosts["home"]: "done"})
+        self.assertEqual(self.world.applied, [])
+
+    def test_the_status_holds_the_newest_twenty_and_stays_the_same_when_nothing_happens(self):
+        for number in range(3):
+            self.world.labelled({f"instances/home/{number}.yaml": "1\n"})
+        self.enterContext(mock.patch.object(md, "SHOWN_ITEMS", 2))
+        self.run_pass()
+        items = self.status()
+        self.assertEqual([item["pull"] for item in items], [3, 2])
+        with mock.patch.object(md.time, "time", return_value=time.time() + 100):
+            self.run_pass()
+        self.assertEqual(self.status(), items)
+
+    def test_a_crash_between_a_deploy_and_the_state_is_a_failure_that_is_not_repeated(self):
+        sha = self.world.labelled()
+
+        def crash():
+            raise KeyboardInterrupt
+
+        self.world.on_apply = crash
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_pass()
+        self.world.on_apply = None
+        self.assertEqual((self.world.hosts["home"], self.status()[0]["state"]), (sha, "running"))
+        self.assert_stopped("interrupted", "not known whether")
+        self.assertEqual(self.status()[0]["state"], "failed")
+        (self.state / "stop").unlink()
+        self.run_pass()
+        self.assertEqual(self.world.applied, [("home", sha)])
+
+    def test_a_status_that_cannot_be_written_stops_no_deploy(self):
+        self.world.labelled()
+        (self.state / "status.json").mkdir()
+        self.assertEqual(self.run_pass(), 0)
+        self.assertEqual(self.titles(), ["home deployed"])
+        self.assertIn("status could not be written", self.log)
 
     def assert_only_a_new_label_counts(self, number, sha, label):
         self.run_pass()
@@ -683,7 +1171,7 @@ class MergeDeployTest(unittest.TestCase):
         ):
             with self.subTest(code=code, output=output):
                 self.assertEqual(md.read_result(code, output, "home", "a" * 40, since)["state"], "failed")
-        self.assertEqual(md.read_result(0, "x\n" + json.dumps(good) + "\n", "home", "a" * 40, since), {**good, "retry": False})
+        self.assertEqual(md.read_result(0, "x\n" + json.dumps(good) + "\n", "home", "a" * 40, since), {**good, "retry": False, "busy": False})
 
     # Stops, crashes and messages
 
