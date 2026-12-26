@@ -7,6 +7,7 @@ What is on a card and in a note is data: the worst that a hostile card gets is a
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
@@ -111,7 +112,11 @@ class Tried:
 
     def __init__(self, file: Path):
         self.file = file
-        self.cards: list[str] = json.loads(file.read_text()) if file.exists() else []
+        self.cards: list[str] = []
+        # It only sets an order, so a damaged file is as good as none.
+        with contextlib.suppress(OSError, ValueError):
+            known = json.loads(file.read_text())
+            self.cards = [card for card in known if isinstance(card, str)] if isinstance(known, list) else []
 
     def order(self, cards: list[dict]) -> list[dict]:
         places = {card: place for place, card in enumerate(self.cards)}

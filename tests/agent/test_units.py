@@ -386,6 +386,7 @@ class RoleTest(unittest.TestCase):
             (on + "  disabled: [brain-guard]\ndelegation: {backend: notes-readers}\n", ["does not turn it on"]),
             ("secret: test-secret\nplugins:\ndelegation: {backend: notes-readers}\n", ["does not turn it on"]),
             ("test-secret", ["does not turn it on", "past brain-guard"]),
+            ("plugins: {enabled: brain-guard-old}\nagent: {disabled_toolsets: no-delegation-x}\n", ["does not turn it on", "past brain-guard"]),
             ("secret: test-secret\nother: {test-secret", ["does not turn it on", "past brain-guard"]),
             (None, ["does not turn it on", "past brain-guard"]),
         ):

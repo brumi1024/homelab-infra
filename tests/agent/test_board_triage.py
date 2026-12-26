@@ -193,6 +193,15 @@ class BoardTriage(unittest.TestCase):
             self.run_once()
         self.assertEqual(23, len(self.comments()))
 
+    def test_a_damaged_order_stops_nothing(self):
+        for number, text in enumerate(("{", "{}", "[1, null]", "")):
+            with self.subTest(text=text):
+                self.cards(fake.card(f"t_{number:04x}"))
+                (self.root / "state/tried.json").parent.mkdir(parents=True, exist_ok=True)
+                (self.root / "state/tried.json").write_text(text)
+                self.assertEqual(0, self.run_once())
+                self.assertIn(f"t_{number:04x}", self.comments())
+
     def test_cards_that_fail_block_no_other(self):
         bad = [fake.card(f"t_{number:04x}", created_at=number, comments=broken) for number, broken in enumerate([None, [5], [{}], None, None, None, None])]
         self.cards(*bad, *(fake.card(f"t_{number:04x}", created_at=number) for number in range(16, 20)))

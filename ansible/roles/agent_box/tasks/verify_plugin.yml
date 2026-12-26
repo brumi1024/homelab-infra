@@ -12,12 +12,15 @@
       vars:
         agent_box_settings: "{{ agent_box_hermes_config.content | b64decode | from_yaml }}"
         agent_box_plugins: "{{ agent_box_settings.plugins | default({}, true) }}"
+        # In a text, `in` would also find a part of another name.
+        agent_box_enabled: "{{ agent_box_plugins.enabled | default([], true) }}"
+        agent_box_left_out: "{{ (agent_box_settings.agent | default({}, true)).disabled_toolsets | default([], true) }}"
       ansible.builtin.set_fact:
         agent_box_guard_loaded: >-
-          {{ 'brain-guard' in agent_box_plugins.enabled | default([], true) and 'brain-guard' not in agent_box_plugins.disabled | default([], true) }}
+          {{ agent_box_enabled is not string and 'brain-guard' in agent_box_enabled and 'brain-guard' not in agent_box_plugins.disabled | default([], true) }}
         agent_box_guard_routes: >-
           {{ (agent_box_settings.delegation | default({}, true)).backend | default('', true) == 'notes-readers'
-             or 'delegation' in (agent_box_settings.agent | default({}, true)).disabled_toolsets | default([], true) }}
+             or (agent_box_left_out is not string and 'delegation' in agent_box_left_out) }}
       no_log: true
   rescue:
     - name: Take settings that cannot be read for wrong ones

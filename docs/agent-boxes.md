@@ -164,6 +164,7 @@ memory:
 Set `delegation.backend` first: while it names a route that no plugin provides, Hermes refuses to delegate, and without the key a subagent has the shell.
 `child_timeout_seconds` counts from the last sign of life, so it does not bound a reader that keeps working.
 `make verify` reads that file without printing it, and fails while the plugin is not on or `delegate_task` could go past it.
+It reads the file and not the running gateway, so restart `hermes-gateway` after each change of these keys.
 To turn the readers off, put `delegation` back into `agent.disabled_toolsets`; to turn the reviews off, set `auxiliary.background_review.enabled: false`.
 
 ### Memory with Hindsight
@@ -184,6 +185,7 @@ Nothing goes to a cloud service but those questions, and nothing is downloaded w
 3. Install the Hindsight plugin of Hermes, let it talk to `http://127.0.0.1:8652` in its mode `local_external`, and set `memory.provider: hindsight`.
 
 `make verify` then fails when Hindsight is not healthy, when one of its ports listens on another address, or when less than 2 GB of memory is available.
+It does not notice a wrong key, because Hindsight is healthy without one: tell Hermes something, and ask for it in a new session.
 To turn it off, run `hermes memory off` and `systemctl --user disable --now hindsight`, and set the flag to `false`.
 
 ## When the firewall does not load
