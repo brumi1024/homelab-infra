@@ -1,6 +1,7 @@
 [Unit]
-Description=Warn through ntfy before the Claude plan login expires
+Description=Note when the Claude plan login expires, and warn before
 
 [Service]
 Type=oneshot
+EnvironmentFile=-%h/.config/agent-dispatch/env
 ExecStart=%h/.local/bin/claude-login-check

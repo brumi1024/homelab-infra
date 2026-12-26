@@ -1,8 +1,8 @@
 [Unit]
-Description=Daily Claude login expiry check
+Description=Look every three hours when the Claude login expires
 
 [Timer]
-OnCalendar=*-*-* 09:43
+OnCalendar=*-*-* 00/3:43:00
 Persistent=true
 
 [Install]

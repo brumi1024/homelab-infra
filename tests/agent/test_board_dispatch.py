@@ -49,9 +49,9 @@ if words[0] == "kanban":
         # Like Hermes, which sends a card that is blocked again to triage.
         again = verb == "block" and any(past["kind"] == "blocked" for past in target["events"])
         target["task"]["status"] = {"claim": "running", "block": "triage" if again else "blocked",
-                                    "request-review": "review", "reclaim": "ready"}[verb]
+                                    "request-review": "review", "reclaim": "ready", "complete": "done"}[verb]
         event(target, {"claim": "claimed", "block": "block_loop_detected" if again else "blocked",
-                       "request-review": "review_requested", "reclaim": "reclaimed"}[verb])
+                       "request-review": "review_requested", "reclaim": "reclaimed", "complete": "completed"}[verb])
         target["said"] = option("--summary") or " ".join(words[3:])
 else:
     world["calls"].append({"words": words, "prompt": "" if words[0].startswith("--") else sys.stdin.read()})
@@ -84,7 +84,8 @@ class BoardTest(unittest.TestCase):
                    "progress": {"phase": "build", "turn": 4, "max_turns": 300, "elapsed_s": 130, "cost_usd": 1.234},
                    "start": [started(job) for job in JOBS]})
         env = {"FAKE_WORLD": str(self.world), "BOARD_DISPATCH_HERMES": str(self.root / "fake"),
-               "BOARD_DISPATCH_COMMAND": str(self.root / "fake"), "BOARD_DISPATCH_STATE": str(self.root / "state")}
+               "BOARD_DISPATCH_COMMAND": str(self.root / "fake"), "BOARD_DISPATCH_STATE": str(self.root / "state"),
+               "BOARD_STATUS_FILE": str(self.root / "status.json")}
         patch = mock.patch.dict(os.environ, env)
         patch.start()
         self.addCleanup(patch.stop)
@@ -203,6 +204,37 @@ class BoardTest(unittest.TestCase):
         self.finish(review={"risk": "medium", "summary": "x", "findings": [{}, {}]})
         self.run_pass()
         self.assertIn("Review: risk medium, 2 finding(s).", self.card()["said"])
+
+    def test_a_card_is_done_once_its_change_is_merged_and_deployed(self):
+        self.add()
+        self.run_pass()
+        self.finish()
+        self.run_pass()
+        for state, deploy, status in (("open", "none", "review"), ("merged", "by hand", "review"), ("merged", None, "review"), ("merged", "done", "done")):
+            pull = {"jobs": [JOBS[0]], "state": state, "deploy": deploy, "deploy_note": "Runs on\nhome."}
+            (self.root / "status.json").write_text(json.dumps({"pulls": [{"jobs": [JOBS[1]], "state": "merged", "deploy": "done"}, pull]}))
+            self.assertEqual((0, status), (self.run_pass(), self.status()), pull)
+        self.assertEqual("Merged and deployed. Runs on home.", self.card()["said"])
+        self.assertEqual([], list((self.root / "state").iterdir()))
+
+    def test_a_pull_request_closed_without_a_merge_leaves_the_card_to_a_person(self):
+        self.add()
+        self.run_pass()
+        self.finish()
+        self.run_pass()
+        (self.root / "status.json").write_text(json.dumps({"pulls": [{"jobs": [JOBS[0]], "state": "closed", "deploy": "none"}]}))
+        for _ in range(2):
+            self.assertEqual((0, "review"), (self.run_pass(), self.status()))
+        self.assertEqual(1, sum("closed without a merge" in comment["body"] for comment in self.card()["comments"]))
+        self.move()
+        self.run_pass()
+        self.assertNotIn("--resume", self.starts()[-1]["words"])
+
+    def test_an_unreadable_status_changes_nothing(self):
+        self.add(status="review")
+        for text in ("", "[]", '{"pulls": 3}', '{"pulls": [{"jobs": 7}]}', '{"pulls": [null]}'):
+            (self.root / "status.json").write_text(text)
+            self.assertEqual((0, "review"), (self.run_pass(), self.status()), text)
 
     def test_passes_follow_each_other_only_while_something_builds(self):
         outcomes = [(0, True), (0, True), (0, False), (0, True)]

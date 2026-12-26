@@ -154,5 +154,6 @@ Whatever has not been reviewed runs where it can reach neither a credential nor 
 - [Scheduled maintenance](maintenance.md) documents local runs, timer installation, backends, and every `MAINT_*` variable.
 - [agent-dispatch](agent-dispatch.md) documents the wrapper a chat router uses to run headless Claude Code workers.
 - [Agent boxes](agent-boxes.md) documents the two machines behind an unattended agent, the gates between them, and how to set them up.
+- [The board on the phone](board.md) documents the web app on the brain that starts, shows and reviews builds.
 - [Forgejo runner](forgejo-runner.md) documents the isolated CI runner, what a job can still reach, and its watchdog.
 - [Builder](builder.md) documents the isolated container that builds changes, and what is checked before one becomes a pull request.

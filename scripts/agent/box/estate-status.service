@@ -1,0 +1,11 @@
+[Unit]
+Description=Tell the board how builds, pull requests and deploys stand
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/agent-dispatch/env
+EnvironmentFile=%h/.config/estate-status.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# It stays while a build runs and then ends; the timer and the path start it again.
+ExecStart=/usr/local/lib/agent-dispatch/estate_status.py --watch 600
+TimeoutStartSec=20min

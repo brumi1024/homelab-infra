@@ -23,11 +23,11 @@ UNITS = ".config/systemd/user/"
 SERVERS = [{"name": "rc-infra", "repo": "infra"}, {"name": "rc-house", "repo": "house", "env_file": True}]
 BRIEFS = [{"source": "notes/brief.md", "target": ".hermes.md"}]
 FILES = {
-    "brain": VARS["agent_box_brain_files"] + VARS["agent_box_brief_files"],
+    "brain": VARS["agent_box_brain_files"] + VARS["agent_box_brief_files"] + VARS["agent_box_board_files"],
     "ops": VARS["agent_box_home_files"]["ops"],
 }
 STARTED = {
-    "brain": ["board-dispatch.timer", "qmd.service", "qmd-index.path", "hermes-brief-sync.path"],
+    "brain": ["board-dispatch.timer", "qmd.service", "qmd-index.path", "hermes-brief-sync.path", "board.service"],
     "ops": VARS["agent_box_units"]["ops"],
 }
 PRIVATE = re.compile(
@@ -102,7 +102,7 @@ class FilesTest(unittest.TestCase):
             with self.subTest(side):
                 known = units(side)
                 self.assertLessEqual(set(started), set(known))
-                self.assertEqual({name for name in known if name.endswith((".timer", ".path"))}, {name for name in started if name != "qmd.service"})
+                self.assertEqual({name for name in known if name.endswith((".timer", ".path"))}, {name for name in started if name not in ("qmd.service", "board.service")})
                 self.assertLessEqual({Path(name).stem + ".service" for name in started}, set(known))
 
     def test_every_program_of_a_unit_is_there(self):
@@ -165,7 +165,7 @@ class RoleTest(unittest.TestCase):
         user = getpass.getuser()
         variables = {
             "world": str(self.world), "parts": parts, "agent_box_mode": side, "agent_box_home": str(self.home), "agent_box_user": {"uid": os.getuid()},
-            "agent_box_side": {"user": user}, "agent_box_remote_control": SERVERS if side == "ops" else [], "agent_box_briefs": BRIEFS,
+            "agent_box_side": {"user": user}, "agent_box_remote_control": SERVERS if side == "ops" else [], "agent_box_briefs": BRIEFS, "agent_box_board": True,
             "ansible_python_interpreter": sys.executable,
         }
         result = subprocess.run(

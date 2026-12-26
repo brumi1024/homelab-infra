@@ -4,6 +4,9 @@ Description=Copy the Hermes briefs from the notes mirror into hermes's home
 
 [Service]
 Type=oneshot
+# The address of the board is no part of any repository, so it is filled in here.
+Environment=BOARD_PUBLIC_URL=
+EnvironmentFile=-%h/.config/board.env
 {% for brief in agent_box_briefs %}
-ExecStart=/usr/bin/install -m 0644 /srv/agent-hub/mirrors/{{ brief.source }} %h/{{ brief.target }}
+ExecStart=/usr/bin/sh -c 'sed "s|@BOARD_URL@|$BOARD_PUBLIC_URL|g" "$1" > "$2.new" && mv "$2.new" "$2"' sh /srv/agent-hub/mirrors/{{ brief.source }} %h/{{ brief.target }}
 {% endfor %}

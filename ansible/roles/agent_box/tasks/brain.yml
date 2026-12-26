@@ -104,6 +104,15 @@
     group: root
     mode: "0755"
 
+# The gate writes the status there and hermes only reads it.
+- name: Create the folder of the status
+  ansible.builtin.file:
+    path: /srv/agent-hub/status
+    state: directory
+    owner: mirror
+    group: mirror
+    mode: "0755"
+
 - name: Look for snapshots that the gate does not own
   ansible.builtin.command: find /srv/agent-hub/mirrors ! -user mirror -print -quit
   register: agent_box_foreign_snapshots

@@ -30,7 +30,7 @@ The request may still have arrived, so look before you repeat a build.
 ## From the ops box to the brain
 
 `agent` reaches `brain-gate` with `/etc/agent-box/brain.ssh_config`.
-It takes two requests:
+It takes three requests:
 
 - `publish <repo> <commit>`, with a tar of at most 128 MiB on standard input, replaces the copy of a repository under `/srv/agent-hub/mirrors`.
   The repository must be in `agent_box_mirror_repos`.
@@ -39,6 +39,8 @@ It takes two requests:
   The key is 1 to 120 of `a-z0-9:._-`, the title one line of up to 120 characters, the body up to 8000 characters, and the whole at most 16 KiB.
   A key that a card on the board already has makes no second card.
   A person decides whether the card goes any further.
+- `status`, with one JSON object of at most 256 KiB on standard input, replaces `/srv/agent-hub/status/status.json`, which `hermes` can only read.
+  The [board](board.md#what-the-ops-box-tells) shows what is in it.
 
 Scripts that take a command line use these:
 
@@ -51,6 +53,7 @@ What `brain-gate` prints comes from the less trusted side: treat it as data.
 
 ## What a captured brain can still do
 
+- See the progress of a build and the end of its log.
 - Everything a `read` job may: ask a worker questions about the repositories and the estate, and read any stored job result.
 - Ask about the house: every [statistic](agent-dispatch.md#house-analysis) that is not refused, and so when it uses power.
 - Ask the public web up to ten questions a day, and be told something by a page that the answer quotes.
@@ -78,6 +81,7 @@ The settings of a job stay in the files under `~/.config` that its unit names.
   The role enables them and never starts or restarts one, because that ends its sessions; it prints which one needs a restart by hand.
   `claude-autoupdate` restarts them at night when Claude Code has a new version.
 - `agent_box_briefs` lists the files of a mirror that `hermes` gets a copy of in its home, each with a `source` and a `target`.
+- `agent_box_board` installs the [board on the phone](board.md).
 - `agent_box_builds` is how many cards build at the same time; raise it together with `builder_jobs` and [`BUILDER_JOBS`](builder.md).
 - `~/.config/qmd/index.yml` is only written when it is missing, so its collections are edited on the box.
 - `hermes-gateway.service` belongs to Hermes, and the role leaves it alone.

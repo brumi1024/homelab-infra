@@ -1,0 +1,21 @@
+[Unit]
+Description=The board on the phone, loopback only behind Tailscale Serve
+
+[Service]
+EnvironmentFile=%h/.config/board.env
+ExecStart=/usr/bin/python3 -I /usr/local/lib/board/server.py
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+MemoryMax=128M
+MemorySwapMax=0
+TasksMax=64
+
+[Install]
+WantedBy=default.target

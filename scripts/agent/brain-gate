@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Forced command of the user `mirror`: takes a repository snapshot or a card from the ops box. See docs/agent-boxes.md.
-# Requests: publish <repo> <commit>, with a tar on standard input; card, with one JSON object on standard input.
+# Requests: publish <repo> <commit>, with a tar on standard input; card or status, with one JSON object on standard input.
 
 set -Eeuo pipefail
 
@@ -8,6 +8,8 @@ export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 readonly max_archive=$(( 128 * 1024 * 1024 ))
 readonly max_card=16384
+readonly max_status=$(( 256 * 1024 ))
+readonly status_dir=/srv/agent-hub/status
 readonly spool=/var/lib/brain-gate
 readonly repos=/etc/agent-box/mirror-repos
 
@@ -39,11 +41,26 @@ card() {
     printf '%s\n' "$answer"
 }
 
+# hermes only reads it, and the board checks each field that it shows.
+status() {
+    # Not local, because the trap runs after the function.
+    new_status=$(mktemp "$status_dir/.new.XXXXXX") || refuse 'the status cannot be written' 1
+    trap 'rm -f "$new_status"' EXIT
+    timeout 30 head -c $(( max_status + 1 )) > "$new_status" || refuse 'the status did not arrive in time' 1
+    (( $(stat -c %s "$new_status") <= max_status )) || refuse 'the status is too large'
+    timeout 10 jq -se 'length == 1 and (.[0] | type == "object" and .v == 1 and (.at | type == "number"))' "$new_status" >/dev/null 2>&1 \
+        || refuse 'the status is malformed'
+    chmod 0644 "$new_status"
+    mv "$new_status" "$status_dir/status.json"
+}
+
 request=${SSH_ORIGINAL_COMMAND:-}
 if [[ "$request" =~ ^publish\ ([a-z0-9][a-z0-9-]{0,63})\ ([0-9a-f]{40})$ ]]; then
     publish "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 elif [[ "$request" == card ]]; then
     card
+elif [[ "$request" == status ]]; then
+    status
 else
-    refuse 'the requests are: publish <repo> <40-digit commit>, card'
+    refuse 'the requests are: publish <repo> <40-digit commit>, card, status'
 fi

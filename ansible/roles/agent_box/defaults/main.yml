@@ -14,7 +14,7 @@ agent_box_peer_gate_key: ""
 # Brain: resolvers that hermes may ask, beside the internet and the gate.
 agent_box_resolvers: []
 # Brain: loopback ports that only hermes and root may open.
-agent_box_hermes_ports: [8642, 8644, 9119]
+agent_box_hermes_ports: [8642, 8644, 8650, 9119]
 # Brain: repositories that the ops box may publish a snapshot of.
 agent_box_mirror_repos: []
 # Brain: "<address> <port>" pairs at home that answer root and must refuse hermes.
@@ -24,6 +24,10 @@ agent_box_canaries: []
 # mirrors change, each with a source below /srv/agent-hub/mirrors and a target
 # below its home. While it is empty, hermes-brief-sync is not installed.
 agent_box_briefs: []
+
+# Brain: serve the board on the phone. It needs ~/.config/board.env, see
+# docs/board.md.
+agent_box_board: false
 
 # Brain: cards that build at the same time, one per repository. The builder's
 # builder_jobs and BUILDER_JOBS on the ops box are the limits behind it.

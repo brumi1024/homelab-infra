@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turn cards that a person moved to Ready or To do on the Hermes board into change jobs. See docs/agent-dispatch.md.
 
-A pass hands finished builds back to their cards and starts the next ones where a slot is free, one for each repository.
+A pass hands finished builds back to their cards, closes those whose pull request is merged and deployed, and starts the next ones where a slot is free, one for each repository.
 A timer or the board's page starts the first pass; while something builds, more follow, so that a new card or an end is seen in seconds.
 """
 
@@ -183,6 +183,31 @@ def give_up(board: Board, notes: Notes, card: dict, result: dict, place: str) ->
     notes.write(card["id"], job=None, beat=None, **({"delivered": None} if reason == "usage" else {}))
 
 
+def delivered_pulls(file: Path) -> dict[str, dict]:
+    """The pull requests that estate-status reports, by the job that opened or continued them."""
+    try:
+        pulls = json.loads(file.read_text())["pulls"]
+        return {job: pull for pull in pulls for job in pull.get("jobs") or [] if JOB.fullmatch(job)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def close(board: Board, notes: Notes, card: dict, pulls: dict[str, dict]) -> None:
+    """Move a card from Review to Done once its change is where it should be; without a merge a person decides."""
+    note = notes.read(card["id"])
+    pull = pulls.get(note.get("delivered", ""))
+    if not pull:
+        return
+    if pull.get("state") == "merged" and pull.get("deploy") in ("none", "done"):
+        where = " ".join(str(pull.get("deploy_note") or "").split())[:300]
+        board("complete", card["id"], "--force", "--summary", f"Merged{' and deployed' if pull['deploy'] == 'done' else ''}. {where}".strip())
+        notes.write(card["id"], delivered=None)
+        print(f"{card['id']} is done")
+    elif pull.get("state") == "closed":
+        notes.write(card["id"], delivered=None)
+        board.comment(card["id"], "The pull request was closed without a merge, so this card stays here. Archive it, or resume it to build anew.")
+
+
 STARTED, NEXT, WAIT = "started", "next", "wait"
 
 
@@ -230,7 +255,7 @@ def start(board: Board, dispatch: Dispatcher, notes: Notes, card: dict) -> str:
     return NEXT
 
 
-def one_pass(board: Board, dispatch: Dispatcher, notes: Notes, builds: int) -> tuple[int, bool]:
+def one_pass(board: Board, dispatch: Dispatcher, notes: Notes, builds: int, status: Path) -> tuple[int, bool]:
     """How many steps failed, and whether something builds."""
     failures, building = 0, []
     try:
@@ -240,6 +265,13 @@ def one_pass(board: Board, dispatch: Dispatcher, notes: Notes, builds: int) -> t
             except (Failed, subprocess.TimeoutExpired) as error:
                 failures += 1
                 print(f"board_dispatch: {card['id']}: {error}", file=sys.stderr)
+        if pulls := delivered_pulls(status):
+            for card in board.cards("review"):
+                try:
+                    close(board, notes, card, pulls)
+                except (Failed, subprocess.TimeoutExpired) as error:
+                    failures += 1
+                    print(f"board_dispatch: {card['id']}: {error}", file=sys.stderr)
         building = [repository(card) for card in board.cards("running")]
         if notes.read(QUEUE).get("until", 0) > time.time():
             return failures, bool(building)
@@ -278,7 +310,8 @@ def main() -> int:
         environment("BOARD_DISPATCH_COMMAND", "sudo -n -u agent /usr/local/bin/agent-dispatch"))))
     notes = Notes(Path(environment("BOARD_DISPATCH_STATE", str(Path.home() / ".local/state/board-dispatch"))))
     builds = int(environment("BOARD_DISPATCH_BUILDS", "1"))
-    failures = watch(lambda: one_pass(board, dispatch, notes, builds), int(environment("BOARD_DISPATCH_WATCH_SECONDS", "0")))
+    status = Path(environment("BOARD_STATUS_FILE", "/srv/agent-hub/status/status.json"))
+    failures = watch(lambda: one_pass(board, dispatch, notes, builds, status), int(environment("BOARD_DISPATCH_WATCH_SECONDS", "0")))
     return 1 if failures else 0
 
 
