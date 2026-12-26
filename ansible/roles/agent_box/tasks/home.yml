@@ -48,11 +48,15 @@
         timeout: 60
       when: agent_box_mode == 'brain' and agent_box_search_model
 
-    # QMD writes its default models there when it is set up, and they win over those that its unit names.
+    # QMD writes the models it runs with there, and they win over those that its unit names, so only the unit's own may stay.
     - name: Leave the choice of the models to the unit
       ansible.builtin.replace:
         path: "{{ agent_box_home }}/.config/qmd/index.yml"
-        regexp: '^models:\n(?:[ \t]+.*(?:\n|\Z))+'
+        regexp: '^models:\n(?!{{ agent_box_unit_models }}(?:\n(?![ \t])|\Z))(?:[ \t]+.*(?:\n|\Z))+'
+      vars:
+        agent_box_unit_models: >-
+          {{ '  embed: ' ~ (agent_box_home | regex_escape) ~ '/\.local/share/qmd/embed\.gguf'
+             ~ '\n  generate: /nowhere/generate\n  rerank: /nowhere/rerank' }}
       register: agent_box_models_removed
       when: agent_box_mode == 'brain' and agent_box_search_model
       failed_when: agent_box_models_removed is failed and not ansible_check_mode
