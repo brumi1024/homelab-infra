@@ -51,10 +51,11 @@ answer=$work/answer.json
 git diff --binary --full-index --no-renames --no-ext-diff --no-textconv --no-color "$start_commit" HEAD > "$out/change.patch"
 
 index=0
-while IFS= read -r file; do
+while IFS= read -r file && IFS= read -r before; do
     index=$(( index + 1 ))
     cp -- "$BUILD_PICTURES/$(basename -- "$file")" "$out/picture-$index.png" 2>/dev/null || true
-done < <(jq -r '.pictures[].file' "$answer")
+    [[ -z "$before" ]] || cp -- "$BUILD_PICTURES/$(basename -- "$before")" "$out/picture-$index-before.png" 2>/dev/null || true
+done < <(jq -r '.pictures[] | .file, .before // "" | gsub("\n"; "")' "$answer")
 
 uncommitted=$(git status --porcelain | cut -c4- | head -n 20 | jq -Rsc 'split("\n") | map(select(. != ""))')
 jq --argjson uncommitted "$uncommitted" '. + {uncommitted: $uncommitted}' "$answer" > "$out/result.json"

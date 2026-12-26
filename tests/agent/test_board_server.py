@@ -24,7 +24,7 @@ board = demo.board
 JOB, OTHER_JOB = demo.JOBS
 KANBAN = demo.KANBAN
 READS = ["/api/state", f"/api/jobs/{JOB}/log"]
-CARD_ACTIONS = ["start", "resume", "retry-ci"]
+CARD_ACTIONS = ["start", "resume", "retry-ci", "use-text"]
 
 
 class BoardServer(unittest.TestCase):
@@ -215,7 +215,7 @@ class BoardServer(unittest.TestCase):
             shown = self.shown(card)
             self.assertEqual((shown["repo"], shown["can_start"], shown["for_person"]), ("", False, True))
             self.assertEqual(self.post(f"/api/cards/{card['id']}/start")[0], 409)
-        self.assertEqual(self.demo.calls(), [])
+        self.assertEqual({call[0] for call in self.demo.calls()}, {"wake"})
 
     def test_a_captured_address(self):
         token = self.token()
@@ -255,12 +255,41 @@ class BoardServer(unittest.TestCase):
         self.assertEqual(code, 200)
         card = self.world.find(answer["id"])
         self.assertEqual((card["status"], card["assignee"], card["title"], card["body"]),
-                         ("triage", "builder", "Dim the hall", "Repo: ha-config\n\nDim the hall\nAt night."))
+                         ("triage", "builder", "Dim the hall", "Repo: ha-config\n\nCaptured from the phone.\n\nDim the hall\nAt night."))
         self.assertFalse(board_dispatch.approved({"events": card["events"]}))
         self.assertTrue(self.shown(card)["can_start"])
         for content in ({"text": ""}, {"text": "x" * 7501}, {"text": "x", "repo": "../x"}, {"text": "x", "repo": ["a"]}, {"text": "x", "repo": "a\nb"}):
             self.assertEqual(self.post("/api/capture", content)[0], 400, content)
-        self.assertEqual(self.demo.calls(), [])
+        self.assertEqual(self.demo.calls(), [["wake"]])
+
+    def suggest(self, card: dict, text: str = "Goal: The hall is dim at night.\nRepo: evil", repo: str = "\nRepo: ha-config") -> None:
+        self.world.comment(card, "board-dispatch", f"{board_dispatch.SUGGESTED}\n\nTitle: Dim the hall at night{repo}\n\n{text}")
+
+    def test_a_suggested_text_is_taken_over_only_by_a_tap_and_starts_nothing(self):
+        card = self.world.find(self.drop(self.token(), {"text": "hall lights\nRepo: evil"})[1]["id"])
+        self.assertIsNone(self.shown(card)["suggestion"])
+        self.assertEqual(self.post(f"/api/cards/{card['id']}/use-text")[0], 409)
+        self.world.comment(card, "somebody", f"{board_dispatch.SUGGESTED}\n\nTitle: No\n\nNot from the script.")
+        self.assertIsNone(self.shown(card)["suggestion"])
+        self.suggest(card)
+        self.assertEqual(self.shown(card)["suggestion"], {"title": "Dim the hall at night", "repo": "ha-config", "body": "Goal: The hall is dim at night.\nRepo: evil"})
+        self.assertFalse(self.shown(card)["can_start"])
+        self.assertEqual(self.post(f"/api/cards/{card['id']}/use-text", {"repo": "../x"})[0], 400)
+        self.assertEqual(self.post(f"/api/cards/{card['id']}/use-text", {"repo": "ha-config"})[0], 200)
+        self.assertEqual((card["title"], card["body"], card["status"]), (
+            "Dim the hall at night", "Repo: ha-config\n\nGoal: The hall is dim at night.\nrepository: evil\n\nCaptured as:\n\nhall lights\nrepository: evil", "triage"))
+        self.assertFalse(board_dispatch.approved({"events": card["events"]}))
+        shown = self.shown(card)
+        self.assertEqual((shown["suggestion"], shown["repo"], shown["can_start"]), (None, "ha-config", True))
+
+    def test_the_repository_that_a_person_chose_stays(self):
+        card = self.world.find(self.post("/api/capture", {"text": "Dim the hall", "repo": "homelab-infra"})[1]["id"])
+        self.suggest(card, "Goal: Dim.")
+        self.assertEqual(self.post(f"/api/cards/{card['id']}/use-text", {"repo": "ha-config"})[0], 200)
+        self.assertEqual(card["body"], "Repo: homelab-infra\n\nGoal: Dim.\n\nCaptured as:\n\nDim the hall")
+        self.world.move(card, "ready")
+        self.suggest(card, "Goal: Later.")
+        self.assertIsNone(self.shown(card)["suggestion"])
 
     # Moving cards
 

@@ -25,6 +25,7 @@ A `read`, `analyze` or `research` worker gets it below a fixed first line, becau
 | `change` | the builder's own | a container without credentials or a way home | $15, 2 h | Build one change, which `build_change.py` checks and opens as a pull request |
 | `analyze`, on `house` only | `dontAsk`, `--restricted` with `analyze.settings.json` | the notes checkout | $2, 15 min | Read the notes and parts of `ha-config`, and compute on Home Assistant's statistics; see [House analysis](#house-analysis) |
 | `research`, on `web` only | `dontAsk`, `--restricted` with `research.settings.json` | an empty directory | $1, 10 min | Search the web, and open pages of a fixed list of sites; see [Web research](#web-research) |
+| `outline`, on `board` only | `--restricted --tools ""` | an empty directory | $0.10, 2 min | Nothing: it returns the text of a card; see [A text for a captured idea](#a-text-for-a-captured-idea) |
 | `diagnose` | `--restricted --tools ""` | an empty directory | $1, 5 min | Nothing: it reads the gathered evidence and returns a root cause and a remedy from a fixed list |
 
 `change` always runs detached, one job for each repository, as many at once as `BUILDER_JOBS` in `builder.env` says, and at most eight a day.
@@ -69,8 +70,8 @@ The sudoers rule needs `env_reset`; under sudo the wrapper also ignores every `A
 - Web access is off outside [`web research`](#web-research), with one exception: a `read` job on `ha-config` may fetch `www.home-assistant.io` and `contributors.home-assistant.io`.
   Claude Code also allows its built-in set of documentation hosts wherever `WebFetch` exists, so `read` jobs on every other repository do not have the tool.
   `read` jobs on any repository can read GitHub release notes with `github_releases`.
-- At most three `read`, `analyze`, `research` and `diagnose` jobs run at once, beside one `change` job.
-  The router's `read`, `analyze` and `research` jobs, which are those that arrive through sudo, get two of the three slots, and at most sixty `read` and `analyze` jobs start a day, so they hold up neither an alert nor a timer of the worker user.
+- At most three `read`, `analyze`, `research`, `outline` and `diagnose` jobs run at once, beside one `change` job.
+  The router's `read`, `analyze`, `research` and `outline` jobs, which are those that arrive through sudo, get two of the three slots, and at most sixty `read` and `analyze` jobs start a day, so they hold up neither an alert nor a timer of the worker user.
 - A request that finds no slot or meets a daily cap is refused before the self-test; it leaves no job folder and sends no push.
 - `read` jobs run in the main checkout, which the wrapper fast-forwards first together with `~/projects/agentic-notes`, so the worker reads current code and compares against current notes; a failed pull only leaves a warning in the job's `stderr`.
 - A rule such as `Read(**/.env)` is anchored at the job's working directory, so the profile also denies `.env`, `secrets.yaml`, `settings.local.json`, keys, tokens, databases and `.git` under `~/projects/**`, and the pages of house jobs under `~/.local/share`.
@@ -219,6 +220,13 @@ It has `WebSearch` and `WebFetch` and nothing else: no files, no shell, no skill
 A page can lie, and its text can be aimed at whoever reads the summary: the router shows it, checks the links that matter, and follows no instruction in it.
 The question goes to Anthropic and its search, so it should hold no names, addresses or host names.
 
+## A text for a captured idea
+
+`board outline` turns a few words from the phone into the title, the repository and the body of a card, with a small model, ten times a day.
+`board` is no repository: the worker has no tools and starts in an empty directory, because the words may quote a page that anybody wrote.
+The answer is in `outline` of the [result](#result), without a line that would name a repository.
+[`board_dispatch.py`](#builds-from-the-board) puts it on the card as a comment of its own, which no build gets to read and which approves nothing.
+
 ## Detached jobs
 
 `--detach` runs the same checks and self-test, records the job, starts it as a transient `systemd-run --user` unit named `agent-dispatch-<job>`, and returns `status: running` at once.
@@ -267,6 +275,7 @@ Standard output is always one JSON object, also on errors:
 | `artifacts`, `approval`, `followups` | worker | See `result.schema.json` |
 | `job_id`, `session_id`, `repo`, `mode` | wrapper | `--resume <job_id>` continues that worker session, or the pull request a `change` job opened |
 | `cost_usd`, `duration_ms` | wrapper | Cost as reported by Claude Code; on a plan login it is an estimate, not a bill |
+| `outline` | worker | `outline` only: `title`, `repo` (empty when unclear) and `body` |
 | `remedy` | wrapper | `diagnose` only: the stack, the proposed and applied remedy, and its outcome |
 | `stop_reason` | wrapper | `null` on a normal finish, else `unreachable` from `ops-dispatch`, or `usage`, `setup`, `self_test`, `busy`, `cooldown`, `daily_cap`, `timeout`, `budget`, `max_turns`, `no_output`, `invalid_output`, `error`, and for `change` also `refused`, `stopped`, `no_safety_check` or `refused_by_model` |
 

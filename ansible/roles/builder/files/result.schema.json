@@ -29,6 +29,7 @@
         "type": "object",
         "properties": {
           "file": {"type": "string", "minLength": 1, "maxLength": 100},
+          "before": {"type": "string", "maxLength": 100},
           "caption": {"type": "string", "minLength": 1, "maxLength": 200}
         },
         "required": ["file", "caption"],

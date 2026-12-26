@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "agent-dispatch outline",
+  "type": "object",
+  "properties": {
+    "title": {"type": "string", "minLength": 1, "maxLength": 120},
+    "repo": {"type": "string", "enum": ["homelab-infra", "komodo-app-stacks", "komodo-resource-syncs", "deploy-komodo-op", "ha-config", ""]},
+    "body": {"type": "string", "minLength": 1, "maxLength": 3000}
+  },
+  "required": ["title", "repo", "body"],
+  "additionalProperties": false
+}

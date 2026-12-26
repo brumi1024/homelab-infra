@@ -199,6 +199,10 @@ class FakeHermes(BaseHTTPRequestHandler):
         elif path.endswith("/comments"):
             world.comment(card, "operator", content["body"])
             self.answer(200, {"ok": True}, *headers)
+        elif self.command == "PATCH" and "status" not in content:
+            card.update({key: content[key] for key in ("title", "body") if key in content})
+            world.event(card, "edited")
+            self.answer(200, {"task": world.shown(card)}, *headers)
         elif self.command == "PATCH":
             if card.get("waits"):
                 self.answer(409, {"detail": "Cannot move to 'ready': blocked by parent(s) not done"}, *headers)
@@ -315,6 +319,9 @@ def fill(demo: Demo) -> dict:
     world.event(red, "review_requested", summary="The health check now fails when the database is gone, so the stack restarts by itself.")
     world.add("Sort the scripts by what they touch", "Repo: homelab-infra", "done", age=400000, started_at=int(now - 300000), completed_at=int(now - 200000))
     pictures = f"{demo.previews}/pictures"
+    captured = world.add("hall lights too bright when the kids get up", "Captured from the phone.\n\nhall lights too bright when the kids get up")
+    world.comment(captured, "board-dispatch", "Suggested text. Nothing changes until you take it over.\n\nTitle: Softer hall lights in the morning\nRepo: ha-config\n\n"
+                  f"Goal: The hall lights come on at a low level at night.\nAcceptance:\n- Between 22:00 and 06:00 motion turns them on dimmed.\nRisk: low - one automation.\nOpen: How bright is right? {HOSTILE}")
     status = {
         "v": 1, "at": now - 12, "login": {"expires_at": now + 5.4 * 86400, "days_left": 5}, "slots": {"build": [2, 2], "read": [0, 2]},
         "jobs": [

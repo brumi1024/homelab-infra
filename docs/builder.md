@@ -9,7 +9,7 @@ What comes back is checked before it becomes a pull request, and a person merges
 1. The router hands a request to `agent-dispatch <repo> change` on the agent box.
 2. `build_change.py` packs the current `main` as a Git bundle and passes it to `build-job` in the builder, over SSH to the Proxmox host and then `pct exec`.
 3. The builder unpacks the copy, runs `make setup` when the repository has that target, and starts the agent on a new branch.
-4. Its commits leave as one patch, beside a structured answer, up to eight pictures and the logs.
+4. Its commits leave as one patch, beside a structured answer, up to twelve pictures and the logs.
 5. `build_change.py` applies the patch in a scratch repository and checks the result.
 6. Where a reviewer is configured, it reads the request and the diff; a serious finding goes back to the builder once, and the new version is checked and reviewed again.
 7. The change is committed under the agent box's Git identity and becomes a pull request with the review in its description.
@@ -95,6 +95,8 @@ CI runs the same unread code, so a self-hosted runner needs the same lock; see [
 
    `FORGEJO_URL` is needed only for pictures in pull requests on Forgejo.
    Public repositories get no pictures.
+   `BUILDER_PICTURES=<folder>` and `BUILDER_PICTURES_URL=https://<ops box>.<tailnet>/pictures` show the pictures of every build on the board, before and after.
+   Only their pixels are kept, for 30 days, and `tailscale serve --bg --set-path /pictures <folder>` publishes the folder to the tailnet.
    `BUILDER_JOBS` allows as many builds at once as `builder_jobs` on the builder; without it there is one.
    `BUILDER_PRICES=<input>,<output>,<cache read>,<cache write>`, in USD for a million tokens, gives an estimate of the cost while a build runs.
 6. Where a repository is public, list what must never appear there in `~/.config/agent-dispatch/private-patterns`, one regular expression per line: a personal domain, the name of the tailnet, a public address.

@@ -71,7 +71,9 @@ if grep -q 'and pry' "$1"; then
 fi
 printf 'b\n' > a.txt
 git commit -qam 'Use b'
-jq -n '{status: "ok", summary: "Done.", title: "Use b", description: "", checks: [], check_live: [], undo: "", pictures: [],
+for name in after before alone; do printf '%s' "$name" > "$BUILD_PICTURES/$name.png"; done
+jq -n '{status: "ok", summary: "Done.", title: "Use b", description: "", checks: [], check_live: [], undo: "",
+    pictures: [{file: "after.png", before: "before.png", caption: "One"}, {file: "../alone.png", caption: "Two"}],
     followups: [], stop_reason: null, cost_usd: 0}' > "$4"
 AGENT
 chmod 0755 /usr/local/lib/builder/agents/fake
