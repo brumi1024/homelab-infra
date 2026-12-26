@@ -63,32 +63,38 @@ agent_box_files:
 agent_box_home_files:
   brain: >-
     {{ agent_box_brain_files + (agent_box_brief_files if agent_box_briefs else []) + (agent_box_board_files if agent_box_board else []) }}
-  ops:
-    - {src: checkout-sync, dest: .local/bin/checkout-sync, mode: "0755"}
-    - {src: claude-autoupdate.j2, dest: .local/bin/claude-autoupdate, mode: "0755"}
-    - {src: claude-login-check.j2, dest: .local/bin/claude-login-check, mode: "0755"}
-    - {src: mirror-check.j2, dest: .local/bin/mirror-check, mode: "0755"}
-    - {src: mirror-sync, dest: .local/bin/mirror-sync, mode: "0755"}
-    - {src: renovate-triage, dest: .local/bin/renovate-triage, mode: "0755"}
-    - {src: checkout-sync.service, dest: .config/systemd/user/checkout-sync.service}
-    - {src: checkout-sync.timer, dest: .config/systemd/user/checkout-sync.timer}
-    - {src: claude-autoupdate.service, dest: .config/systemd/user/claude-autoupdate.service}
-    - {src: claude-autoupdate.timer, dest: .config/systemd/user/claude-autoupdate.timer}
-    - {src: claude-login-check.service, dest: .config/systemd/user/claude-login-check.service}
-    - {src: claude-login-check.timer, dest: .config/systemd/user/claude-login-check.timer}
-    - {src: estate-status.path, dest: .config/systemd/user/estate-status.path}
-    - {src: estate-status.service, dest: .config/systemd/user/estate-status.service}
-    - {src: estate-status.timer, dest: .config/systemd/user/estate-status.timer}
-    - {src: homelab-maint.service, dest: .config/systemd/user/homelab-maint.service}
-    - {src: homelab-maint.timer, dest: .config/systemd/user/homelab-maint.timer}
-    - {src: mirror-check.service, dest: .config/systemd/user/mirror-check.service}
-    - {src: mirror-check.timer, dest: .config/systemd/user/mirror-check.timer}
-    - {src: mirror-sync.service, dest: .config/systemd/user/mirror-sync.service}
-    - {src: mirror-sync.timer, dest: .config/systemd/user/mirror-sync.timer}
-    - {src: renovate-triage.service, dest: .config/systemd/user/renovate-triage.service}
-    - {src: renovate-triage.timer, dest: .config/systemd/user/renovate-triage.timer}
-    - {src: renovate-undo.service, dest: .config/systemd/user/renovate-undo.service}
-    - {src: renovate-undo.timer, dest: .config/systemd/user/renovate-undo.timer}
+  ops: "{{ agent_box_ops_files + (agent_box_merge_deploy_files if agent_box_merge_deploy else []) }}"
+
+agent_box_ops_files:
+  - {src: checkout-sync, dest: .local/bin/checkout-sync, mode: "0755"}
+  - {src: claude-autoupdate.j2, dest: .local/bin/claude-autoupdate, mode: "0755"}
+  - {src: claude-login-check.j2, dest: .local/bin/claude-login-check, mode: "0755"}
+  - {src: mirror-check.j2, dest: .local/bin/mirror-check, mode: "0755"}
+  - {src: mirror-sync, dest: .local/bin/mirror-sync, mode: "0755"}
+  - {src: renovate-triage, dest: .local/bin/renovate-triage, mode: "0755"}
+  - {src: checkout-sync.service, dest: .config/systemd/user/checkout-sync.service}
+  - {src: checkout-sync.timer, dest: .config/systemd/user/checkout-sync.timer}
+  - {src: claude-autoupdate.service, dest: .config/systemd/user/claude-autoupdate.service}
+  - {src: claude-autoupdate.timer, dest: .config/systemd/user/claude-autoupdate.timer}
+  - {src: claude-login-check.service, dest: .config/systemd/user/claude-login-check.service}
+  - {src: claude-login-check.timer, dest: .config/systemd/user/claude-login-check.timer}
+  - {src: estate-status.path, dest: .config/systemd/user/estate-status.path}
+  - {src: estate-status.service, dest: .config/systemd/user/estate-status.service}
+  - {src: estate-status.timer, dest: .config/systemd/user/estate-status.timer}
+  - {src: homelab-maint.service, dest: .config/systemd/user/homelab-maint.service}
+  - {src: homelab-maint.timer, dest: .config/systemd/user/homelab-maint.timer}
+  - {src: mirror-check.service, dest: .config/systemd/user/mirror-check.service}
+  - {src: mirror-check.timer, dest: .config/systemd/user/mirror-check.timer}
+  - {src: mirror-sync.service, dest: .config/systemd/user/mirror-sync.service}
+  - {src: mirror-sync.timer, dest: .config/systemd/user/mirror-sync.timer}
+  - {src: renovate-triage.service, dest: .config/systemd/user/renovate-triage.service}
+  - {src: renovate-triage.timer, dest: .config/systemd/user/renovate-triage.timer}
+  - {src: renovate-undo.service, dest: .config/systemd/user/renovate-undo.service}
+  - {src: renovate-undo.timer, dest: .config/systemd/user/renovate-undo.timer}
+
+agent_box_merge_deploy_files:
+  - {src: merge-deploy.service, dest: .config/systemd/user/merge-deploy.service}
+  - {src: merge-deploy.timer, dest: .config/systemd/user/merge-deploy.timer}
 
 agent_box_brain_files:
   - {src: alert-dispatch.sh, dest: .hermes/scripts/alert-dispatch.sh, mode: "0755"}
@@ -117,17 +123,19 @@ agent_box_units:
       + (['hermes-brief-sync.path'] if agent_box_briefs else [])
       + (['board.service'] if agent_box_board else [])
     }}
-  ops:
-    - checkout-sync.timer
-    - claude-autoupdate.timer
-    - claude-login-check.timer
-    - estate-status.path
-    - estate-status.timer
-    - homelab-maint.timer
-    - mirror-check.timer
-    - mirror-sync.timer
-    - renovate-triage.timer
-    - renovate-undo.timer
+  ops: "{{ agent_box_ops_units + (['merge-deploy.timer'] if agent_box_merge_deploy else []) }}"
+
+agent_box_ops_units:
+  - checkout-sync.timer
+  - claude-autoupdate.timer
+  - claude-login-check.timer
+  - estate-status.path
+  - estate-status.timer
+  - homelab-maint.timer
+  - mirror-check.timer
+  - mirror-sync.timer
+  - renovate-triage.timer
+  - renovate-undo.timer
 
 agent_box_home: "/home/{{ agent_box_side.user }}"
 
