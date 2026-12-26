@@ -407,6 +407,28 @@ done
 [[ $(cat "$gather_out/checks/home-drift.out") == 'drift -i home in ha-config' ]]
 [[ $(cat "$gather_out/checks/sequoia-validate.out") == 'validate -i sequoia in ha-config' ]]
 
+# Anyone can open an issue in a public repository, and the dashboard text reaches the interpreter:
+# only an issue that Renovate opened is read, whatever a stranger's issue is called.
+dashboard_bin=$tmp_dir/dashboard-bin
+dashboard_out=$tmp_dir/dashboard-out
+mkdir -p "$dashboard_bin" "$gather_projects/komodo-app-stacks"
+cat > "$dashboard_bin/gh" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+case "$1 $2" in
+    "issue list") if [[ " $* " == *" --author app/renovate "* ]]; then printf '6\n'; else printf '99\n'; fi ;;
+    "issue view") if [[ $3 == 6 ]]; then printf 'dashboard body\n'; else printf 'planted text\n'; fi ;;
+    *) printf 'unexpected gh command: %s\n' "$*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$dashboard_bin/gh"
+PATH="$dashboard_bin:$bare_bin:/usr/bin:/bin" MAINT_REPO_DIR="$gather_repo" MAINT_PROJECTS_DIR="$gather_projects" \
+    MAINT_SKIP_REPOS=1 MAINT_SKIP_HA=1 MAINT_TEST_MODE_FILE="$mode_file" \
+    MAINT_TEST_COUNTER_FILE="$counter_file" MAINT_TEST_MAKE_LOG="$calls/make" \
+    "$repo_root/scripts/maint/gather.sh" "$dashboard_out" > /dev/null
+grep -qx $'renovate-dashboard\t0' "$dashboard_out/manifest.tsv"
+[[ $(cat "$dashboard_out/checks/renovate-dashboard.out") == 'dashboard body' ]]
+
 # The age of each guest's last backup, from one read-only SSH call.
 cat > "$fake_bin/ssh" <<'EOF'
 #!/usr/bin/env bash
