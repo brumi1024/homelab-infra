@@ -44,7 +44,8 @@ look() {
 case "$action" in
     submit)
         exec 9>/run/build-job.lock
-        flock -n 9 || die 'another job is being submitted' "$busy"
+        # Two builds may start in the same second, and each has a slot.
+        flock -w 300 9 || die 'another job is being submitted' "$busy"
         (( $(running 'build-job@*.service') < max_jobs )) || die "$max_jobs job(s) already running" "$busy"
         [[ -s /etc/builder/plan.conf || -s /etc/builder/api.conf ]] || die 'no model credential is installed'
         [[ ! -e "$dir" ]] || die 'this job already exists' 2
