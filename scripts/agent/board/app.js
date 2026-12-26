@@ -156,6 +156,8 @@ function copyButton(text, what) {
 
 // Parts of cards
 
+const knownRepos = () => [...new Set((state ? state.cards : []).map((card) => card.repo).filter(Boolean))].sort();
+
 const lamp = (kind, text) => el("span", { class: `lamp ${kind}`, text });
 const heading = (text, count) => el("h2", { class: "group" }, text, count === undefined ? null : el("span", { text: count }));
 const empty = (text, more) => el("div", { class: "empty" }, el("p", { text }), more ? el("p", { class: "quiet", text: more }) : null);
@@ -181,8 +183,21 @@ function startButton(card) {
 
 function inboxCard(card) {
   const body = bodyOf(card).replace(/\s+/g, " ");
-  return el("article", {}, cardHead(card, card.for_person ? lamp("wait", "Needs you") : null), body ? el("p", { class: "brief", text: body }) : null,
+  return el("article", {}, cardHead(card, card.suggestion ? lamp("run", "Text suggested") : card.for_person ? lamp("wait", "Needs you") : null), body ? el("p", { class: "brief", text: body }) : null,
     card.can_start && !card.queued ? startButton(card) : null);
+}
+
+// The text is a model's, so it shows as a proposal with the choice that only a person makes.
+function suggestionPanel(card) {
+  const text = card.suggestion;
+  if (!text) return null;
+  const chosen = el("select", { id: `repo-${card.id}` }, el("option", { value: "", text: "Decide later" }),
+    [...new Set([...knownRepos(), text.repo].filter(Boolean))].sort().map((name) => el("option", { value: name, text: name, selected: name === text.repo })));
+  return el("section", { class: "opinion" },
+    el("div", { class: "marks" }, el("strong", { text: "Suggested text" })),
+    el("h3", { text: text.title }), el("p", { class: "words", text: text.body }),
+    card.repo ? null : el("div", { class: "field" }, el("label", { for: chosen.id, text: "Repository" }), chosen),
+    el("button", { text: "Use this text", onclick: (event) => act(event.currentTarget, `/cards/${card.id}/use-text`, { repo: card.repo || chosen.value }, "The card has the new text. Start the build when it says what you want.") }));
 }
 
 function stateLamp(card) {
@@ -366,7 +381,7 @@ function infraPanel(entry) {
 function captureForm() {
   const field = el("textarea", { id: "idea", rows: "7", maxlength: "7500", placeholder: "What should be different, and how you will know it works" });
   field.value = drafts.get("capture") || "";
-  const repos = [...new Set((state ? state.cards : []).map((card) => card.repo).filter(Boolean))].sort();
+  const repos = knownRepos();
   const repo = el("select", { id: "repo" }, el("option", { value: "", text: "Decide later" }), repos.map((name) => el("option", { value: name, text: name })));
   const button = el("button", { class: "go", type: "submit", text: "Save to Inbox", disabled: !field.value.trim() });
   field.addEventListener("input", () => { drafts.set("capture", field.value); button.disabled = !field.value.trim(); });
@@ -457,7 +472,7 @@ const VIEWS = {
       [`page:${id}`, card, () => el("article", { class: "page" }, cardMarks(card, stateLamp(card)),
         bodyOf(card) ? el("p", { class: "words", text: bodyOf(card) }) : null, card.can_start && !card.queued ? startButton(card) : null,
         card.for_person ? el("p", { class: "quiet", text: "Needs you: it names no repository for the builder, so nothing here can start it." }) : null,
-        card.handed_back ? null : pullPanel(card))],
+        suggestionPanel(card), card.handed_back ? null : pullPanel(card))],
       ...(job ? jobParts(job) : []),
       ...(card.handed_back ? [[`card:${id}`, card, () => reviewCard(card, true)]] : []),
       ...(card.comments.length ? [[`comments:${id}`, card.comments, () => el("section", { class: "comments" }, heading("Comments", card.comments.length),

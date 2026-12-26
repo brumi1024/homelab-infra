@@ -7,5 +7,9 @@ Environment=BOARD_DISPATCH_COMMAND=/usr/local/bin/ops-dispatch
 Environment=BOARD_DISPATCH_BUILDS={{ agent_box_builds }}
 # While a build runs it stays and looks every 15 seconds; the timer starts it again afterwards.
 Environment=BOARD_DISPATCH_WATCH_SECONDS=600
+{% if agent_box_board %}
+# A captured idea gets a proposed text, at most ten a day.
+Environment=BOARD_DISPATCH_OUTLINES=1
+{% endif %}
 ExecStart=/usr/local/bin/board-dispatch
 TimeoutStartSec=20min

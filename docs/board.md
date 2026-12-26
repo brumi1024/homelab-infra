@@ -25,6 +25,7 @@ The server accepts each with and without `/board` in front, because a proxy may 
 | `POST /board/api/cards/<id>/start` | login | Moves a card for the builder with a `Repo:` line to Ready |
 | `POST /board/api/cards/<id>/resume` | login | Adds `{"text"}` as a comment and moves the card to Ready |
 | `POST /board/api/cards/<id>/retry-ci` | login | Adds the CI excerpt of the status as a comment and moves the card to Ready |
+| `POST /board/api/cards/<id>/use-text` | login | Replaces title and body of a captured card with the proposed text and the chosen repository; the card stays in Triage |
 | `POST /board/api/jobs/<job>/stop` | login | `ops-dispatch --stop` |
 | `POST /board/api/capture` | login | Makes a card in Triage from `{"text", "repo"}` |
 | `POST /board/api/capture-token` | login | Makes a new capture token, shows it once and ends the old one |
@@ -32,7 +33,7 @@ The server accepts each with and without `/board` in front, because a proxy may 
 
 Every write except the inbox also needs the app's own `Origin` and the header `X-Board: 1`.
 The inbox takes no cookie, ignores every other field, and rewrites the word `Repo:` in the text, so what it takes in can neither start nor name a repository.
-Such a card is for a person: to have it built, write a new one under Capture or add the `Repo:` line in Hermes.
+Such a card is for a person until "Use this text" gives it a repository.
 
 ## Set it up
 
@@ -104,6 +105,13 @@ Create a token under Capture and put it into a Shortcut that takes text and link
 - Get Contents of URL, method POST, address `https://brain.example.ts.net/board/inbox`.
 - A header `Authorization` with the value `Bearer <token>`.
 - A JSON body with `text`, `url` or both.
+
+## A text for a captured idea
+
+Within two minutes a captured card gets a comment with a proposed title, repository and body, written by [`board outline`](agent-dispatch.md#a-text-for-a-captured-idea).
+The page shows it with a choice of the repository, and only "Use this text" puts it on the card, above the words as they were captured.
+The build still needs its own tap on Start Build.
+`agent_box_board` turns it on, one card a pass and ten a day.
 
 ## Tests
 

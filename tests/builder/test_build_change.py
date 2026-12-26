@@ -8,6 +8,7 @@ import io
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -20,9 +21,20 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/agent"))
 import build_change as bc  # noqa: E402
+import pictures  # noqa: E402
 
 JOB, NEXT_JOB = "20260102T030405Z-0a1b2c", "20260102T040506Z-3d4e5f"
-PNG = bc.PNG + b"picture"
+
+
+def png(shade: int = 0, extra: bytes = b"", size: tuple[int, int] = (2, 2), kind: tuple[int, ...] = (8, 0, 0, 0, 0), rows: bytes | None = None) -> bytes:
+    """A small grey picture, with room for what a hostile one would carry."""
+    chunk = pictures.chunk
+    head = struct.pack(">IIBBBBB", *size, *kind)
+    pixels = (b"\0" + bytes([shade]) * size[0]) * size[1] if rows is None else rows
+    return pictures.SIGNATURE + chunk(b"IHDR", head) + extra + chunk(b"IDAT", zlib.compress(pixels, 1)) + chunk(b"IEND", b"")
+
+
+PNG = png()
 FAKE_SSH = r"""#!/usr/bin/env bash
 # The builder's job control, answering from a directory that a test prepared.
 set -eu
@@ -473,6 +485,37 @@ class GitHub(Case):
         result = self.world.run(job=NEXT_JOB, resume=JOB)
         self.assertEqual((result["status"], result["stop_reason"]), ("blocked", "usage"))
 
+    def test_the_board_gets_pictures_before_and_after_of_a_public_repository_too(self):
+        folder = self.world.root / "shown"
+        old, kept = folder / "20251101T000000Z-aaaaaa", folder / "by-hand"
+        for place in (old, kept):
+            place.mkdir(parents=True)
+        with (self.world.root / "config/builder.env").open("a") as settings:
+            settings.write(f"BUILDER_PICTURES={folder}\nBUILDER_PICTURES_URL=https://ops.example/pictures/\n")
+        hidden = png(3, pictures.chunk(b"tEXt", b"Comment\0<script>") + pictures.chunk(b"eXIf", b"where"))
+        self.world.write({"a.txt": "a\n"})
+        self.world.hand_over(self.world.patch(), [hidden, PNG, b"GIF89a"], pictures=[
+            {"file": "../a.png", "before": "b.png", "caption": "Panel\nat night"}, {"file": "c.png", "caption": "New"}, {"file": "d.png", "caption": "Bad"}])
+        (self.world.fake / "out/picture-1-before.png").write_bytes(png(1))
+        self.assertEqual(self.world.run()["status"], "ok")
+        at = f"https://ops.example/pictures/{JOB}"
+        self.assertEqual(json.loads((self.world.jobs / JOB / "pictures.json").read_text()), [
+            {"name": "Panel at night", "before": f"{at}/1-before.png", "after": f"{at}/1-after.png"}, {"name": "New", "before": "", "after": f"{at}/2-after.png"}])
+        saved = (folder / JOB / "1-after.png").read_bytes()
+        self.assertEqual(saved, pictures.redraw(png(3)))
+        self.assertNotIn(b"script", saved)
+        self.assertEqual(sorted(file.name for file in folder.iterdir()), [JOB, "by-hand", "index.html"])
+        self.assertEqual(self.world.refs(), [f"refs/heads/builder/{JOB}", "refs/heads/main"])
+
+    def test_what_is_no_plain_picture_is_left_out(self):
+        for name, raw in {"none": b"", "gif": b"GIF89a", "no pixels": pictures.SIGNATURE, "cut": PNG[:-14], "too many rows": png(rows=b"\0\0\0" * 3),
+                          "too few rows": png(rows=b"\0\0\0"), "filter": png(rows=b"\5\0\0" * 2), "huge": png(size=(16384, 16384)), "wide": png(size=(1 << 30, 1)),
+                          "interlaced": png(kind=(8, 0, 0, 0, 1)), "depth": png(kind=(3, 0, 0, 0, 0)), "no palette": png(kind=(8, 3, 0, 0, 0)),
+                          "bomb": png(rows=bytes(50_000_000))}.items():
+            self.assertIsNone(pictures.redraw(raw), name)
+        self.assertEqual(pictures.redraw(PNG + b"<html>"), pictures.redraw(PNG))
+        self.assertIsNotNone(pictures.redraw(png(kind=(8, 3, 0, 0, 0), extra=pictures.chunk(b"PLTE", b"abc"))))
+
     def test_pictures_do_not_go_to_a_public_repository(self):
         self.world.write({"a.txt": "a\n"})
         self.world.hand_over(self.world.patch(), [PNG], pictures=[{"file": "1.png", "caption": "Picture"}])
@@ -503,19 +546,19 @@ class Forgejo(Case):
         for name in (f"builder-pictures/{old}", f"builder-pictures/{recent}", "builder-pictures/kept-by-hand"):
             self.world.git("push", "-q", "origin", f"HEAD:refs/heads/{name}")
         self.world.write({"app/main.py": "print('hello, 100.101.102.103')\n"})
-        self.world.hand_over(self.world.patch(), [PNG, b"GIF89a", PNG + b"2"],
+        self.world.hand_over(self.world.patch(), [PNG, b"GIF89a", png(2)],
                              pictures=[{"file": f"{n}.png", "caption": f"Picture {n}"} for n in (1, 2, 3)])
         result = self.world.run()
         self.assertEqual(result["artifacts"], [{"kind": "pull_request", "ref": "https://git.example.org/owner/home/pulls/7"}])
 
         title, body = self.options()
         self.assertEqual(title, "Greet the reader")
-        pictures = self.world.git("rev-parse", f"builder-pictures/{JOB}", cwd=self.world.origin)
+        shown = self.world.git("rev-parse", f"builder-pictures/{JOB}", cwd=self.world.origin)
         for number, caption in ((1, "Picture 1"), (2, "Picture 3")):
-            self.assertIn(f"{caption}\n\n![](https://git.example.org/owner/home/raw/commit/{pictures}/{number}.png)", body)
+            self.assertIn(f"{caption}\n\n![](https://git.example.org/owner/home/raw/commit/{shown}/{number}.png)", body)
         self.assertNotIn("Picture 2", body)
-        self.assertEqual(self.world.git("show", f"{pictures}:2.png", cwd=self.world.origin, text=False), PNG + b"2")
-        self.assertEqual(self.world.git("log", "--format=%P", pictures, cwd=self.world.origin), "")
+        self.assertEqual(self.world.git("show", f"{shown}:2.png", cwd=self.world.origin, text=False), pictures.redraw(png(2)))
+        self.assertEqual(self.world.git("log", "--format=%P", shown, cwd=self.world.origin), "")
         self.assertEqual([ref for ref in self.world.refs() if "pictures" in ref],
                          [f"refs/heads/builder-pictures/{name}" for name in (JOB, recent, "kept-by-hand")])
 

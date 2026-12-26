@@ -87,6 +87,15 @@ async function look(browser, theme) {
   }
   await page.waitForTimeout(300);
   await shot("card");
+  if (theme === "dark") {
+    await open("inbox");
+    await page.getByRole("link", { name: /hall lights too bright/ }).click();
+    await page.getByText("Suggested text", { exact: true }).waitFor();
+    await shot("suggestion", true);
+    await page.getByRole("button", { name: "Use this text" }).click();
+    await page.getByRole("button", { name: "Start Build" }).waitFor();
+    await shot("suggestion-used", true);
+  }
   await page.locator("#facts summary").click();
   await shot("spend");
 

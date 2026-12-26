@@ -3,7 +3,7 @@
 # Usage: build-job submit <job>        tar of request.json, prompt.md and repo.bundle on standard input
 #        build-job status <job>        prints {"state": "running" | "finished" | "lost", ...}, with "progress" while it runs
 #        build-job tail <job>          the end of the log of a running job
-#        build-job fetch <job> <file>  result.json, change.patch, setup.log, worker.log or picture-<n>.png
+#        build-job fetch <job> <file>  result.json, change.patch, setup.log, worker.log, picture-<n>.png or picture-<n>-before.png
 #        build-job stop <job>
 #        build-job remove <job>
 
@@ -13,7 +13,7 @@ umask 027
 
 readonly jobs_dir=/var/lib/builder
 readonly job_pattern='^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$'
-readonly file_pattern='^(result\.json|change\.patch|setup\.log|worker\.log|picture-[1-8]\.png)$'
+readonly file_pattern='^(result\.json|change\.patch|setup\.log|worker\.log|picture-[1-8](-before)?\.png)$'
 readonly keep_minutes=2880
 readonly busy=75
 max_jobs=$(sed -n 's/^BUILD_JOBS=//p' /etc/builder/builder.env)

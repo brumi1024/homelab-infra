@@ -62,7 +62,7 @@ else:
     elif words[0] == "--stop":
         print(json.dumps({"status": "ok", "summary": "stopped"}))
     else:
-        print(json.dumps(world["start"].pop(0)))
+        print(json.dumps(world["start"].pop(0) if words[0] != "board" else world["outline"]))
 json.dump(world, open(path, "w"))
 sys.exit(code)
 """
@@ -244,6 +244,39 @@ class BoardTest(unittest.TestCase):
             self.assertEqual(1, bd.watch(lambda: (1, True), 600))
             self.assertEqual(0, bd.watch(lambda: (0, True), 0))
             self.assertEqual(2, sleep.call_count)
+
+    def outline(self, **fields):
+        with self.change() as world:
+            world["outline"] = {"status": "ok", "summary": "A text for the card.", "job_id": JOBS[1],
+                                "outline": {"title": "Dim the hall", "repo": "ha-config", "body": "Goal: The hall is dim."}} | fields
+
+    def test_a_captured_card_gets_one_proposed_text_that_no_build_reads(self):
+        captured = f"{bd.CAPTURED}\n\nhall lights"
+        self.add("t_1", "triage", False, captured)
+        self.add("t_2", "triage", False, "Goal: not captured\nRepo: homelab-infra")
+        self.outline()
+        self.run_pass()
+        self.assertEqual(self.starts(), [])
+        with mock.patch.dict(os.environ, {"BOARD_DISPATCH_OUTLINES": "1"}):
+            self.assertEqual([self.run_pass() for _ in range(3)], [0, 0, 0])
+        self.assertEqual([(call["words"], call["prompt"]) for call in self.starts()], [(["board", "outline"], f"Greet\n\n{captured}")])
+        comment, = self.card()["comments"]
+        self.assertEqual((comment["author"], comment["body"]),
+                         (bd.AUTHOR, f"{bd.SUGGESTED}\n\nTitle: Dim the hall\nRepo: ha-config\n\nGoal: The hall is dim."))
+        self.assertEqual((self.status("t_1"), self.status("t_2"), self.card("t_2")["comments"]), ("triage", "triage", []))
+        self.assertNotIn("The hall is dim", bd.request(self.card(), False))
+
+    def test_a_proposed_text_that_fails_is_not_tried_again_and_a_full_day_waits(self):
+        self.add("t_1", "triage", False, bd.CAPTURED)
+        with mock.patch.dict(os.environ, {"BOARD_DISPATCH_OUTLINES": "1"}):
+            self.outline(status="blocked", summary="the daily cap", stop_reason="daily_cap", outline=None)
+            self.assertEqual([self.run_pass(), self.run_pass()], [0, 0])
+            self.assertEqual(len(self.starts()), 1)
+            (self.root / f"state/{bd.OUTLINES}.json").unlink()
+            self.outline(status="failed", summary="no", outline=None)
+            self.assertEqual([self.run_pass(), self.run_pass()], [0, 0])
+        self.assertEqual(len(self.starts()), 2)
+        self.assertEqual(self.card()["comments"], [])
 
     def test_only_a_person_starts_a_build(self):
         self.add("t_1", by_person=False)

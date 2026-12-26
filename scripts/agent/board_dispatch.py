@@ -2,6 +2,7 @@
 """Turn cards that a person moved to Ready or To do on the Hermes board into change jobs. See docs/agent-dispatch.md.
 
 A pass hands finished builds back to their cards, closes those whose pull request is merged and deployed, and starts the next ones where a slot is free, one for each repository.
+A captured idea gets a proposed text as a comment, which changes nothing until a person takes it over.
 A timer or the board's page starts the first pass; while something builds, more follow, so that a new card or an end is seen in seconds.
 """
 
@@ -36,6 +37,11 @@ PASS_SECONDS = 15
 HEARTBEAT_SECONDS = 60
 # The note that says how long no card is worth trying, because the builder is busy or the day's builds are used up.
 QUEUE = "queue"
+OUTLINES = "outlines"
+# The first line of a card that the board's page or the phone's share sheet made.
+CAPTURED = "Captured from the phone."
+# The board's page finds the proposal by this line and the ones after it.
+SUGGESTED = "Suggested text. Nothing changes until you take it over."
 
 
 class Failed(Exception):
@@ -77,7 +83,7 @@ class Dispatcher:
             result = json.loads(done.stdout)
             return {"status": str(result["status"]), "summary": str(result["summary"]), "job_id": result.get("job_id"),
                     "stop_reason": result.get("stop_reason"), "artifacts": result.get("artifacts") or [],
-                    "review": result.get("review")}
+                    "review": result.get("review"), "outline": result.get("outline")}
         except (ValueError, KeyError, TypeError) as error:
             raise Failed(f"agent-dispatch {words[0]}: no result (exit {done.returncode})") from error
 
@@ -293,6 +299,31 @@ def one_pass(board: Board, dispatch: Dispatcher, notes: Notes, builds: int, stat
     return failures, bool(building)
 
 
+def suggest(board: Board, dispatch: Dispatcher, notes: Notes) -> None:
+    """Propose a text for one captured card. It is a comment of this script, so no build ever gets to read it."""
+    now = int(time.time())
+    if notes.read(OUTLINES).get("until", 0) > now:
+        return
+    try:
+        for card in board.cards("triage"):
+            if CAPTURED not in (card["body"] or "").splitlines() or notes.read(card["id"]):
+                continue
+            # Noted first, so that a card costs at most once.
+            notes.write(card["id"], outlined=now)
+            result = dispatch("board", "outline", prompt=f"{card['title']}\n\n{card['body']}")
+            if result["stop_reason"] in ("busy", "daily_cap"):
+                notes.write(card["id"], outlined=None)
+                notes.write(OUTLINES, until=now + BUSY_SECONDS if result["stop_reason"] == "busy" else (now // 86400 + 1) * 86400)
+            elif outline := result["outline"]:
+                repo = f"\nRepo: {outline['repo']}" if outline["repo"] else ""
+                board.comment(card["id"], f"{SUGGESTED}\n\nTitle: {outline['title']}{repo}\n\n{outline['body']}")
+            else:
+                print(f"board_dispatch: no text for {card['id']}: {result['summary']}", file=sys.stderr)
+            return
+    except (Failed, subprocess.TimeoutExpired, KeyError, TypeError) as error:
+        print(f"board_dispatch: no text proposed: {error}", file=sys.stderr)
+
+
 def watch(one: Callable[[], tuple[int, bool]], seconds: int) -> int:
     """Pass after pass while something builds; a failure ends it, and the timer tries again."""
     deadline = time.monotonic() + seconds
@@ -311,7 +342,14 @@ def main() -> int:
     notes = Notes(Path(environment("BOARD_DISPATCH_STATE", str(Path.home() / ".local/state/board-dispatch"))))
     builds = int(environment("BOARD_DISPATCH_BUILDS", "1"))
     status = Path(environment("BOARD_STATUS_FILE", "/srv/agent-hub/status/status.json"))
-    failures = watch(lambda: one_pass(board, dispatch, notes, builds, status), int(environment("BOARD_DISPATCH_WATCH_SECONDS", "0")))
+
+    def one() -> tuple[int, bool]:
+        ended = one_pass(board, dispatch, notes, builds, status)
+        if environment("BOARD_DISPATCH_OUTLINES") == "1":
+            suggest(board, dispatch, notes)
+        return ended
+
+    failures = watch(one, int(environment("BOARD_DISPATCH_WATCH_SECONDS", "0")))
     return 1 if failures else 0
 
 

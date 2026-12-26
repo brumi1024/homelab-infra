@@ -59,6 +59,11 @@ PHASES = {"queued", "setup", "build", "checks", "review", "fix", "publish", "don
 ENDED = {"done", "blocked", "failed", "stopped"}
 DEPLOYS = {"none", "waiting", "running", "done", "failed", "by hand"}
 
+# What board_dispatch.py writes on a captured card.
+CAPTURED = "Captured from the phone."
+DISPATCH = "board-dispatch"
+SUGGESTED = re.compile(r"Suggested text\.[^\n]*\n\nTitle: (?P<title>[^\n]+)\n(?:Repo: (?P<repo>[a-z0-9][a-z0-9-]{0,99})\n)?\n(?P<body>.+)", re.DOTALL)
+
 HERE = Path(__file__).resolve().parent
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -199,6 +204,17 @@ def question(card: dict) -> str:
             text = clean(event["payload"].get("reason") or event["payload"].get("summary"), 4000, lines=True)
             return text or card["summary"]
     return card["summary"]
+
+
+def suggestion(card: dict) -> dict | None:
+    """The text that board-dispatch proposed for a captured card, until it is taken over."""
+    if card["status"] != "triage" or card["started_at"] is not None:
+        return None
+    for comment in reversed(card["comments"]):
+        if comment["author"] == DISPATCH and (found := SUGGESTED.fullmatch(comment["text"])):
+            text = found["body"].strip()
+            return None if text in card["body"] else {"title": found["title"], "repo": found["repo"] or "", "body": text}
+    return None
 
 
 # The status file
@@ -458,6 +474,9 @@ class Hermes:
     def comment(self, visit: Visit, card: str, text: str) -> None:
         self.ask(visit, "POST", f"/api/plugins/kanban/tasks/{card}/comments", {"body": text})
 
+    def rewrite(self, visit: Visit, card: str, title: str, body: str) -> None:
+        self.ask(visit, "PATCH", f"/api/plugins/kanban/tasks/{card}", {"title": title, "body": body})
+
     def ready(self, visit: Visit, card: str) -> None:
         self.ask(visit, "PATCH", f"/api/plugins/kanban/tasks/{card}", {"status": "ready"})
 
@@ -611,7 +630,8 @@ class App:
                 done += 1
                 if done > MAX_DONE:
                     continue
-            if (handed_back or card["status"] == "ready" and build) and asked < MAX_DETAILS:
+            captured = card["status"] == "triage" and CAPTURED in card["body"].split("\n") and card["comment_count"]
+            if (handed_back or captured or card["status"] == "ready" and build) and asked < MAX_DETAILS:
                 asked += 1
                 card = self.with_details(visit, card, latest)
             asks = question(card) if handed_back else ""
@@ -620,7 +640,7 @@ class App:
                 "repo": repo[1].lower() if repo else "", "for_person": not build, "handed_back": handed_back,
                 "can_start": build and card["status"] in STARTABLE and not handed_back, "can_resume": build and handed_back,
                 "queued": build and card["status"] == "ready" and approved(card["events"]),
-                "question": asks, "comments": card["comments"][-8:],
+                "question": asks, "comments": card["comments"][-8:], "suggestion": suggestion(card),
                 "job": jobs.get(card["id"], ""), "pull": pulls.get(card["id"]) or named_pull(card["id"], asks, self.settings.prefixes),
             })
         ids = {card["id"] for card in shown}
@@ -639,6 +659,21 @@ class App:
         self.buildable(found)
         self.hermes.ready(visit, card)
         self.wake()
+        return {"ok": True}
+
+    def use_text(self, visit: Visit, card: str, content: dict) -> dict:
+        """Take over the proposed text. It moves the card nowhere, so starting it stays a decision of its own."""
+        found = self.hermes.card(visit, card)
+        if not (text := suggestion(found)):
+            raise Refused(409, "This card has no proposed text any more.")
+        chosen = content.get("repo") or ""
+        if chosen and not matching(chosen, REPO_NAME):
+            raise Refused(400, "This is no name of a repository.")
+        named = REPO.search(found["body"])
+        repo = named[1].lower() if named else chosen
+        before = "\n".join(line for line in defused(REPO.sub("", found["body"])).split("\n") if line != CAPTURED).strip()
+        body = f"{defused(text['body'])}\n\nCaptured as:\n\n{before}"
+        self.hermes.rewrite(visit, card, headline(text["title"]), f"Repo: {repo}\n\n{body}" if repo else body)
         return {"ok": True}
 
     def buildable(self, card: dict) -> None:
@@ -686,7 +721,10 @@ class App:
         repo = content.get("repo") or ""
         if repo and not matching(repo, REPO_NAME):
             raise Refused(400, "This is no name of a repository.")
-        return {"id": self.hermes.create(visit, headline(text), f"Repo: {repo}\n\n{text}" if repo else text)}
+        body = f"{CAPTURED}\n\n{text}"
+        made = self.hermes.create(visit, headline(text), f"Repo: {repo}\n\n{body}" if repo else body)
+        self.wake()
+        return {"id": made}
 
     def take_in(self, content: dict) -> dict:
         """A capture without a login: a card that waits in triage and that nothing in its text can start or place."""
@@ -698,7 +736,7 @@ class App:
             raise Refused(400, "Send a text, a url or both.")
         if not self.inbox.admit():
             raise Refused(429, f"No more than {INBOX_LIMIT} captures an hour.")
-        body = "\n\n".join(part for part in ("Captured from the phone.", text, f"Link: {url}" if url else "") if part)
+        body = "\n\n".join(part for part in (CAPTURED, text, f"Link: {url}" if url else "") if part)
         day = time.strftime("%Y-%m-%d", time.gmtime(self.now()))
         key = f"capture:{day}:{hashlib.sha256(body.encode()).hexdigest()[:32]}"
         card = {"key": key, "title": headline(text or url), "body": body}
@@ -706,6 +744,7 @@ class App:
         made = matching(parsed(output).get("id"), re.compile(r"[A-Za-z0-9_-]{1,64}"))
         if code or not made:
             raise Refused(502, "The board did not take the card.")
+        self.wake()
         return {"id": made}
 
 
@@ -778,9 +817,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.one("Origin") != app.settings.origin or self.one("X-Board") != "1":
             raise Refused(403, "This did not come from the app.")
         app.hermes.login(self.visit)
-        if found := re.fullmatch(r"/api/cards/([^/]*)/(start|resume|retry-ci)", path):
+        if found := re.fullmatch(r"/api/cards/([^/]*)/(start|resume|retry-ci|use-text)", path):
             card = self.known(found[1], CARD, "card")
-            action = {"start": app.start, "resume": app.resume, "retry-ci": app.retry_ci}[found[2]]
+            action = {"start": app.start, "resume": app.resume, "retry-ci": app.retry_ci, "use-text": app.use_text}[found[2]]
             self.answer(200, action(self.visit, card, self.content(MAX_BODY)))
         elif found := re.fullmatch(r"/api/jobs/([^/]*)/stop", path):
             self.answer(200, app.stop(self.known(found[1], JOB, "job")))

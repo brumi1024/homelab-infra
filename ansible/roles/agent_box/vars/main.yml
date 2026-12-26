@@ -45,6 +45,8 @@ agent_box_files:
     - {src: agent/house-requirements.txt, dest: /usr/local/lib/agent-dispatch/house-requirements.txt, mode: "0644"}
     - {src: agent/house_data.py, dest: /usr/local/lib/agent-dispatch/house_data.py}
     - {src: agent/ops_read.py, dest: /usr/local/lib/agent-dispatch/ops_read.py}
+    - {src: agent/outline.schema.json, dest: /usr/local/lib/agent-dispatch/outline.schema.json, mode: "0644"}
+    - {src: agent/pictures.py, dest: /usr/local/lib/agent-dispatch/pictures.py, mode: "0644"}
     - {src: agent/progress.py, dest: /usr/local/lib/agent-dispatch/progress.py, mode: "0644"}
     - {src: agent/read.settings.json, dest: /usr/local/lib/agent-dispatch/read.settings.json, mode: "0644"}
     - {src: agent/reconcile.py, dest: /usr/local/lib/agent-dispatch/reconcile.py, mode: "0644"}

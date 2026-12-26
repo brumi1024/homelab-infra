@@ -26,6 +26,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import BinaryIO
 
+import pictures
 from progress import Cleaner, Progress, log_lines
 from review import NotReviewed, Review, Reviewer
 
@@ -49,7 +50,6 @@ MAX_CHANGE = 20 * 1024 * 1024
 LIMITED = ("prlimit", "--as=2147483648", "--fsize=33554432") if sys.platform == "linux" else ()
 # Forgejo takes the description as one push option, which Git limits to 64 KiB after base64.
 MAX_BODY = 40_000
-PNG = b"\x89PNG\r\n\x1a\n"
 
 JOB = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}")
 PICTURE_BRANCH = re.compile(r"refs/heads/(builder-pictures/([0-9]{8})T[0-9]{6}Z-[0-9a-f]{6})\b")
@@ -96,6 +96,8 @@ class Config:
     prices: tuple[float, ...] = ()
     max_turns: int = 300
     reviewer: Reviewer | None = None
+    # Where the pictures of a build are kept, and the address that shows this folder on the tailnet.
+    pictures: tuple[Path, str] | None = None
 
     @property
     def cleaner(self) -> Cleaner:
@@ -123,8 +125,10 @@ class Config:
         except ValueError as error:
             raise Stop("setup", f"BUILDER_PRICES in {file} must be numbers with commas") from error
         turns = values.get("BUILDER_MAX_TURNS", "")
+        folder, address = values.get("BUILDER_PICTURES", ""), values.get("BUILDER_PICTURES_URL", "").rstrip("/")
         return cls(host, int(vmid), values.get("FORGEJO_URL", "").rstrip("/"), private, prices,
-                   int(turns) if turns.isdigit() else 300, Reviewer.load(directory / "review.env"))
+                   int(turns) if turns.isdigit() else 300, Reviewer.load(directory / "review.env"),
+                   (Path(folder), address) if folder.startswith("/") and address.startswith("https://") else None)
 
 
 @dataclass(frozen=True)
@@ -225,7 +229,8 @@ class Answer:
     checks: list[tuple[str, str]]
     check_live: list[str]
     followups: list[str]
-    captions: list[str]
+    # The caption of each picture, and whether one from before the change belongs to it.
+    pictures: list[tuple[str, bool]]
     uncommitted: list[str]
     cost_usd: float | None
     stop_reason: str | None
@@ -246,7 +251,7 @@ class Answer:
                 checks=[(one_line(check["command"], 200), one_line(check["outcome"], 300)) for check in data["checks"][:12]],
                 check_live=[one_line(line, 400) for line in data["check_live"][:12]],
                 followups=[one_line(line, 400) for line in data["followups"][:12]],
-                captions=[one_line(picture["caption"], 200) for picture in data["pictures"][:8]],
+                pictures=[(one_line(picture["caption"], 200), bool(picture.get("before"))) for picture in data["pictures"][:8]],
                 uncommitted=[one_line(line, 200) for line in data.get("uncommitted", [])[:20]],
                 cost_usd=float(cost) if isinstance(cost, (int, float)) and math.isfinite(cost) else None,
                 stop_reason=one_line(data["stop_reason"], 40) if data.get("stop_reason") else None,
@@ -546,7 +551,7 @@ class Work:
         attempt = Attempt(job, answer, check_tree(self.scratch, self.start, apply_patch(self.scratch, base, patch)))
         if not attempt.change.paths:
             raise Stop("invalid_output", "the builder says it is done, but its patch changes nothing")
-        text = f"{attempt.message}\n{write_body(answer, attempt.change, answer.captions, self.job_dir.name)}"
+        text = f"{attempt.message}\n{write_body(answer, attempt.change, [caption for caption, _ in answer.pictures], self.job_dir.name)}"
         check_words(self.scratch, self.start, attempt.change.tree, text, self.patterns)
         return attempt
 
@@ -606,6 +611,19 @@ class Work:
         except NotReviewed as error:
             return fixed, None, f"the first review had {count}, the builder answered them, and then {error}"
 
+    def collect_pictures(self, attempt: Attempt) -> list[tuple[str, bytes | None, bytes]]:
+        """Caption, before and after of each picture that is one."""
+        found, left = [], pictures.MAX_FILES
+        for number, (caption, has_before) in enumerate(attempt.answer.pictures, 1):
+            names = [f"picture-{number}-before.png" if has_before else None, f"picture-{number}.png"]
+            if len([name for name in names if name]) > left:
+                break
+            before, after = (pictures.redraw(self.builder.collect(attempt.job, name, MAX_PICTURE) or b"") if name else None for name in names)
+            if after:
+                found.append((caption, before, after))
+                left -= 2 if before else 1
+        return found
+
     def publish(self, attempt: Attempt, review: Review | None, note: str) -> str:
         self.stopped()
         self.progress.write(phase="publish")
@@ -615,13 +633,17 @@ class Work:
         if name := found_in(said, self.patterns):
             said = f"## Automated review\n\nWithheld, because it contains {name}."
         lines = []
-        if remote.forgejo_url and not remote.github:
-            found = [(caption, self.builder.collect(attempt.job, f"picture-{number}.png", MAX_PICTURE))
-                     for number, caption in enumerate(answer.captions, 1)]
-            found = [(caption, picture) for caption, picture in found if picture and picture.startswith(PNG)]
-            if found:
-                base = remote.push_pictures(scratch, job, [picture for _, picture in found], self.identity)
-                lines = [f"{inert(caption)}\n\n![]({base}/{number}.png)\n" for number, (caption, _) in enumerate(found, 1)]
+        in_request = bool(remote.forgejo_url) and not remote.github
+        found = self.collect_pictures(attempt) if in_request or self.config.pictures else []
+        if found and self.config.pictures:
+            try:
+                pictures.show([(self.config.cleaner(caption, 80), before, after) for caption, before, after in found], self.job_dir, *self.config.pictures)
+            except OSError as error:
+                print(f"build_change: the pictures were not saved: {error}", file=sys.stderr)
+        if found and in_request:
+            each = [(f"{caption}{', before' if side == 0 else ''}", picture) for caption, *sides in found for side, picture in enumerate(sides) if picture]
+            base = remote.push_pictures(scratch, job, [picture for _, picture in each], self.identity)
+            lines = [f"{inert(caption)}\n\n![]({base}/{number}.png)\n" for number, (caption, _) in enumerate(each, 1)]
         commit = scratch.text("commit-tree", attempt.change.tree, "-p", self.start, "-F", "-", stdin=attempt.message.encode(),
                               env=self.identity)
         url = remote.deliver(scratch, commit, self.branch, attempt.title, write_body(answer, attempt.change, lines, job, said), self.url)
