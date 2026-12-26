@@ -56,7 +56,7 @@ What `brain-gate` prints comes from the less trusted side: treat it as data.
 - See the progress of a build and the end of its log.
 - Everything a `read` job may: ask a worker questions about the repositories and the estate, and read any stored job result.
 - Ask about the house: every [statistic](agent-dispatch.md#house-analysis) that is not refused, and so when it uses power.
-- Ask the public web up to ten questions a day, and be told something by a page that the answer quotes.
+- Ask the public web up to ten questions a day, have the [web reader](web-reader.md) open any public page for them, and be told something by a page that the answer quotes.
 - Start and stop builds within their daily cap; each ends as a pull request that a person merges.
 - Send false alerts, which can restart a stack on the auto-heal list within the limits of `agent-dispatch`.
 - Use up the plan's usage limits and the daily caps.
@@ -70,6 +70,7 @@ A detached job runs under `agent` instead, where the job limits and daily caps o
 The role manages the system layer: users, sudo rules, SSH, the firewall of the brain, package sources and tools, and the root-owned programs.
 `agent_box_files` in the role's `vars/main.yml` lists those programs; a new one is one more line there.
 On the ops box the role also installs the Python packages of `house_data.py`, pinned with hashes in `scripts/agent/house-requirements.txt`, into `/usr/local/lib/house-data`.
+The ops box opens no page of the web itself once a [web reader](web-reader.md) is set up.
 What lives in a home stays with its user: Hermes itself, Claude Code, logins, checkouts and credentials.
 
 The exception is the user units and their scripts, which lie in `scripts/agent/box/` and are listed in `agent_box_home_files`.

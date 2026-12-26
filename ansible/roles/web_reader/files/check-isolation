@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Lets a page be read only while no address in the list accepts a connection and the internet does.
+
+set -Eeuo pipefail
+
+readonly internet='1.1.1.1 443'
+reachable=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/reachable
+readonly reachable
+
+mapfile -t home < "${1:-/etc/web-reader/must-not-reach}"
+(( ${#home[@]} > 0 )) || { printf 'check-isolation: the list names no address\n' >&2; exit 1; }
+
+# All at once, because an address that drops packets takes three seconds.
+reached=$(
+    tries=()
+    for target in "${home[@]}" "$internet"; do
+        "$reachable" "$target" &
+        tries+=("$!")
+    done
+    for try in "${tries[@]}"; do
+        wait "$try" || exit 1
+    done
+)
+[[ "$reached" == "$internet" ]] \
+    || { printf 'check-isolation: only %s may answer, and these did: %s\n' "$internet" "${reached//$'\n'/, }" >&2; exit 1; }

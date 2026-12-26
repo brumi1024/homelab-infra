@@ -120,6 +120,16 @@
         tasks_from: verify
       tags: builder
 
+- name: Verify the web reader
+  hosts: web_readers
+  gather_facts: false
+  tasks:
+    - name: Run web_reader verify checks
+      ansible.builtin.include_role:
+        name: web_reader
+        tasks_from: verify
+      tags: web_reader
+
 - name: Verify the agent boxes
   hosts: agent_boxes
   gather_facts: false

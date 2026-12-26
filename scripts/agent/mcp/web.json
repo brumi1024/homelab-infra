@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "web-read": {
+      "type": "stdio",
+      "command": "/usr/bin/python3",
+      "args": [
+        "-I",
+        "/usr/local/lib/agent-dispatch/web_read.py",
+        "--config",
+        "${HOME}/.config/agent-dispatch/web.env"
+      ],
+      "alwaysLoad": true
+    }
+  }
+}

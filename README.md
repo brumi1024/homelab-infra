@@ -66,7 +66,7 @@ The ones you will reach for most:
 | `make maint-test` | All hermetic tests of the scripts, which lint and syntax leave out. Parts of it need Linux. |
 | `make run` | Run any playbook directly. |
 
-The `verify` tags are `security`, `tailnet_ports`, `reliability`, `tailscale`, `ssh_access`, `break_glass`, `dns`, `komodo`, `proxmox`, `zfs`, `isolated_guest`, `forgejo_runner`, and `builder`.
+The `verify` tags are `security`, `tailnet_ports`, `reliability`, `tailscale`, `ssh_access`, `break_glass`, `dns`, `komodo`, `proxmox`, `zfs`, `isolated_guest`, `forgejo_runner`, `builder`, `web_reader`, and `agent_box`.
 
 `verify` is the source of live truth.
 Reach for it before you change anything, and again afterwards to confirm the result.
@@ -111,6 +111,7 @@ Both read the same vault and the same inventory shape.
 - [docs/logs.md](docs/logs.md): sending the journal and container output to VictoriaLogs.
 - [docs/maintenance.md](docs/maintenance.md): local and scheduled maintenance operation.
 - [docs/builder.md](docs/builder.md): the isolated container that turns a request into a pull request.
+- [docs/web-reader.md](docs/web-reader.md): the isolated container that opens web pages for a research job.
 - [docs/agent-boxes.md](docs/agent-boxes.md): the two machines behind an unattended agent and the gates between them.
 - [docs/board.md](docs/board.md): the web app to start, watch and review builds from a phone.
 - [docs/renovate-undo.md](docs/renovate-undo.md): undoing a merged Renovate patch update whose deploy failed.

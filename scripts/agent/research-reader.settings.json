@@ -1,0 +1,33 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__web-read__search",
+      "mcp__web-read__read_page"
+    ],
+    "deny": [
+      "WebFetch",
+      "WebSearch",
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash",
+      "Edit",
+      "Write",
+      "NotebookEdit",
+      "Workflow",
+      "RemoteTrigger",
+      "CronCreate",
+      "CronDelete",
+      "ScheduleWakeup",
+      "SendMessage",
+      "PushNotification",
+      "SavePlugin",
+      "Monitor",
+      "EnterWorktree",
+      "ExitWorktree",
+      "Skill",
+      "Agent"
+    ],
+    "blockReadsOutsideWorkingDirectories": true
+  }
+}

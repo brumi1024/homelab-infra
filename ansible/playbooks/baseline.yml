@@ -90,6 +90,13 @@
     - role: builder
       tags: [builder]
 
+- name: Apply the web reader role
+  hosts: web_readers
+  gather_facts: false
+  roles:
+    - role: web_reader
+      tags: [web_reader]
+
 - name: Apply the agent box role
   hosts: agent_boxes
   gather_facts: false

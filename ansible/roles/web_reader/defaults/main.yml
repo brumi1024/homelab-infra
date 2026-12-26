@@ -1,0 +1,11 @@
+---
+# "<address> <port>" pairs at home that must refuse this container; a page is
+# read only while they all do. Use the isolated_guest_canaries of the Proxmox host.
+web_reader_must_not_reach: []
+
+# A page that verify reads, to prove that the reader works.
+web_reader_test_page: https://example.com/
+
+# Addresses at home that verify tries to read, beside those in vars/main.yml,
+# such as http://192.0.2.1/ or the name of a service on the tailnet.
+web_reader_must_not_read: []

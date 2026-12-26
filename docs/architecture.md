@@ -52,6 +52,7 @@ No deployment state or secret needs to enter a committed file.
 | `isolated_guests` | optional Proxmox hosts that close guests off from the network at home | baseline, verify |
 | `forgejo_runners` | optional isolated guests that run Forgejo Actions jobs | baseline, verify |
 | `builders` | optional isolated guests that build changes for the agent box | baseline, verify |
+| `web_readers` | optional isolated guests that open web pages for the agent box | baseline, verify |
 | `agent_boxes` | optional two halves of an unattended agent, one that reads the outside world and one that holds the credentials | baseline, verify |
 | `pve_exec` | optional guests reached through `pct exec` on their Proxmox host instead of SSH, so a Tailscale-only guest can be verified from itself; needs `paramiko` and any SSH key on the controller, because Tailscale SSH authorizes the node rather than the key | verify, and any play that targets the host |
 
@@ -59,7 +60,7 @@ Group defaults live in `group_vars/`; per-host overrides go in `hosts.yml`.
 
 ## Roles and playbooks
 
-Fourteen roles, each one concern: `docker` (Docker Engine and daemon options), `komodo_core` (the Core compose stack and its config), `komodo_api` (the single Komodo API call mechanism every other role uses), `komodo_auth` (admin login, service user, API key), `komodo_gitops` (resource syncs and the komodo-op stack), `host_baseline` (SSH access, security, firewall, reliability, DNS, and their read-only verification), `proxmox_guest` (recurring LXC create, snapshot, and resize operations), `zfs_host` (ARC sizing, sanoid snapshot/prune, and pool property checks on Proxmox hosts that own a ZFS data pool), `file_server` (Samba shares and Cockpit on a file-serving LXC), `rsync_push` (rsync push jobs, timers, and failure notification, run by the host that owns the data rather than the container serving it), `isolated_guest` (Proxmox firewall rules that leave a container the internet and nothing at home), `forgejo_runner` (a Forgejo Actions runner and its watchdog inside such a container), `builder` (the unattended build jobs inside another), and `agent_box` (the system layer of the two agent boxes and the gates between them).
+Fifteen roles, each one concern: `docker` (Docker Engine and daemon options), `komodo_core` (the Core compose stack and its config), `komodo_api` (the single Komodo API call mechanism every other role uses), `komodo_auth` (admin login, service user, API key), `komodo_gitops` (resource syncs and the komodo-op stack), `host_baseline` (SSH access, security, firewall, reliability, DNS, and their read-only verification), `proxmox_guest` (recurring LXC create, snapshot, and resize operations), `zfs_host` (ARC sizing, sanoid snapshot/prune, and pool property checks on Proxmox hosts that own a ZFS data pool), `file_server` (Samba shares and Cockpit on a file-serving LXC), `rsync_push` (rsync push jobs, timers, and failure notification, run by the host that owns the data rather than the container serving it), `isolated_guest` (Proxmox firewall rules that leave a container the internet and nothing at home), `forgejo_runner` (a Forgejo Actions runner and its watchdog inside such a container), `builder` (the unattended build jobs inside another), `web_reader` (the program that opens web pages inside a third), and `agent_box` (the system layer of the two agent boxes and the gates between them).
 
 Five playbooks compose them.
 The infrastructure reconciliation playbooks are designed to be idempotent and safe to re-run through their mutation gate.
@@ -68,7 +69,7 @@ The guest playbook is an imperative operation and must be reviewed for its exact
 | Playbook | Effect | Mutates by default |
 | --- | --- | --- |
 | `bootstrap.yml` | Docker on `komodo`, Core on `core`, auth on `localhost`, Core again to pick up the new API key, Periphery on `periphery`, GitOps on `localhost` | yes, `APPLY=1` required |
-| `baseline.yml` | applies `host_baseline` on `komodo`, applies only SSH access tasks to other `ssh_access` hosts, applies `zfs_host` on `zfs_hosts`, applies `file_server` on `file_servers`, applies `rsync_push` on `rsync_push`, applies `isolated_guest` on `isolated_guests`, applies `forgejo_runner` on `forgejo_runners`, applies `builder` on `builders`, applies `agent_box` on `agent_boxes`, and verifies Proxmox | yes, `APPLY=1` required |
+| `baseline.yml` | applies `host_baseline` on `komodo`, applies only SSH access tasks to other `ssh_access` hosts, applies `zfs_host` on `zfs_hosts`, applies `file_server` on `file_servers`, applies `rsync_push` on `rsync_push`, applies `isolated_guest` on `isolated_guests`, applies `forgejo_runner` on `forgejo_runners`, applies `builder` on `builders`, applies `web_reader` on `web_readers`, applies `agent_box` on `agent_boxes`, and verifies Proxmox | yes, `APPLY=1` required |
 | `verify.yml` | every read-only check, including explicitly managed SSH access | no |
 | `upgrade.yml` | Core with a fresh image pull, then Periphery tracking `komodo_periphery_version` | yes, `APPLY=1` required |
 | `guest.yml` | create or snapshot an LXC through the Proxmox API, or resize its rootfs through `pct` over SSH | yes, `APPLY=1` required |
@@ -144,6 +145,7 @@ Whatever has not been reviewed runs where it can reach neither a credential nor 
 - **The boundary is the hypervisor's.** `isolated_guest` writes the rules on the Proxmox host, so nothing inside the container, root included, can change them.
 - **The credential stays outside the build.** The `builder` role gives the model credentials to a local proxy, and the agent box makes the commit and the pull request from a patch it has checked.
 - **What reads strangers' text holds no credential.** The chat router runs on a machine of its own and reaches the one with the credentials through a fixed command only; see [agent-boxes.md](agent-boxes.md).
+- **A web page is opened by a machine that has nothing.** The `web_reader` role checks every address before it connects and hands back plain text; see [web-reader.md](web-reader.md).
 - **Trust sits in the repository.** Protected branches, CI and a person's review decide what ships, not the agent that wrote it.
 
 ## Operator guides
@@ -157,3 +159,4 @@ Whatever has not been reviewed runs where it can reach neither a credential nor 
 - [The board on the phone](board.md) documents the web app on the brain that starts, shows and reviews builds.
 - [Forgejo runner](forgejo-runner.md) documents the isolated CI runner, what a job can still reach, and its watchdog.
 - [Builder](builder.md) documents the isolated container that builds changes, and what is checked before one becomes a pull request.
+- [Web reader](web-reader.md) documents the isolated container that opens web pages, and what it refuses.

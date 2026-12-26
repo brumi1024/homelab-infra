@@ -1,4 +1,4 @@
-.PHONY: help setup known-hosts lint syntax maint-test agent-test builder-test forgejo-runner-test rsync-push-test tailnet-ports-test undo-test merge-deploy-test ping verify bootstrap baseline upgrade guest periphery-uninstall run
+.PHONY: help setup known-hosts lint syntax maint-test agent-test builder-test forgejo-runner-test rsync-push-test tailnet-ports-test undo-test merge-deploy-test web-reader-test ping verify bootstrap baseline upgrade guest periphery-uninstall run
 
 ANSIBLE_DIR := ansible
 INVENTORY := inventory/hosts.yml
@@ -49,7 +49,7 @@ syntax: ## Syntax-check every playbook against hosts.example.yml
 		$(VENV_BIN)/ansible-playbook -i inventory/hosts.example.yml "$$playbook" --syntax-check || exit 1; \
 	done
 
-maint-test: agent-test builder-test forgejo-runner-test rsync-push-test tailnet-ports-test undo-test merge-deploy-test ## Shellcheck and run the hermetic scheduled-maintenance, agent-dispatch, builder, Forgejo runner, rsync push notification, tailnet-only port, Renovate undo and merge deploy tests
+maint-test: agent-test builder-test forgejo-runner-test rsync-push-test tailnet-ports-test undo-test merge-deploy-test web-reader-test ## Shellcheck and run the hermetic scheduled-maintenance, agent-dispatch, builder, Forgejo runner, rsync push notification, tailnet-only port, Renovate undo, merge deploy and web reader tests
 	@shellcheck scripts/maint/*.sh tests/maint/*.sh
 	@bash tests/maint/run-test.sh
 	@bash tests/maint/interpret-test.sh
@@ -84,10 +84,15 @@ undo-test: ## Run the hermetic Renovate undo tests
 merge-deploy-test: ## Run the hermetic tests of deploying labelled merges
 	@python3 tests/deploy/test_merge_deploy.py
 
+web-reader-test: ## Shellcheck the reader's scripts and run the hermetic tests of what opens web pages
+	@shellcheck tests/web_reader/*.sh $(addprefix $(ANSIBLE_DIR)/roles/web_reader/files/,check-isolation page-read)
+	@python3 -m unittest discover -s tests/web_reader
+	@bash tests/web_reader/sandbox-test.sh
+
 ping: ## Check connectivity to all hosts
 	@cd ansible && $(VENV_BIN)/ansible all $(ANSIBLE_OPTS) $(EXTRA_VARS) -m ping
 
-verify: ## Run every read-only check (TAGS=security|tailnet_ports|reliability|log_shipping|tailscale|ssh_access|break_glass|dns|komodo|proxmox|zfs|isolated_guest|forgejo_runner|builder|agent_box, LIMIT=host)
+verify: ## Run every read-only check (TAGS=security|tailnet_ports|reliability|log_shipping|tailscale|ssh_access|break_glass|dns|komodo|proxmox|zfs|isolated_guest|forgejo_runner|builder|web_reader|agent_box, LIMIT=host)
 	@cd ansible && $(VENV_BIN)/ansible-playbook $(ANSIBLE_OPTS) $(EXTRA_VARS) $(LIMIT_OPTS) $(TAGS_OPTS) playbooks/verify.yml
 
 bootstrap: ## Install Docker, Core, auth, Periphery, and GitOps. APPLY=1 to mutate, otherwise --check --diff
