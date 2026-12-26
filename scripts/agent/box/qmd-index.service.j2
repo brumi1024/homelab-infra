@@ -1,0 +1,26 @@
+[Unit]
+Description=Re-index the repository mirrors
+
+[Service]
+Type=oneshot
+{% if agent_box_search_model %}
+Environment=QMD_EMBED_MODEL=%h/.local/share/qmd/embed.gguf QMD_GENERATE_MODEL=/nowhere/generate QMD_RERANK_MODEL=/nowhere/rerank
+Environment=QMD_FORCE_CPU=1 QMD_EMBED_PARALLELISM=6
+{% else %}
+Environment=CI=true
+{% endif %}
+ExecStartPre=/usr/bin/sleep 30
+ExecStart=/usr/bin/node %h/.local/share/qmd/node_modules/@tobilu/qmd/bin/qmd update
+{% if agent_box_search_model %}
+# What an earlier run did not finish goes on in the next one.
+ExecStart=/usr/bin/node %h/.local/share/qmd/node_modules/@tobilu/qmd/bin/qmd embed --timeout 0
+TimeoutStartSec=4h
+CPUWeight=20
+{% else %}
+TimeoutStartSec=900
+{% endif %}
+Nice=10
+NoNewPrivileges=true
+InaccessiblePaths=%h/.hermes
+MemoryMax={{ '1536M' if agent_box_search_model else '1G' }}
+MemorySwapMax=0

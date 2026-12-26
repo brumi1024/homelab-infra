@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import getpass
+import hashlib
 import json
 import os
 import re
@@ -77,7 +78,7 @@ def render(name: str, **variables: object) -> str:
     environment = jinja2.Environment(
         trim_blocks=True, keep_trailing_newline=True, undefined=jinja2.StrictUndefined, comment_start_string="<#", comment_end_string="#>"
     )
-    known = {"inventory_hostname": "ops", "agent_box_remote_control": SERVERS, "agent_box_briefs": BRIEFS, "agent_box_builds": 1, "agent_box_board": True, **variables}
+    known = {"inventory_hostname": "ops", "agent_box_remote_control": SERVERS, "agent_box_briefs": BRIEFS, "agent_box_builds": 1, "agent_box_board": True, "agent_box_search_model": True, **variables}
     return environment.from_string((BOX / name).read_text()).render(known)
 
 
@@ -96,6 +97,13 @@ class FilesTest(unittest.TestCase):
         for name in there:
             if not name.endswith(".j2"):
                 self.assertEqual((BOX / name).read_text(), render(name), name)
+
+    def test_the_search_without_the_model_loads_none(self):
+        for name in ("qmd.service.j2", "qmd-index.service.j2"):
+            text = render(name, agent_box_search_model=False)
+            self.assertIn("Environment=CI=true\n", text)
+            self.assertNotIn("embed", text)
+            self.assertNotIn("CI=", render(name))
 
     def test_every_started_unit_is_installed_and_starts_an_installed_service(self):
         for side, started in STARTED.items():
@@ -159,6 +167,8 @@ class RoleTest(unittest.TestCase):
             (self.world / "bin" / name).write_text(text)
             (self.world / "bin" / name).chmod(0o755)
         (self.world / "ansible/playbooks/test.yml").write_text(PLAYBOOK)
+        (self.world / "model").write_text("numbers")
+        self.model = {"url": (self.world / "model").as_uri(), "checksum": "sha256:" + hashlib.sha256(b"numbers").hexdigest()}
 
     def play(self, side: str, *options: str, parts: tuple[str, ...] = ("home",)) -> tuple[int, list[str], str]:
         """The number of changed tasks, what systemctl was told beside a reload, and the output."""
@@ -166,7 +176,7 @@ class RoleTest(unittest.TestCase):
         variables = {
             "world": str(self.world), "parts": parts, "agent_box_mode": side, "agent_box_home": str(self.home), "agent_box_user": {"uid": os.getuid()},
             "agent_box_side": {"user": user}, "agent_box_remote_control": SERVERS if side == "ops" else [], "agent_box_briefs": BRIEFS, "agent_box_board": True,
-            "agent_box_merge_deploy": True, "agent_box_infra_preview": True,
+            "agent_box_merge_deploy": True, "agent_box_infra_preview": True, "agent_box_search_model": True, "agent_box_embed_model": self.model,
             "ansible_python_interpreter": sys.executable,
         }
         result = subprocess.run(
@@ -224,9 +234,16 @@ class RoleTest(unittest.TestCase):
         self.assertEqual("collections: {}\n", index.read_text())
         self.assertEqual([], self.failures())
 
-        self.append(self.world / "scripts/agent/box/qmd.service")
+        self.append(self.world / "scripts/agent/box/qmd.service.j2")
         self.assertEqual([], self.play("brain", "--check")[1])
         self.assertEqual(["restart qmd.service"], self.play("brain")[1])
+
+        # QMD wrote its own choice of models, which would win over that of the unit.
+        index.write_text("collections:\n  notes:\n    path: /notes\nmodels:\n  embed: hf:large\n  rerank: hf:larger\nother: 1\n")
+        self.assertEqual(["restart qmd.service"], self.play("brain")[1])
+        self.assertEqual("collections:\n  notes:\n    path: /notes\nother: 1\n", index.read_text())
+        self.assertEqual("numbers", (self.home / ".local/share/qmd/embed.gguf").read_text())
+        self.assertEqual((0, []), self.play("brain")[:2])
 
 
 if __name__ == "__main__":

@@ -85,6 +85,10 @@ The settings of a job stay in the files under `~/.config` that its unit names.
 - `agent_box_board` installs the [board on the phone](board.md).
 - `agent_box_infra_preview` starts the timer that [shows what a merge to this repository would change](board.md#what-a-merge-would-change).
 - `agent_box_builds` is how many cards build at the same time; raise it together with `builder_jobs` and [`BUILDER_JOBS`](builder.md).
+- `agent_box_search_model` lets QMD find a note by its meaning (`vec`) beside the search for words (`lex`).
+  The role then downloads the embedding model once, checks its hash, and gives the server up to 1 GB and the index up to 1.5 GB of memory.
+  The first index of all mirrors takes hours at low priority on a small processor, and `lex` answers all the while.
+  The larger models that expand a question or rank the answers again stay off: a question must pass `rerank: false`, and `hyde` and a plain `query` return an error.
 - `~/.config/qmd/index.yml` is only written when it is missing, so its collections are edited on the box.
 - `hermes-gateway.service` belongs to Hermes, and the role leaves it alone.
 

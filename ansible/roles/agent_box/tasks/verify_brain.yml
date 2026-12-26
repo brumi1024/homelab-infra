@@ -139,3 +139,21 @@
     agent_box_failures: >-
       {{ agent_box_failures + [inventory_hostname ~ ' still has the user agent or its files: ' ~ (agent_box_leftovers.stdout_lines | join(', '))] }}
   when: agent_box_leftovers.stdout | length > 0
+
+- name: Search the notes by meaning
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8181/query
+    method: POST
+    body_format: json
+    body: {searches: [{type: vec, query: what is running here}], rerank: false, limit: 1}
+    return_content: true
+  register: agent_box_search
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: agent_box_search_model
+
+- name: Record a search that finds nothing by meaning
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' finds no note by its meaning: ' ~ agent_box_search.msg | default('no result')] }}"
+  when: agent_box_search_model and (agent_box_search.json | default({})).results | default([]) | length == 0
