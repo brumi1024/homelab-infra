@@ -82,6 +82,7 @@ It starts no model, and leaves what is known as it was when GitHub, Forgejo, a h
   It asks every two minutes while one is open and every 15 otherwise, only where the checkout of that repository comes from, and only about pull requests that its own account opened.
   A change to `ha-config` is deployed when `hactl status` names it on every host, one to `komodo-app-stacks` when Komodo runs its commit in each stack that it touches, and the other repositories deploy nothing by themselves.
 - **Spending:** the list price of the jobs of 30 days, and the share of their input that came from the cache.
+  The page adds what the chat router used, which it asks Hermes for with the reader's own login every ten minutes.
 
 A card that was started and still waits in Ready says why: its repository is busy with another build, or else all build slots are taken.
 Builds count when their card is being built or this status names them; when the status is older than five minutes, only the cards count.

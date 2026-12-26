@@ -326,7 +326,7 @@ class BoardServer(unittest.TestCase):
 
     def test_a_card_does_not_wait_for_its_own_build(self):
         self.cards["Give"]["status"] = "review"
-        self.status["slots"]["build"] = [1, 2]
+        self.status["slots"]["build"] = [2, 2]
         self.status["jobs"][0]["card"] = self.cards["Close"]["id"]
         self.demo.save_status(self.status)
         self.assertEqual(self.shown(self.cards["Close"])["waits_for"], "")
@@ -491,6 +491,18 @@ class BoardServer(unittest.TestCase):
         with mock.patch.object(Path, "read_bytes", lambda path: read(path) + (b"\n/* */" if path.name == "app.css" else b"")):
             other = board.App(self.demo.app.settings)
         self.assertNotEqual(other.files["/sw.js"], self.demo.app.files["/sw.js"])
+
+    def test_the_chat_joins_the_spending(self):
+        spend = self.state()["spend"]
+        self.assertEqual((spend["day"], spend["week"], spend["month"], spend["by_kind"]["chat"]), (4.43, 19.1, 56.45, 0.4))
+        asked = lambda: sum(request["path"].startswith("/api/analytics") for request in self.world.requests)  # noqa: E731
+        self.state()
+        self.assertEqual(asked(), 1)
+        for answer in ((500, {}), (200, []), (200, {"daily": "x"}), (200, {"daily": [{"day": 5, "estimated_cost": "x"}, None]})):
+            self.world.usage = answer
+            self.demo.app.usage = (-board.USAGE_SECONDS, None)
+            spend = self.state()["spend"]
+            self.assertEqual((spend["day"], "chat" in spend["by_kind"]), (4.03, False), answer)
 
     def test_the_state(self):
         state = self.state()

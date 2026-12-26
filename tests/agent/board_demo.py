@@ -71,6 +71,7 @@ class World:
         self.renews: str | None = None
         self.app_port = 0
         self.strips = False
+        self.usage = (200, {"daily": [{"day": time.strftime("%Y-%m-%d"), "estimated_cost": 0.4}, {"day": "2000-01-01", "estimated_cost": 1}]})
 
     def add(self, title: str, body: str = "", status: str = "triage", assignee: str | None = "builder", age: float = 600, **more) -> dict:
         with self.lock:
@@ -185,6 +186,8 @@ class FakeHermes(BaseHTTPRequestHandler):
         world = self.world
         if path == "/api/auth/me":
             self.answer(200, {"user_id": "operator", "display_name": "Operator", "expires_at": 0}, *headers)
+        elif path == "/api/analytics/usage":
+            self.answer(world.usage[0], world.usage[1], *headers)
         elif path == f"{KANBAN}/board":
             columns = {name: [] for name in ("triage", "todo", "scheduled", "ready", "running", "blocked", "review", "done")}
             for card in world.cards:
@@ -362,7 +365,7 @@ def fill(demo: Demo) -> dict:
                      f"+    refuse 'the requests are: card, status, and a very long line that has to scroll sideways {HOSTILE}'\n fi\n\nchanged: [brain]"},
             {"commit": "99aa00bb11cc22dd33ee44ff5566778899aabbcc", "tags": "docker", "limit": "", "state": "clean", "diff": "", "command": "", "prompt": ""},
         ],
-        "spend": {"day": 4.03, "week": 18.7, "month": 61.25, "cache_hit": 0.87, "by_kind": {"builds": 48.1, "reads": 6.9, "chat": 5.2, "reviews": 1.05}},
+        "spend": {"day": 4.03, "week": 18.7, "month": 56.05, "cache_hit": 0.87, "by_kind": {"builds": 48.1, "reads": 6.9, "reviews": 1.05}},
     }
     demo.save_status(status)
     return status
