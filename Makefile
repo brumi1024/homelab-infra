@@ -27,7 +27,7 @@ setup: ## Install Python deps into .venv, Ansible collections and roles, create 
 		mv ~/.ansible/collections/ansible_collections/community/general "$$quarantine"; \
 	fi
 	@$(VENV_BIN)/ansible-galaxy install -r $(ANSIBLE_DIR)/requirements.yml -p ~/.ansible/roles --force
-	@$(VENV_BIN)/ansible-galaxy collection install -r $(ANSIBLE_DIR)/requirements.yml
+	@$(VENV_BIN)/ansible-galaxy collection install --offline -r $(ANSIBLE_DIR)/requirements.yml
 	@command -v op >/dev/null 2>&1 || echo "1Password CLI (op) not found; secret lookups will fail"
 	@if [ ! -f $(ANSIBLE_DIR)/$(INVENTORY) ]; then \
 		cp $(ANSIBLE_DIR)/inventory/hosts.example.yml $(ANSIBLE_DIR)/$(INVENTORY); \

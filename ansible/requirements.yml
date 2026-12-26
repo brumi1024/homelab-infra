@@ -1,32 +1,49 @@
 ---
 # Ansible requirements for Homelab Komodo infrastructure
-# Install with: ansible-galaxy install -r requirements.yml
+# Install with: make setup
+#
+# Every role and collection comes from its Git repository at a pinned tag,
+# so setup needs GitHub but not the Galaxy API.
 
 # External roles for infrastructure management
 roles:
   # Docker installation and management
   - name: geerlingguy.docker
+    src: https://github.com/geerlingguy/ansible-role-docker
+    scm: git
     version: "8.0.1"
 
   # Pragmatic SSH, fail2ban, and unattended-upgrades baseline
   - name: geerlingguy.security
+    src: https://github.com/geerlingguy/ansible-role-security
+    scm: git
     version: "3.1.0"
 
   # Komodo periphery deployment with systemd
   - name: bpbradley.komodo
+    src: https://github.com/bpbradley/ansible-role-komodo
+    scm: git
     version: "v2.1"
 
 # Required collections
 collections:
   # Docker management modules
-  - name: community.docker
-    version: ">=3.4.0"
+  - name: https://github.com/ansible-collections/community.docker.git
+    type: git
+    version: "5.4.2"
+
+  # community.docker depends on it; a dependency missing from this file is looked up on Galaxy.
+  - name: https://github.com/ansible-collections/community.library_inventory_filtering.git
+    type: git
+    version: "1.1.5"
 
   # General utilities including 1Password lookups
-  - name: community.general
-    version: ">=8.0.0"
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
+    version: "14.1.0"
 
   # Proxmox API modules for LXC creation and snapshots; LXC rootfs resize
   # remains a pct-over-SSH fallback in the proxmox_guest role.
-  - name: community.proxmox
-    version: ">=2.0.0"
+  - name: https://github.com/ansible-collections/community.proxmox.git
+    type: git
+    version: "2.1.0"
