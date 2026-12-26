@@ -1,0 +1,11 @@
+[Unit]
+Description=Start builds from cards in Ready and hand results back
+
+[Service]
+Type=oneshot
+Environment=BOARD_DISPATCH_COMMAND=/usr/local/bin/ops-dispatch
+Environment=BOARD_DISPATCH_BUILDS={{ agent_box_builds }}
+# While a build runs it stays and looks every 15 seconds; the timer starts it again afterwards.
+Environment=BOARD_DISPATCH_WATCH_SECONDS=600
+ExecStart=/usr/local/bin/board-dispatch
+TimeoutStartSec=20min

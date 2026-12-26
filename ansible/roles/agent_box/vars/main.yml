@@ -80,7 +80,7 @@ agent_box_brain_files:
   - {src: qmd/index.yml, dest: .config/qmd/index.yml, keep: true}
   - {src: qmd/package.json, dest: .local/share/qmd/package.json}
   - {src: qmd/package-lock.json, dest: .local/share/qmd/package-lock.json}
-  - {src: board-dispatch.service, dest: .config/systemd/user/board-dispatch.service}
+  - {src: board-dispatch.service.j2, dest: .config/systemd/user/board-dispatch.service}
   - {src: board-dispatch.timer, dest: .config/systemd/user/board-dispatch.timer}
   - {src: qmd.service, dest: .config/systemd/user/qmd.service}
   - {src: qmd-index.path, dest: .config/systemd/user/qmd-index.path}

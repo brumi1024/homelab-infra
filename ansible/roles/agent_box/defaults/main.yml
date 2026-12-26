@@ -25,6 +25,10 @@ agent_box_canaries: []
 # below its home. While it is empty, hermes-brief-sync is not installed.
 agent_box_briefs: []
 
+# Brain: cards that build at the same time, one per repository. The builder's
+# builder_jobs and BUILDER_JOBS on the ops box are the limits behind it.
+agent_box_builds: 1
+
 # Ops: Remote Control servers of Claude Code, each with the name of its unit and
 # the repo under ~/projects that it serves. env_file loads the .env of that repo.
 agent_box_remote_control: []
