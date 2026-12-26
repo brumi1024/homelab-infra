@@ -302,3 +302,5 @@ Each job keeps its prompt, raw stream and result under `~/.local/state/agent-dis
 
 `make agent-test` (also run by `make maint-test` and so by CI) runs shellcheck and `tests/agent/dispatch-test.sh`, which drives the wrapper against a fake `claude` and never starts a real worker, `tests/agent/test_board_dispatch.py`, which moves cards on a fake board, `tests/agent/test_house_data.py`, which sends hostile and ordinary requests to `house_data.py` beside a fake Home Assistant, `tests/agent/test_board_server.py`, which does so to the [board on the phone](board.md), `tests/agent/test_ops_read.py`, which does so to `ops_read.py` with commands of its own, `tests/agent/test_web_read.py`, which does so to `web_read.py`, and the tests of the [gates](agent-boxes.md#tests).
 It needs the packages that `make setup` installs.
+`tests/agent/run-parts.py` runs shellcheck, each shell suite and each `tests/agent/test_*.py` at the same time, at most as many as there are processors, shows the output of a part when it ends and names the parts that failed.
+A new `test_*.py` runs without a change to the Makefile; a new shell suite is added to `run-parts.py`.
