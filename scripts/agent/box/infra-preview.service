@@ -1,0 +1,19 @@
+[Unit]
+Description=Show on the board what a merge would change on the hosts
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/agent-dispatch/env
+EnvironmentFile=-%h/.config/infra-preview.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/lib/agent-dispatch/infra_preview.py
+TimeoutStartSec=4h
+# No private mounts and no umask: Ansible keeps its SSH sockets in the home, and the modes of the checkout show up in the difference.
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
