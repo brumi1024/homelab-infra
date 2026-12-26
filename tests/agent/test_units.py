@@ -245,6 +245,16 @@ class RoleTest(unittest.TestCase):
         self.assertEqual("numbers", (self.home / ".local/share/qmd/embed.gguf").read_text())
         self.assertEqual((0, []), self.play("brain")[:2])
 
+        # An index run writes down the models of the unit, which is no change to undo.
+        own = f"models:\n  embed: {self.home}/.local/share/qmd/embed.gguf\n  generate: /nowhere/generate\n  rerank: /nowhere/rerank\n"
+        for rest in ("", "other: 1\n"):
+            index.write_text("collections: {}\n" + own + rest)
+            self.assertEqual((0, []), self.play("brain")[:2])
+            self.assertEqual("collections: {}\n" + own + rest, index.read_text())
+        index.write_text("collections: {}\n" + own.replace("/nowhere/rerank", "/nowhere/rerank-large"))
+        self.assertEqual(["restart qmd.service"], self.play("brain")[1])
+        self.assertEqual("collections: {}\n", index.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
