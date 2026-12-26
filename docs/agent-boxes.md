@@ -83,6 +83,7 @@ The settings of a job stay in the files under `~/.config` that its unit names.
   `claude-autoupdate` restarts them at night when Claude Code has a new version.
 - `agent_box_briefs` lists the files of a mirror that `hermes` gets a copy of in its home, each with a `source` and a `target`.
 - `agent_box_board` installs the [board on the phone](board.md).
+- `agent_box_infra_preview` starts the timer that [shows what a merge to this repository would change](board.md#what-a-merge-would-change).
 - `agent_box_builds` is how many cards build at the same time; raise it together with `builder_jobs` and [`BUILDER_JOBS`](builder.md).
 - `~/.config/qmd/index.yml` is only written when it is missing, so its collections are edited on the box.
 - `hermes-gateway.service` belongs to Hermes, and the role leaves it alone.

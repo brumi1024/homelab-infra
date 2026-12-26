@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch what is merged into the infrastructure repository
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

@@ -44,6 +44,7 @@ agent_box_files:
     - {src: agent/estate_status.py, dest: /usr/local/lib/agent-dispatch/estate_status.py}
     - {src: agent/house-requirements.txt, dest: /usr/local/lib/agent-dispatch/house-requirements.txt, mode: "0644"}
     - {src: agent/house_data.py, dest: /usr/local/lib/agent-dispatch/house_data.py}
+    - {src: agent/infra_preview.py, dest: /usr/local/lib/agent-dispatch/infra_preview.py}
     - {src: agent/ops_read.py, dest: /usr/local/lib/agent-dispatch/ops_read.py}
     - {src: agent/outline.schema.json, dest: /usr/local/lib/agent-dispatch/outline.schema.json, mode: "0644"}
     - {src: agent/pictures.py, dest: /usr/local/lib/agent-dispatch/pictures.py, mode: "0644"}
@@ -68,7 +69,12 @@ agent_box_files:
 agent_box_home_files:
   brain: >-
     {{ agent_box_brain_files + (agent_box_brief_files if agent_box_briefs else []) + (agent_box_board_files if agent_box_board else []) }}
-  ops: "{{ agent_box_ops_files + (agent_box_merge_deploy_files if agent_box_merge_deploy else []) }}"
+  ops: >-
+    {{
+      agent_box_ops_files
+      + (agent_box_merge_deploy_files if agent_box_merge_deploy else [])
+      + (agent_box_infra_preview_files if agent_box_infra_preview else [])
+    }}
 
 agent_box_ops_files:
   - {src: checkout-sync, dest: .local/bin/checkout-sync, mode: "0755"}
@@ -101,6 +107,10 @@ agent_box_merge_deploy_files:
   - {src: merge-deploy.service, dest: .config/systemd/user/merge-deploy.service}
   - {src: merge-deploy.timer, dest: .config/systemd/user/merge-deploy.timer}
 
+agent_box_infra_preview_files:
+  - {src: infra-preview.service, dest: .config/systemd/user/infra-preview.service}
+  - {src: infra-preview.timer, dest: .config/systemd/user/infra-preview.timer}
+
 agent_box_brain_files:
   - {src: alert-dispatch.sh, dest: .hermes/scripts/alert-dispatch.sh, mode: "0755"}
   # The collections are the operator's to edit on the box, so an index.yml that differs is no fault.
@@ -128,7 +138,12 @@ agent_box_units:
       + (['hermes-brief-sync.path'] if agent_box_briefs else [])
       + (['board.service'] if agent_box_board else [])
     }}
-  ops: "{{ agent_box_ops_units + (['merge-deploy.timer'] if agent_box_merge_deploy else []) }}"
+  ops: >-
+    {{
+      agent_box_ops_units
+      + (['merge-deploy.timer'] if agent_box_merge_deploy else [])
+      + (['infra-preview.timer'] if agent_box_infra_preview else [])
+    }}
 
 agent_box_ops_units:
   - checkout-sync.timer

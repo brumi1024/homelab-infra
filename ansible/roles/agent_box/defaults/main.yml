@@ -41,6 +41,10 @@ agent_box_remote_control: []
 # needs ~/.config/merge-deploy.env and a checkout, see docs/merge-deploy.md.
 agent_box_merge_deploy: false
 
+# Ops: after a merge to this repository, make Ansible's dry run and show it on
+# the board. It needs a checkout of its own, see docs/board.md.
+agent_box_infra_preview: false
+
 # Brain: remove the user agent and the rules that let hermes call it here, and
 # move its home to /root/agent-home. Refused while either still uses the other.
 agent_box_remove_agent: false

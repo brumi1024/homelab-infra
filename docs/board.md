@@ -98,6 +98,63 @@ As `agent`, put these into `~/.config/estate-status.env` with mode 0600:
 With `CARD_COMMAND` in the environment, four sources put a card for a person into Triage, once for each fault or week: a failing maintenance check, open Renovate pull requests, a login that is about to expire, and an issue that a workflow opened.
 None of them has a `Repo:` line, so none can be built as it is.
 
+## What a merge would change
+
+`scripts/agent/infra_preview.py` on the ops box watches `main` of this repository.
+After a merge it makes the dry run of `make baseline` for what changed, and the page Infra shows the difference with the command that applies it.
+It never applies anything itself: its only command is `make baseline … APPLY=0`, and `make` gets an environment in which nothing else can be set.
+A dry run by hand would run the same code, and nothing that is not merged is ever checked out.
+
+`scripts/agent/preview-map.json` says what a changed file needs; the first rule with a fitting pattern counts, and `*` also stands for folders.
+
+| Rule | What happens |
+| --- | --- |
+| `runs` with `tags` and `limit` | One dry run for each, with the groups of the inventory that the role is for |
+| `runs` that is empty | Nothing, because the file reaches no host by a baseline |
+| `by_hand` | A notice with the command of `bootstrap`, `upgrade` or `guest`, or `make setup` for new roles and collections; nothing runs |
+| No rule fits | A dry run of the whole baseline |
+
+- The first pass only notes where `main` is.
+- Several merges that need the same dry run share one, and dry runs follow each other.
+- An entry stays until a later dry run of the same tags and hosts finds no difference, so one that was applied by hand goes away by itself.
+  To find that out, the dry run is repeated every 20 minutes for the first three hours and every six hours after that; one that failed is repeated every six hours.
+- A notice for doing something by hand goes away after 14 days.
+- At most 24 dry runs start within a day, and the last quarter of them is kept for merges.
+- Each line of the difference is cleaned like the progress of a build, private keys and values behind names such as `password` are taken out, and an entry has at most 32 KiB.
+- When the state file is damaged, the next pass looks at everything once.
+
+### Set the dry runs up
+
+As `agent`, make a clone that nothing else uses, because each run throws away local changes in it, and link what is not in Git:
+
+```bash
+git clone https://github.com/owner/homelab-infra.git ~/infra-preview/homelab-infra
+cd ~/infra-preview/homelab-infra
+git checkout --detach
+ln -s ~/projects/homelab-infra/.venv .venv
+ln -s ~/projects/homelab-infra/ansible/inventory/hosts.yml ansible/inventory/hosts.yml
+ln -s ~/projects/homelab-infra/ansible/known_hosts ansible/known_hosts
+```
+
+It refuses a folder with a branch checked out, a worktree, and a clone with files that Git neither has nor ignores.
+The unit reads the 1Password token from `~/.config/agent-dispatch/env`, and the private patterns come from the [settings of the builder](builder.md).
+Settings of its own go into the optional `~/.config/infra-preview.env` with mode 0600:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `INFRA_PREVIEW_CHECKOUT` | `~/infra-preview/homelab-infra` | The clone |
+| `INFRA_PREVIEW_STATE` | `~/.local/state/infra-preview` | The state; the board reads `entries.json` in the default place only |
+| `INFRA_PREVIEW_NTFY_FILE` | none, so no push | A file with `NTFY_URL` and `NTFY_TOKEN`, such as `~/.config/agent-hub/ntfy.env`, for a push about each new entry and after 12 failed passes |
+| `INFRA_PREVIEW_MINUTES` | `25` | How long one dry run may take, at most 60 |
+| `INFRA_PREVIEW_RUNS` | `24` | Dry runs within a day |
+| `INFRA_PREVIEW_HOURS` | `6` | Hours between two looks at an open entry |
+
+Then set `agent_box_infra_preview: true` for the ops box and apply the `agent_box` role, which starts `infra-preview.timer`.
+
+To hold the dry runs for a while, run `touch ~/.local/state/infra-preview/pause`; one that is running goes on.
+Without that file, the next pass takes in everything that was merged meanwhile.
+To switch them off, set the variable to `false`, run `systemctl --user disable --now infra-preview.timer`, and remove the two units, the clone and the state folder.
+
 ## Capture from other apps
 
 Create a token under Capture and put it into a Shortcut that takes text and links from the share sheet:
@@ -116,6 +173,7 @@ The build still needs its own tap on Start Build.
 ## Tests
 
 `make agent-test` runs `tests/agent/test_board_server.py`, which sends requests through the real server to a fake Hermes, and `tests/agent/test_estate_status.py`, which gives the ops box fake answers of GitHub, Forgejo, `hactl` and Komodo.
+`tests/agent/test_infra_preview.py` makes dry runs with real Git repositories and a fake `make`, and checks that every role and folder of scripts has a rule in the map.
 To see the app with made-up cards, run `python3 tests/agent/board_demo.py 8651` and sign in with any password.
 `tests/agent/board_shots.js` drives that in a browser with Playwright and saves a picture of each view in both themes; it is not part of the suite.
 After a change to `icons/make.py`, run it and commit the icons.

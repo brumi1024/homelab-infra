@@ -1,0 +1,59 @@
+{
+  "rules": [
+    {
+      "why": "Reaches no host by a baseline: words, tests, the tools of this repository, and what the jobs run straight from the main checkout",
+      "paths": [
+        "*.md", "docs/*", "tests/*", ".github/*", ".agents/*", ".claude/*", "bin/*", "scripts/maint/*", "scripts/undo/*",
+        "Makefile", "Brewfile", "renovate.json", "requirements.txt", ".gitignore", ".gitleaks.toml", ".ansible-lint", "ansible/.yamllint",
+        "ansible/inventory/hosts.example.yml", "ansible/playbooks/verify.yml", "ansible/roles/*/tasks/verify*"
+      ],
+      "runs": []
+    },
+    {
+      "why": "The role installs these",
+      "paths": ["scripts/agent/*", "scripts/deploy/*", "ansible/roles/agent_box/*"],
+      "runs": [{"tags": "agent_box", "limit": "agent_boxes"}]
+    },
+    {
+      "why": "The ops box takes package sources and browser libraries from here",
+      "paths": ["ansible/roles/builder/defaults/*"],
+      "runs": [{"tags": "builder", "limit": "builders"}, {"tags": "agent_box", "limit": "agent_boxes"}]
+    },
+    {"paths": ["ansible/roles/builder/*"], "runs": [{"tags": "builder", "limit": "builders"}]},
+    {"paths": ["ansible/roles/isolated_guest/*"], "runs": [{"tags": "isolated_guest", "limit": "isolated_guests"}]},
+    {"paths": ["ansible/roles/web_reader/*"], "runs": [{"tags": "web_reader", "limit": "web_readers"}]},
+    {"paths": ["ansible/roles/forgejo_runner/*"], "runs": [{"tags": "forgejo_runner", "limit": "forgejo_runners"}]},
+    {
+      "paths": ["ansible/roles/file_server/*", "ansible/inventory/group_vars/file_servers.yml"],
+      "runs": [{"tags": "file_server", "limit": "file_servers"}]
+    },
+    {
+      "paths": ["ansible/roles/rsync_push/*", "ansible/inventory/group_vars/rsync_push.yml"],
+      "runs": [{"tags": "rsync_push", "limit": "rsync_push"}]
+    },
+    {
+      "paths": ["ansible/roles/zfs_host/*", "ansible/inventory/group_vars/zfs_hosts.yml"],
+      "runs": [{"tags": "zfs", "limit": "zfs_hosts"}]
+    },
+    {"paths": ["ansible/inventory/group_vars/ssh_access.yml"], "runs": [{"tags": "ssh_access", "limit": "ssh_access"}]},
+    {
+      "why": "Many of its tasks have no tag",
+      "paths": ["ansible/roles/host_baseline/*"],
+      "runs": [{"tags": "", "limit": "komodo,ssh_access,proxmox"}]
+    },
+    {"paths": ["ansible/roles/docker/*"], "by_hand": "bootstrap TAGS=docker"},
+    {"paths": ["ansible/roles/komodo_core/*"], "by_hand": "upgrade TAGS=core"},
+    {"paths": ["ansible/roles/komodo_auth/*"], "by_hand": "bootstrap TAGS=auth"},
+    {"paths": ["ansible/roles/komodo_gitops/*"], "by_hand": "bootstrap TAGS=gitops"},
+    {"paths": ["ansible/roles/komodo_api/*"], "by_hand": "bootstrap TAGS=auth,gitops"},
+    {"paths": ["ansible/inventory/group_vars/periphery.yml"], "by_hand": "bootstrap TAGS=periphery"},
+    {"paths": ["ansible/playbooks/bootstrap.yml"], "by_hand": "bootstrap"},
+    {"paths": ["ansible/playbooks/upgrade.yml"], "by_hand": "upgrade"},
+    {"paths": ["ansible/playbooks/guest.yml", "ansible/roles/proxmox_guest/*"], "by_hand": "guest GUEST_ACTION=create"},
+    {"why": "Fetches the new roles and collections; the next baseline or bootstrap runs them", "paths": ["ansible/requirements.yml"], "by_hand": "setup"},
+    {
+      "paths": ["ansible/playbooks/baseline.yml", "ansible/inventory/group_vars/all.yml", "ansible/ansible.cfg"],
+      "runs": [{"tags": "", "limit": ""}]
+    }
+  ]
+}

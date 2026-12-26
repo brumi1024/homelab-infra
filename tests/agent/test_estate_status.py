@@ -283,9 +283,9 @@ class EstateTest(unittest.TestCase):
 
 class WatcherTest(unittest.TestCase):
     def test_no_watcher_can_start_a_model(self):
-        for name in ("estate_status.py", "reconcile.py", "usage.py"):
+        for name in ("estate_status.py", "infra_preview.py", "reconcile.py", "usage.py"):
             text = (ROOT / "scripts/agent" / name).read_text()
-            self.assertIsNone(re.search(r"claude|bin/agent-dispatch|review-|/hermes", text), name)
+            self.assertIsNone(re.search(r"claude|bin/agent-dispatch|\breview-|/hermes", text), name)
 
     def test_the_program_starts(self):
         with tempfile.TemporaryDirectory() as home:
