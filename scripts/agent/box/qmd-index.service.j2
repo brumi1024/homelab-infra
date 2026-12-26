@@ -21,6 +21,7 @@ TimeoutStartSec=900
 {% endif %}
 Nice=10
 NoNewPrivileges=true
-InaccessiblePaths=%h/.hermes
+InaccessiblePaths=%h/.hermes /etc/agent-box
+Slice=knowledge.slice
 MemoryMax={{ '1536M' if agent_box_search_model else '1G' }}
 MemorySwapMax=0

@@ -56,7 +56,7 @@ maint-test: agent-test builder-test forgejo-runner-test rsync-push-test tailnet-
 	@bash tests/maint/auth-check-test.sh
 
 agent-test: ## Shellcheck and run the hermetic agent-dispatch, agent box and board tests, side by side
-	@$(or $(wildcard $(VENV_BIN)/python3),python3) tests/agent/run-parts.py $(addprefix scripts/agent/,agent-dispatch brain-gate mirror-publish ops-dispatch ops-gate review-claude $(addprefix box/,alert-dispatch.sh checkout-sync mirror-sync renovate-triage)) $(ANSIBLE_DIR)/roles/agent_box/files/find-credentials tests/agent/*.sh
+	@$(or $(wildcard $(VENV_BIN)/python3),python3) tests/agent/run-parts.py $(addprefix scripts/agent/,agent-dispatch brain-gate mirror-publish ops-dispatch ops-gate review-claude $(addprefix box/,alert-dispatch.sh checkout-sync hermes-skill-sync mirror-sync renovate-triage)) $(ANSIBLE_DIR)/roles/agent_box/files/find-credentials tests/agent/*.sh
 
 builder-test: ## Shellcheck the builder's scripts and run the hermetic tests of what accepts its results
 	@shellcheck tests/builder/*.sh $(addprefix $(ANSIBLE_DIR)/roles/,isolated_guest/files/reachable $(addprefix builder/files/,build-job check-isolation finish-job run-job agents/*))

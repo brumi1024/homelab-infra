@@ -1,0 +1,10 @@
+[Unit]
+Description=Push the briefing ten minutes after it is made
+
+[Timer]
+OnCalendar=*-*-* 08:10 {{ agent_box_briefing_zone }}
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

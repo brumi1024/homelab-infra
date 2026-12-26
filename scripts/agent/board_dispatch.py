@@ -22,6 +22,8 @@ from pathlib import Path
 
 ASSIGNEE = "builder"
 AUTHOR = "board-dispatch"
+# What these write on a card is for a person, so no build gets it as a remark.
+MACHINES = {AUTHOR, "board-triage"}
 JOB = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}")
 REPO = re.compile(r"^\W*Repo\W*:\W*([a-z0-9][a-z0-9-]*)\W*$", re.IGNORECASE | re.MULTILINE)
 # Longer than a build can take, because nothing renews the claim.
@@ -149,7 +151,7 @@ def request(details: dict, continues: bool) -> str:
         text += "\nThe card came back from review, and your branch holds the work so far.\n"
     handed_back = max((event["created_at"] for event in details["events"] if event["kind"] in HAND_BACKS), default=0)
     remarks = [comment["body"] for comment in details["comments"]
-               if comment["created_at"] >= handed_back and comment["author"] != AUTHOR
+               if comment["created_at"] >= handed_back and comment["author"] not in MACHINES
                and not comment["body"].startswith("BLOCKED:")]
     if remarks:
         text += "\nRemarks on the card:\n\n" + "\n\n".join(remarks) + "\n"

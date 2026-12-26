@@ -1,5 +1,5 @@
 [Unit]
-Description=Refresh the Hermes briefs when a repository mirror swaps
+Description=Refresh the Hermes briefs and skills when a repository mirror swaps
 
 [Path]
 PathChanged=/srv/agent-hub/mirrors

@@ -12,10 +12,12 @@
       - agent_box_remote_control | map(attribute='repo') | reject('match', '^[a-z0-9][a-z0-9-]*\Z') | length == 0
       - agent_box_briefs | map(attribute='source') | reject('match', '^[A-Za-z0-9][A-Za-z0-9._/-]*\Z') | length == 0
       - agent_box_briefs | map(attribute='target') | reject('match', '^[A-Za-z0-9.][A-Za-z0-9._/-]*\Z') | length == 0
+      - agent_box_skills is match('^([A-Za-z0-9][A-Za-z0-9._/-]*)?\Z') and '..' not in agent_box_skills
+      - agent_box_briefing_zone is match('^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*\Z')
     fail_msg: >-
       Set agent_box_mode to brain or ops, agent_box_peer_address to an IPv4 address, both keys to ssh-ed25519 public keys,
       agent_box_mirror_repos and the name and repo of agent_box_remote_control to plain names,
-      and the source and target of agent_box_briefs to relative paths.
+      the source and target of agent_box_briefs and agent_box_skills to relative paths, and agent_box_briefing_zone to the name of a time zone.
 
 - name: Look at the user that leaves the brain
   ansible.builtin.import_tasks: check_agent_leaves.yml

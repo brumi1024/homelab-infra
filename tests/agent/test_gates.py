@@ -178,6 +178,7 @@ class PublishTest(GateTest):
         for request in (None, "", "publish", f"publish stacks {COMMIT} x", f"publish  stacks {COMMIT}", f"publish ../stacks {COMMIT}",
                         f"publish -x {COMMIT}", f"publish . {COMMIT}", "publish stacks main", f"publish stacks {COMMIT}\n", f"publish stacks {COMMIT}\nid",
                         f"publish stacks {COMMIT.upper()}", f"publish other {COMMIT}", f"publish stack. {COMMIT}", "card x", "card\n", "Card", "id",
+                        "briefing --read", "briefing x", "briefing\n", " briefing", "Briefing", "briefing;id",
                         "sh -c id"):
             with self.subTest(request=request):
                 self.assertEqual(2, self.run_script(self.gate, request=request, stdin=archive(entry("a"))).returncode)
@@ -327,6 +328,47 @@ class CardTest(GateTest):
             self.write("home/.local/bin/hermes", hermes)
             done = self.send({"key": "k", "title": "t", "body": "b"})
             self.assertEqual((1, b"", b"brain-gate: the board did not take the card\n"), (done.returncode, done.stdout, done.stderr))
+
+
+class BriefingTest(GateTest):
+    GOOD = {"v": 1, "at": 1700000000, "text": "Two cards wait.\nBoth are \u00e9.", "cards": ["t_0001", "t_a1b2c3d0"]}
+
+    def ask(self, hermes: str) -> subprocess.CompletedProcess:
+        """The gate with a sudo that says which command it got, and a hermes that answers with anything."""
+        sudo = self.write("sudo", f'#!/bin/sh\n[ "$*" = "-n -u hermes /usr/local/bin/briefing --read" ] || exit 9\n{hermes}\n')
+        return self.run_script(self.install("brain-gate", **{"/usr/bin/sudo": sudo}), request="briefing", stdin=b"ignored")
+
+    def answer(self, content: object) -> subprocess.CompletedProcess:
+        self.write("answer", content if isinstance(content, str) else json.dumps(content))
+        return self.ask(f"cat '{self.root}/answer'")
+
+    def test_the_briefing_comes_out_in_its_known_fields(self):
+        for content, wanted in ((self.GOOD, self.GOOD), (self.GOOD | {"more": "secret"}, self.GOOD), ({}, {}), (self.GOOD | {"cards": [], "text": "x" * 1500}, self.GOOD | {"cards": [], "text": "x" * 1500})):
+            done = self.answer(content)
+            self.assertEqual((0, wanted, b""), (done.returncode, json.loads(done.stdout), done.stderr))
+            self.assertEqual(1, done.stdout.count(b"\n"))
+
+    def test_the_script_itself_answers(self):
+        done = self.ask(f"exec env BRIEFING_STATE='{self.root}' python3 '{SCRIPTS}/briefing.py' --read")
+        self.assertEqual((0, b"{}\n"), (done.returncode, done.stdout))
+        self.write("briefing.json", json.dumps(self.GOOD))
+        done = self.ask(f"exec env BRIEFING_STATE='{self.root}' python3 '{SCRIPTS}/briefing.py' --read")
+        self.assertEqual((0, self.GOOD), (done.returncode, json.loads(done.stdout)))
+
+    def test_what_is_no_briefing_never_leaves(self):
+        good = json.dumps(self.GOOD)
+        for content in ("", "hello", "[]", "null", "5", good + good, good + "{}", self.GOOD | {"v": 2}, self.GOOD | {"at": "1"}, self.GOOD | {"at": -1}, self.GOOD | {"at": 1.5},
+                        self.GOOD | {"text": ""}, self.GOOD | {"text": ["x"]}, self.GOOD | {"text": "x" * 1501}, {"v": 1}, self.GOOD | {"cards": "t_0001"},
+                        self.GOOD | {"cards": ["t_0001"] * 9}, self.GOOD | {"cards": ["t_0001\n"]}, self.GOOD | {"cards": ["x\nt_0001"]}, self.GOOD | {"cards": ["../x"]},
+                        self.GOOD | {"cards": {"a": "t_0001"}}, good + " " * 16384):
+            with self.subTest(content=str(content)[:60]):
+                done = self.answer(content)
+                self.assertEqual((1, b""), (done.returncode, done.stdout))
+                self.assertRegex(done.stderr, rb"\Abrain-gate: the briefing is (malformed|too large)\n\Z")
+        for hermes in ("echo leak >&2; exit 1", "yes"):
+            done = self.ask(hermes)
+            self.assertEqual((1, b""), (done.returncode, done.stdout))
+            self.assertNotIn(b"leak", done.stderr)
 
 
 if __name__ == "__main__":

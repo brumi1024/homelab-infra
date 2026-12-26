@@ -1,0 +1,17 @@
+[Unit]
+Description=Write on cards in Triage what the notes say about them
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/board-triage
+TimeoutStartSec=15min
+UMask=0077
+NoNewPrivileges=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=64

@@ -737,6 +737,12 @@ class App:
                 "question": asks, "comments": card["comments"][-8:], "suggestion": suggestion(card),
                 "job": jobs.get(card["id"], ""), "pull": pulls.get(card["id"]) or named_pull(card["id"], asks, self.settings.prefixes),
             })
+        # The notes that board-triage found get what the cards with a question left of the limit.
+        noted = {card["id"]: card for card in cards if card["status"] == "triage" and card["comment_count"]}
+        for entry in shown:
+            if entry["id"] in noted and not entry["repo"] and not entry["comments"] and asked < MAX_DETAILS:
+                asked += 1
+                entry["comments"] = self.with_details(visit, noted[entry["id"]], latest)["comments"][-8:]
         ids = {card["id"] for card in shown}
         with self.lock:
             self.details = {card: known for card, known in self.details.items() if card in ids}

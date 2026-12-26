@@ -649,6 +649,18 @@ class BoardServer(unittest.TestCase):
             shown = self.shown(self.cards["Compare"])["pull"]
             self.assertEqual((shown["url"], shown["ci_url"], shown["pictures"]), (good, "", []), url)
 
+    def test_what_was_found_for_a_card_shows_after_the_cards_that_wait(self):
+        found, built = self.world.add("Fan is loud", "It hums at night."), self.world.add("Fan", "Repo: stacks")
+        for card in (found, built):
+            self.world.comment(card, "board-triage", "Context from the notes.")
+        self.assertEqual([one["text"] for one in self.shown(found)["comments"]], ["Context from the notes."])
+        self.assertEqual(self.shown(built)["comments"], [])
+        for _ in range(board.MAX_DETAILS):
+            self.world.comment(self.world.add("Waits", "x", status="blocked"), "me", "Why?")
+        self.world.requests.clear()
+        self.assertEqual(self.shown(found)["comments"], [])
+        self.assertLessEqual(sum("/tasks/" in request["path"] for request in self.world.requests), board.MAX_DETAILS)
+
     def test_the_pull_request_of_a_summary_shows_without_a_status(self):
         self.demo.save_status(b"")
         self.assertEqual(self.shown(self.cards["Compare"])["pull"]["url"], "https://git.example/owner/ha-config/pulls/21")

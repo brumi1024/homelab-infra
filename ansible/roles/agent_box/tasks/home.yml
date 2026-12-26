@@ -61,6 +61,10 @@
       when: agent_box_mode == 'brain' and agent_box_search_model
       failed_when: agent_box_models_removed is failed and not ansible_check_mode
 
+    - name: Install the packages and the model of Hindsight
+      ansible.builtin.import_tasks: hindsight.yml
+      when: agent_box_mode == 'brain' and agent_box_hindsight
+
     # Always, because an earlier run may have failed between a new file and this.
     - name: Reload the user manager
       ansible.builtin.systemd:
@@ -76,7 +80,8 @@
         agent_box_changed: >-
           {{ (agent_box_home_installed.results | selectattr('changed') | map(attribute='item.dest') | map('basename'))
              + (['board.service'] if agent_box_new_board else [])
-             + (['qmd.service'] if agent_box_models_removed is changed else []) }}
+             + (['qmd.service'] if agent_box_models_removed is changed else [])
+             + (['hindsight.service'] if agent_box_hindsight_packages is changed or agent_box_hindsight_model_installed is changed else []) }}
       ansible.builtin.systemd:
         name: "{{ item }}"
         scope: user
@@ -103,6 +108,11 @@
   ansible.builtin.debug:
     msg: "The unit of {{ item }} changed. When its sessions are done, run as {{ agent_box_side.user }}: systemctl --user restart {{ item }}"
   loop: "{{ agent_box_servers_installed.results | selectattr('changed') | map(attribute='item.name') }}"
+
+- name: Name the plugin that waits for a restart
+  ansible.builtin.debug:
+    msg: "The plugin brain-guard changed. Hermes loads it with the next restart of hermes-gateway."
+  when: agent_box_home_installed.results | selectattr('changed') | selectattr('item.dest', 'match', '.hermes/plugins/') | length > 0
 
 - name: Name the packages to install by hand
   ansible.builtin.debug:

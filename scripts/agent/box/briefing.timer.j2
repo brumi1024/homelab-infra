@@ -1,0 +1,11 @@
+[Unit]
+Description=The morning's briefing
+
+[Timer]
+OnCalendar=*-*-* 08:00 {{ agent_box_briefing_zone }}
+AccuracySec=1s
+# A briefing made later would not be fetched any more.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

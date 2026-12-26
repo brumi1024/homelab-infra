@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Forced command of the user `mirror`: takes a repository snapshot or a card from the ops box. See docs/agent-boxes.md.
-# Requests: publish <repo> <commit>, with a tar on standard input; card or status, with one JSON object on standard input.
+# Forced command of the user `mirror`: takes a repository snapshot, a card or a status from the ops box, and gives it the briefing. See docs/agent-boxes.md.
+# Requests: publish <repo> <commit>, with a tar on standard input; card or status, with one JSON object on standard input; briefing, which answers with one.
 
 set -Eeuo pipefail
 
@@ -9,6 +9,7 @@ export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
 readonly max_archive=$(( 128 * 1024 * 1024 ))
 readonly max_card=16384
 readonly max_status=$(( 256 * 1024 ))
+readonly max_briefing=16384
 readonly status_dir=/srv/agent-hub/status
 readonly spool=/var/lib/brain-gate
 readonly repos=/etc/agent-box/mirror-repos
@@ -54,6 +55,22 @@ status() {
     mv "$new_status" "$status_dir/status.json"
 }
 
+# Written by hermes, so only the known fields leave, and only in their known shape.
+briefing() {
+    local answer
+    answer=$(timeout 30 /usr/bin/sudo -n -u hermes /usr/local/bin/briefing --read 2>/dev/null </dev/null | head -c $(( max_briefing + 1 )) | tr -d '\0') \
+        || refuse 'there is no briefing to read' 1
+    (( ${#answer} <= max_briefing )) || refuse 'the briefing is too large' 1
+    timeout 10 jq -sce '
+        if length != 1 then error("shape") else .[0] end
+        | if . == {} then .
+          elif type == "object" and .v == 1 and (.at | type == "number" and . >= 0 and . == floor)
+            and (.text | type == "string" and length >= 1 and length <= 1500)
+            and (.cards | type == "array" and length <= 8 and all(.[]; type == "string" and test("\\At_[0-9a-f]{4,32}\\z")))
+          then {v, at, text, cards}
+          else error("shape") end' <<< "$answer" 2>/dev/null || refuse 'the briefing is malformed' 1
+}
+
 request=${SSH_ORIGINAL_COMMAND:-}
 if [[ "$request" =~ ^publish\ ([a-z0-9][a-z0-9-]{0,63})\ ([0-9a-f]{40})$ ]]; then
     publish "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
@@ -61,6 +78,8 @@ elif [[ "$request" == card ]]; then
     card
 elif [[ "$request" == status ]]; then
     status
+elif [[ "$request" == briefing ]]; then
+    briefing
 else
-    refuse 'the requests are: publish <repo> <40-digit commit>, card, status'
+    refuse 'the requests are: publish <repo> <40-digit commit>, card, status, briefing'
 fi

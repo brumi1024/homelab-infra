@@ -1,0 +1,6 @@
+name: brain-guard
+version: 1.0.0
+description: "Subagents that can only search the notes, and a daily limit on skill reviews."
+author: homelab-infra
+kind: backend
+provides_hooks: [subagent_start, post_compaction, pre_tool_call, pre_background_review]
