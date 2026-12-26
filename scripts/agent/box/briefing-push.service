@@ -1,0 +1,8 @@
+[Unit]
+Description=Fetch the morning's briefing and push it to the phone
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/briefing-push
+TimeoutStartSec=5min
+NoNewPrivileges=true

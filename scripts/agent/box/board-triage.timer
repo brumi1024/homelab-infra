@@ -1,0 +1,9 @@
+[Unit]
+Description=Look for new cards in Triage every ten minutes
+
+[Timer]
+OnBootSec=7min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target

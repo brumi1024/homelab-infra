@@ -1,0 +1,42 @@
+---
+# The file holds settings of all kinds, so none of these tasks prints what it read, and the error of a parser would quote it.
+- name: Look at what Hermes is told about brain-guard
+  block:
+    - name: Read the settings of Hermes
+      ansible.builtin.slurp:
+        src: "{{ agent_box_home }}/.hermes/config.yaml"
+      register: agent_box_hermes_config
+      no_log: true
+
+    - name: See whether the plugin is on and every subagent goes through it
+      vars:
+        agent_box_settings: "{{ agent_box_hermes_config.content | b64decode | from_yaml }}"
+        agent_box_plugins: "{{ agent_box_settings.plugins | default({}, true) }}"
+        # In a text, `in` would also find a part of another name.
+        agent_box_enabled: "{{ agent_box_plugins.enabled | default([], true) }}"
+        agent_box_left_out: "{{ (agent_box_settings.agent | default({}, true)).disabled_toolsets | default([], true) }}"
+      ansible.builtin.set_fact:
+        agent_box_guard_loaded: >-
+          {{ agent_box_enabled is not string and 'brain-guard' in agent_box_enabled and 'brain-guard' not in agent_box_plugins.disabled | default([], true) }}
+        agent_box_guard_routes: >-
+          {{ (agent_box_settings.delegation | default({}, true)).backend | default('', true) == 'notes-readers'
+             or (agent_box_left_out is not string and 'delegation' in agent_box_left_out) }}
+      no_log: true
+  rescue:
+    - name: Take settings that cannot be read for wrong ones
+      ansible.builtin.set_fact:
+        agent_box_guard_loaded: false
+        agent_box_guard_routes: false
+
+- name: Record a brain-guard that Hermes does not load
+  ansible.builtin.set_fact:
+    agent_box_failures: >-
+      {{ agent_box_failures + [inventory_hostname ~ ' has brain-guard, but plugins.enabled in the config.yaml of Hermes does not turn it on.'] }}
+  when: not agent_box_guard_loaded
+
+- name: Record subagents that would get the shell
+  ansible.builtin.set_fact:
+    agent_box_failures: >-
+      {{ agent_box_failures + [inventory_hostname ~ ' lets Hermes delegate past brain-guard: set delegation.backend to notes-readers,'
+         ~ ' or put delegation into agent.disabled_toolsets.'] }}
+  when: not agent_box_guard_routes

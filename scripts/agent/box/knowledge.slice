@@ -1,0 +1,6 @@
+[Unit]
+Description=The search and the memory of Hermes, bounded together
+
+[Slice]
+# Of a box with 6 GB, half stays for Hermes and the system. Together the limits of the units in here are higher.
+MemoryMax=3G

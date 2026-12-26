@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Fetch the briefing of the other box and push it to the phone, once a day. See docs/board.md.
+
+A model on a box that reads the outside world wrote the text, so it goes out as plain text without any address:
+the links are built here, from the board's own address and checked card ids.
+"""
+
+import fcntl
+import http.client
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import unicodedata
+import urllib.request
+from pathlib import Path
+
+COMMAND = "ssh -F /etc/agent-box/brain.ssh_config -- brain briefing"
+TITLE = "Morning briefing"
+MAX_ANSWER = 16384
+MAX_AGE = 2 * 3600
+MAX_TEXT = 1500
+MAX_CARDS = 8
+# A longer message would arrive as an attachment.
+MAX_BYTES = 4000
+CARD = re.compile(r"t_[0-9a-f]{4,32}")
+# A scheme, a mail address, an IP address, and a name with a dot that a phone would make a link of.
+ADDRESS = re.compile(r":/|[/\\]{2}|www\.|mailto:|@|(?:\d{1,3}\.){3}\d|(?:[0-9a-f]{0,4}:){2,}[0-9a-f]|[^\W_][.\u3002\uff0e\uff61][^\W\d_]{2}", re.IGNORECASE)
+
+
+class Refused(ValueError):
+    """What came is no briefing for this morning; the text is written here and says nothing of what came."""
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The token goes to one address only."""
+
+    def redirect_request(self, *_):
+        return None
+
+
+def fetch(command: list[str]) -> dict:
+    done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=90, check=True)
+    if len(done.stdout) > MAX_ANSWER:
+        raise Refused("the briefing is too large")
+    return json.loads(done.stdout)
+
+
+def checked(briefing: dict, now: float) -> tuple[str, list[str]]:
+    """The text without a sign that hides something and without an address, and the ids of the cards."""
+    text, cards = briefing["text"], briefing["cards"]
+    if briefing["v"] != 1 or type(briefing["at"]) not in (int, float) or not isinstance(text, str) or not isinstance(cards, list):
+        raise Refused("the briefing has another form")
+    if not -300 <= now - briefing["at"] <= MAX_AGE:
+        raise Refused("the briefing is not of this morning")
+    if len(cards) > MAX_CARDS or not all(isinstance(card, str) and CARD.fullmatch(card) for card in cards):
+        raise Refused("the briefing names what is no card")
+    text = "".join(sign for sign in text if sign == "\n" or not unicodedata.category(sign).startswith(("C", "Zl", "Zp")))
+    text = "\n".join(" ".join(word for word in line.split() if not ADDRESS.search(word)) for line in text.split("\n")).strip()[:MAX_TEXT]
+    if not text:
+        raise Refused("the briefing says nothing")
+    return text, cards
+
+
+def push(text: str, cards: list[str], file: Path) -> None:
+    values = dict(re.findall(r"^([A-Z_]+)=(\S+)\s*$", file.read_text(), re.MULTILINE))
+    board = values.get("BOARD_URL", "").rstrip("/")
+    links = "".join(f"\n{board}/#/card/{card}" for card in dict.fromkeys(cards)) if board else ""
+    links = f"\n{links}" if links else ""
+    body = text.encode()[:MAX_BYTES - len(links.encode())].decode(errors="ignore") + links
+    headers = {"Authorization": f"Bearer {values['NTFY_TOKEN']}", "Title": TITLE, "Priority": "3", "Tags": "sunrise", **({"Click": f"{board}/"} if board else {})}
+    urllib.request.build_opener(NoRedirect).open(urllib.request.Request(values["NTFY_URL"], body.encode(), headers), timeout=30).close()
+
+
+def main() -> int:
+    home, now = Path.home(), time.time()
+    told = Path(os.environ.get("BRIEFING_PUSH_STATE", home / ".local/state/briefing-push")) / "day"
+    today = time.strftime("%Y-%m-%d", time.localtime(now))
+    step = "the day of the last push cannot be read"
+    try:
+        told.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Until this process ends, so that a second one finds the day that this one writes.
+        lock = told.with_suffix(".lock").open("w")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        last = told.read_text().strip() if told.exists() else ""
+        if last == today:
+            return 0
+        step = "it was not fetched"
+        if last > today:
+            raise Refused("the last push has a later day than today")
+        briefing = fetch(shlex.split(os.environ.get("BRIEFING_COMMAND") or COMMAND))
+        if briefing == {}:
+            return 0
+        step = "it was refused"
+        text, cards = checked(briefing, now)
+        step = "the phone was not told"
+        # Before the push, because twice is worse than not at all.
+        told.write_text(today + "\n")
+        push(text, cards, Path(os.environ.get("AGENT_DISPATCH_NTFY_FILE", home / ".config/agent-hub/ntfy.env")))
+    except (OSError, subprocess.SubprocessError, http.client.HTTPException, ValueError, KeyError, TypeError, RecursionError) as error:
+        reason = str(error) if isinstance(error, Refused) else type(error).__name__
+        print(f"briefing-push: {step}: {reason} {getattr(error, 'code', '')}".rstrip(), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

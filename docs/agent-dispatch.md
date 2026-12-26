@@ -261,7 +261,7 @@ Each pass does three things:
 1. A card whose build has ended goes to Review with the summary, the risk its review names and the pull request, or to Blocked with the reason; Hermes puts a card that is blocked a second time in Triage instead.
 2. A card in Review whose pull request is merged and, where something deploys it, deployed goes to Done; [the status of the ops box](board.md#what-the-ops-box-tells) says so.
 3. While fewer than `BOARD_DISPATCH_BUILDS` cards are building, one unless set, the oldest card in Ready that is assigned to `builder` starts, unless its repository has a build already.
-   Its title, its body and the comments since it was last handed back are the request, and a line `Repo: <repository>` names where.
+   Its title, its body and the comments since it was last handed back, without those that `board-dispatch` and `board-triage` wrote, are the request, and a line `Repo: <repository>` names where.
 
 A card starts when a person has moved it to Ready or To do on the board's page, because only the page records such a move.
 Hermes moves a card on from To do to Ready by itself, as soon as the cards it depends on are done; to hold a card back, leave it in Triage.

@@ -14,7 +14,7 @@ agent_box_peer_gate_key: ""
 # Brain: resolvers that hermes may ask, beside the internet and the gate.
 agent_box_resolvers: []
 # Brain: loopback ports that only hermes and root may open.
-agent_box_hermes_ports: [8642, 8644, 8650, 9119]
+agent_box_hermes_ports: [8181, 8642, 8644, 8650, 8652, 8653, 9119]
 # Brain: repositories that the ops box may publish a snapshot of.
 agent_box_mirror_repos: []
 # Brain: "<address> <port>" pairs at home that answer root and must refuse hermes.
@@ -22,12 +22,36 @@ agent_box_canaries: []
 
 # Brain: files of a mirror that hermes gets a copy of in its home whenever the
 # mirrors change, each with a source below /srv/agent-hub/mirrors and a target
-# below its home. While it is empty, hermes-brief-sync is not installed.
+# below its home. While this and agent_box_skills are empty, hermes-brief-sync
+# is not installed.
 agent_box_briefs: []
+
+# Brain: a folder below /srv/agent-hub/mirrors with a <name>/SKILL.md for each
+# skill of Hermes; they are copied to ~/.hermes/external-skills like the briefs.
+agent_box_skills: ""
+
+# Brain: install the plugin brain-guard, which gives delegate_task readers of the
+# notes only and limits skill reviews. Hermes loads it once its own config.yaml
+# names it, see docs/agent-boxes.md.
+agent_box_hermes_plugin: false
+
+# Brain: keep Hindsight, the memory of Hermes, on this box, with 1.25 GB of memory
+# at most. It needs ~/.config/hindsight.env, see docs/agent-boxes.md.
+agent_box_hindsight: false
 
 # Brain: serve the board on the phone. It needs ~/.config/board.env, see
 # docs/board.md.
 agent_box_board: false
+
+# Brain: write on cards in Triage what the notes say about them, at most twenty a
+# day, with a small model and the key of Hermes. See docs/board.md.
+agent_box_enrichment: false
+
+# Both: on a morning when something waits, make a briefing on the brain at 08:00
+# and push it to the phone from the ops box at 08:10. See docs/board.md.
+agent_box_briefing: false
+# Both: the time zone of these two times, such as Europe/London. Set it once for the group.
+agent_box_briefing_zone: UTC
 
 # Brain: let QMD find a note by its meaning too, with a model of 330 MB that runs
 # on the processor. The first index of all mirrors takes hours at low priority.

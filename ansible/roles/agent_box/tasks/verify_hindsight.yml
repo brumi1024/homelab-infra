@@ -1,0 +1,51 @@
+---
+- name: Look for the packages of Hindsight
+  ansible.builtin.stat:
+    path: "{{ agent_box_home }}/.local/share/hindsight/venv/requirements.txt"
+    checksum_algorithm: sha256
+  register: agent_box_hindsight_installed
+
+- name: Ask Hindsight whether it is well
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8652/health
+    return_content: true
+  register: agent_box_hindsight_health
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record a Hindsight with other packages or without a healthy answer
+  ansible.builtin.set_fact:
+    agent_box_failures: >-
+      {{ agent_box_failures + [inventory_hostname ~ ' has a Hindsight with other packages than this repository or no healthy answer: '
+         ~ agent_box_hindsight_health.msg | default('no answer')] }}
+  when: >-
+    agent_box_hindsight_installed.stat.checksum | default('') != agent_box_hindsight_wanted
+    or (agent_box_hindsight_health.json | default({}, true)).status | default('') != 'healthy'
+
+- name: Read where Hindsight and its Postgres listen
+  ansible.builtin.command: ss -Hltn '( sport = :8652 or sport = :8653 )'
+  register: agent_box_hindsight_ports
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record a port of Hindsight that listens elsewhere or not at all
+  vars:
+    agent_box_listening: "{{ agent_box_hindsight_ports.stdout_lines | map('split') | map(attribute=3) | unique | sort }}"
+  ansible.builtin.set_fact:
+    agent_box_failures: >-
+      {{ agent_box_failures + [inventory_hostname ~ ' should have Hindsight on 127.0.0.1:8652 and 127.0.0.1:8653 only, and it listens on: '
+         ~ (agent_box_listening | join(', ') or 'nothing')] }}
+  when: agent_box_listening != ['127.0.0.1:8652', '127.0.0.1:8653']
+
+- name: Read how much memory is left
+  ansible.builtin.command: awk '/^MemAvailable:/ {print $2}' /proc/meminfo
+  register: agent_box_memory
+  changed_when: false
+  check_mode: false
+
+- name: Record too little memory beside Hindsight
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' has less than 2 GB of memory available beside Hindsight.'] }}"
+  when: agent_box_memory.stdout | int < 2097152

@@ -1,0 +1,30 @@
+---
+# Without the transient units, which are single jobs and report for themselves, and without the nightly report,
+# which fails when a check like this one did and would keep it failing for the rest of the day.
+- name: List failed units of the user
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ agent_box_side.user }}"
+      - --
+      - sh
+      - -c
+      - |
+        export XDG_RUNTIME_DIR=/run/user/$(id -u)
+        failed=$(systemctl --user list-units --failed --plain --no-legend) || exit 1
+        printf '%s\n' "$failed" | while read -r unit _; do
+            [ -n "$unit" ] && [ "$unit" != homelab-maint.service ] || continue
+            [ "$(systemctl --user show "$unit" --property Transient --value)" = yes ] || printf '%s\n' "$unit"
+        done
+  register: agent_box_failed_user_units
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record failed units of the user
+  ansible.builtin.set_fact:
+    agent_box_failures: >-
+      {{ agent_box_failures + [inventory_hostname ~ ' has failed units of ' ~ agent_box_side.user ~ ': '
+         ~ ((agent_box_failed_user_units.stdout_lines | join(', ')) or 'its user manager does not answer')] }}
+  when: agent_box_failed_user_units.rc != 0 or agent_box_failed_user_units.stdout_lines | length > 0

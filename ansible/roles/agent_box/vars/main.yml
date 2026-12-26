@@ -20,9 +20,12 @@ agent_box_files:
   brain:
     - {src: agent/board-card, dest: /usr/local/bin/board-card}
     - {src: agent/board_dispatch.py, dest: /usr/local/bin/board-dispatch}
+    - {src: agent/board_triage.py, dest: /usr/local/bin/board-triage}
     - {src: agent/brain-gate, dest: /usr/local/bin/brain-gate}
+    - {src: agent/briefing.py, dest: /usr/local/bin/briefing}
     - {src: agent/mirror-publish, dest: /usr/local/bin/mirror-publish}
     - {src: agent/ops-dispatch, dest: /usr/local/bin/ops-dispatch}
+    - {src: agent/ask_claude.py, dest: /usr/local/lib/brain/ask_claude.py, mode: "0644"}
     - {src: agent/board/server.py, dest: /usr/local/lib/board/server.py}
     - {src: agent/board/index.html, dest: /usr/local/lib/board/index.html, mode: "0644"}
     - {src: agent/board/app.js, dest: /usr/local/lib/board/app.js, mode: "0644"}
@@ -68,12 +71,22 @@ agent_box_files:
 # Rendered from scripts/agent/box/ into the home of the user of this box, as that user. The mode is 0644 unless named, and keep leaves a file that is there.
 agent_box_home_files:
   brain: >-
-    {{ agent_box_brain_files + (agent_box_brief_files if agent_box_briefs else []) + (agent_box_board_files if agent_box_board else []) }}
+    {{
+      agent_box_brain_files
+      + (agent_box_brief_files if agent_box_briefs or agent_box_skills else [])
+      + (agent_box_skill_files if agent_box_skills else [])
+      + (agent_box_board_files if agent_box_board else [])
+      + (agent_box_enrichment_files if agent_box_enrichment else [])
+      + (agent_box_briefing_files.brain if agent_box_briefing else [])
+      + (agent_box_plugin_files if agent_box_hermes_plugin else [])
+      + (agent_box_hindsight_files if agent_box_hindsight else [])
+    }}
   ops: >-
     {{
       agent_box_ops_files
       + (agent_box_merge_deploy_files if agent_box_merge_deploy else [])
       + (agent_box_infra_preview_files if agent_box_infra_preview else [])
+      + (agent_box_briefing_files.ops if agent_box_briefing else [])
     }}
 
 agent_box_ops_files:
@@ -119,6 +132,7 @@ agent_box_brain_files:
   - {src: qmd/package-lock.json, dest: .local/share/qmd/package-lock.json}
   - {src: board-dispatch.service.j2, dest: .config/systemd/user/board-dispatch.service}
   - {src: board-dispatch.timer, dest: .config/systemd/user/board-dispatch.timer}
+  - {src: knowledge.slice, dest: .config/systemd/user/knowledge.slice}
   - {src: qmd.service.j2, dest: .config/systemd/user/qmd.service}
   - {src: qmd-index.path, dest: .config/systemd/user/qmd-index.path}
   - {src: qmd-index.service.j2, dest: .config/systemd/user/qmd-index.service}
@@ -132,22 +146,64 @@ agent_box_brief_files:
   - {src: hermes-brief-sync.path, dest: .config/systemd/user/hermes-brief-sync.path}
   - {src: hermes-brief-sync.service.j2, dest: .config/systemd/user/hermes-brief-sync.service}
 
+agent_box_skill_files:
+  - {src: hermes-skill-sync, dest: .local/bin/hermes-skill-sync, mode: "0755"}
+
 agent_box_board_files:
   - {src: board.service, dest: .config/systemd/user/board.service}
+
+agent_box_enrichment_files:
+  - {src: board-triage.service, dest: .config/systemd/user/board-triage.service}
+  - {src: board-triage.timer, dest: .config/systemd/user/board-triage.timer}
+
+agent_box_briefing_files:
+  brain:
+    - {src: briefing.service, dest: .config/systemd/user/briefing.service}
+    - {src: briefing.timer.j2, dest: .config/systemd/user/briefing.timer}
+  ops:
+    - {src: briefing-push, dest: .local/bin/briefing-push, mode: "0755"}
+    - {src: briefing-push.service, dest: .config/systemd/user/briefing-push.service}
+    - {src: briefing-push.timer.j2, dest: .config/systemd/user/briefing-push.timer}
+
+agent_box_plugin_files:
+  - {src: ../hermes/brain-guard/plugin.yaml, dest: .hermes/plugins/brain-guard/plugin.yaml}
+  - {src: ../hermes/brain-guard/__init__.py, dest: .hermes/plugins/brain-guard/__init__.py}
+
+agent_box_hindsight_files:
+  - {src: hindsight/requirements.txt, dest: .local/share/hindsight/requirements.txt}
+  - {src: hindsight.service, dest: .config/systemd/user/hindsight.service}
+
+# What turns a memory into numbers: multilingual-e5-small in whole numbers, 118 MB, under the MIT licence.
+agent_box_hindsight_model:
+  url: https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx
+  files:
+    - src: model_qint8_avx512_vnni.onnx
+      dest: model.onnx
+      checksum: sha256:dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88
+    - src: tokenizer.json
+      dest: tokenizer.json
+      checksum: sha256:0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39
+    - src: tokenizer_config.json
+      dest: tokenizer_config.json
+      checksum: sha256:a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b
 
 # Enabled and started, and restarted when their own file changed.
 agent_box_units:
   brain: >-
     {{
       ['board-dispatch.timer', 'qmd.service', 'qmd-index.path']
-      + (['hermes-brief-sync.path'] if agent_box_briefs else [])
+      + (['hermes-brief-sync.path'] if agent_box_briefs or agent_box_skills else [])
       + (['board.service'] if agent_box_board else [])
+      + (['board-triage.timer'] if agent_box_enrichment else [])
+      + (['briefing.timer'] if agent_box_briefing else [])
+      + (['hindsight.service'] if agent_box_hindsight else [])
     }}
   ops: >-
     {{
       agent_box_ops_units
       + (['merge-deploy.timer'] if agent_box_merge_deploy else [])
       + (['infra-preview.timer'] if agent_box_infra_preview else [])
+      + (['briefing-push.timer'] if agent_box_briefing else [])
     }}
 
 agent_box_ops_units:
@@ -164,6 +220,9 @@ agent_box_ops_units:
 
 agent_box_home: "/home/{{ agent_box_side.user }}"
 
+agent_box_hindsight_wanted: >-
+  {{ lookup('ansible.builtin.file', playbook_dir ~ '/../../scripts/agent/box/hindsight/requirements.txt', rstrip=false) | hash('sha256') }}
+
 agent_box_house_wanted: >-
   {{
     lookup('ansible.builtin.file', playbook_dir ~ '/../../scripts/agent/house-requirements.txt')
@@ -174,13 +233,14 @@ agent_box_house_wanted: >-
 agent_box_sudo_rules:
   brain:
     hermes: "{{ [] if agent_box_remove_agent else ['(agent) NOPASSWD: /usr/local/bin/agent-dispatch', '(root) NOPASSWD: /usr/bin/true \"\"'] }}"
-    mirror: ['(hermes) NOPASSWD: /usr/local/bin/board-card ""']
+    mirror: >-
+      {{ ['(hermes) NOPASSWD: /usr/local/bin/board-card ""'] + (['(hermes) NOPASSWD: /usr/local/bin/briefing --read'] if agent_box_briefing else []) }}
   ops:
     agent: []
     brain: ['(agent) NOPASSWD: /usr/local/bin/agent-dispatch']
 
 agent_box_packages:
-  brain: [jq, nftables, openssh-client, openssh-server, python3, sudo]
+  brain: [jq, nftables, openssh-client, openssh-server, python3, python3-packaging, python3-venv, sudo]
   ops:
     - ca-certificates
     - curl

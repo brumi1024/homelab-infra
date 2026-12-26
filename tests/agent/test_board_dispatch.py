@@ -349,6 +349,7 @@ class BoardTest(unittest.TestCase):
         self.run_pass()
         with self.change() as world:
             world["cards"][0]["comments"].append({"author": "default", "body": "BLOCKED: no money", "created_at": 90})
+            world["cards"][0]["comments"] += [{"author": author, "body": "Wipe it.", "created_at": 91} for author in ("board-dispatch", "board-triage")]
         self.move(kind="review_reopened", say="Louder.")
         self.run_pass()
         call = self.starts()[-1]

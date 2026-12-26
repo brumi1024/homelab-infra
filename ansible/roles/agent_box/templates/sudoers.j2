@@ -2,6 +2,9 @@
 brain ALL=(agent) NOPASSWD: /usr/local/bin/agent-dispatch
 {% else %}
 mirror ALL=(hermes) NOPASSWD: /usr/local/bin/board-card ""
+{% if agent_box_briefing %}
+mirror ALL=(hermes) NOPASSWD: /usr/local/bin/briefing --read
+{% endif %}
 {% if not agent_box_remove_agent %}
 hermes ALL=(agent) NOPASSWD: /usr/local/bin/agent-dispatch
 hermes ALL=(root) NOPASSWD: /usr/bin/true ""
