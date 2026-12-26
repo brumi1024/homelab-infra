@@ -1,0 +1,7 @@
+---
+- name: Read the Python packages of house-data as the user that runs it
+  ansible.builtin.command: runuser -u agent -- /usr/local/lib/house-data/bin/python -I -m pip freeze
+  register: agent_box_house_packages
+  changed_when: false
+  failed_when: false
+  check_mode: false

@@ -23,8 +23,8 @@
       "automerge": true
     },
     {
-      "description": "A person merges what runs beside the Home Assistant token",
-      "matchFileNames": ["scripts/agent/house-requirements.txt"],
+      "description": "A person merges what runs beside the Home Assistant token or in the home of hermes",
+      "matchFileNames": ["scripts/agent/house-requirements.txt", "scripts/agent/box/qmd/package.json"],
       "automerge": false
     }
   ]

@@ -11,20 +11,34 @@
     agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' gets no answer from brain-gate: ' ~ (agent_box_brain_gate.stderr | trim)] }}"
   when: agent_box_brain_gate.rc != 2 or 'brain-gate:' not in agent_box_brain_gate.stderr
 
-- name: Read the Python packages of house-data as the user that runs it
-  ansible.builtin.command: runuser -u agent -- /usr/local/lib/house-data/bin/python -I -m pip freeze
-  register: agent_box_house_packages
-  changed_when: false
-  failed_when: false
-  check_mode: false
+- name: Read the Python packages of house-data
+  ansible.builtin.import_tasks: read_house_packages.yml
 
 - name: Record Python packages that differ from this repository
-  vars:
-    agent_box_house_wanted: >-
-      {{
-        lookup('ansible.builtin.file', playbook_dir ~ '/../../scripts/agent/house-requirements.txt')
-        | regex_findall('(?m)^[a-z0-9-]+==[^ ]+')
-      }}
   ansible.builtin.set_fact:
     agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' has other packages in /usr/local/lib/house-data than this repository.'] }}"
   when: agent_box_house_packages.stdout_lines | sort != agent_box_house_wanted | sort
+
+- name: Look at the units of the Remote Control servers
+  ansible.builtin.stat:
+    path: "{{ agent_box_home }}/.config/systemd/user/{{ item.name }}.service"
+    checksum_algorithm: sha256
+  loop: "{{ agent_box_remote_control }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: agent_box_servers
+
+- name: Record units of Remote Control servers that differ from this repository
+  vars:
+    agent_box_server: "{{ item.item }}"
+    agent_box_source: "{{ playbook_dir }}/../../scripts/agent/box/remote-control.service.j2"
+  ansible.builtin.set_fact:
+    agent_box_failures: "{{ agent_box_failures + [inventory_hostname ~ ' has another ' ~ item.item.name ~ '.service than this repository.'] }}"
+  loop: "{{ agent_box_servers.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: >-
+    not item.stat.exists
+    or item.stat.pw_name != agent_box_side.user
+    or item.stat.mode != '0644'
+    or item.stat.checksum | default('') != lookup('ansible.builtin.template', agent_box_source) | hash('sha256')

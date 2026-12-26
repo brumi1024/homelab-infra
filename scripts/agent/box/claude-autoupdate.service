@@ -1,0 +1,7 @@
+[Unit]
+Description=Update Claude Code and restart Remote Control on a new version
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/claude-autoupdate

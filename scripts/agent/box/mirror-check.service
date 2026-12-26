@@ -1,0 +1,7 @@
+[Unit]
+Description=Warn through ntfy about stale or refused repository mirrors
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/agent-hub/mirrors.env
+ExecStart=%h/.local/bin/mirror-check

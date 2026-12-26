@@ -1,0 +1,33 @@
+collections:
+  agentic-notes:
+    path: /srv/agent-hub/mirrors/agentic-notes
+    pattern: "**/*.{md,sh,yml,yaml,json,service,timer,path}"
+    context:
+      "/": Source of truth for the homelab, with living state in Estate and Repos, work in flight in Plans, post-mortems in Incidents
+  homelab-infra:
+    path: /srv/agent-hub/mirrors/homelab-infra
+    pattern: "**/*.{md,yml,yaml,j2,sh,py}"
+    context:
+      "/": Ansible bootstrap of hosts, Docker, Komodo Core and Periphery
+  komodo-app-stacks:
+    path: /srv/agent-hub/mirrors/komodo-app-stacks
+    pattern: "**/{*.md,*.yml,*.yaml,*.toml,*.sh,Caddyfile}"
+    context:
+      "/": Application stacks, ports and Caddy routes
+  komodo-resource-syncs:
+    path: /srv/agent-hub/mirrors/komodo-resource-syncs
+    pattern: "**/*.{md,toml}"
+    context:
+      "/": The list of Komodo resource syncs
+  deploy-komodo-op:
+    path: /srv/agent-hub/mirrors/deploy-komodo-op
+    pattern: "**/*.{md,yaml,toml}"
+    context:
+      "/": The stack that copies 1Password items into Komodo variables
+  ha-config:
+    path: /srv/agent-hub/mirrors/ha-config
+    pattern: "**/*.{md,yml,yaml,jinja,toml,py}"
+    ignore:
+      - "tests/**"
+    context:
+      "/": Home Assistant configuration for all instances and the hactl CLI

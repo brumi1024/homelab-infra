@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Archives origin/main of each repository and hands it to MIRROR_PUBLISH, a local command or an ssh command line.
+
+set -Euo pipefail
+
+projects=${MIRROR_SOURCE_ROOT:-$HOME/projects}
+state=${MIRROR_STATE:-$HOME/.local/state/mirror-sync}
+read -ra repos <<<"${MIRROR_REPOS:?}"
+read -ra publish <<<"${MIRROR_PUBLISH:?}"
+status=0
+
+mkdir -p "$state"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+refresh() {
+    local repo=$1 checkout=$projects/$1 commit
+    timeout 120 git -C "$checkout" fetch --quiet --no-write-fetch-head origin +refs/heads/main:refs/remotes/origin/main || return
+    commit=$(git -C "$checkout" rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}') || return
+    git -C "$checkout" archive --format=tar --output="$work/tar" "$commit" || return
+    timeout 300 "${publish[@]}" "$repo" "$commit" < "$work/tar"
+}
+
+# mirror-check reads the time of the last success and the error since then.
+for repo in "${repos[@]}"; do
+    if refresh "$repo" 2>"$work/error"; then
+        date +%s > "$state/$repo.published"
+        rm -f "$state/$repo.error"
+    else
+        cat "$work/error" >&2
+        echo "mirror-sync: $repo: not refreshed" >&2
+        head -c 2000 "$work/error" > "$state/$repo.error"
+        status=1
+    fi
+done
+
+exit "$status"

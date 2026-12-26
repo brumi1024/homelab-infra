@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily homelab maintenance report
+
+[Timer]
+OnCalendar=*-*-* 05:17
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

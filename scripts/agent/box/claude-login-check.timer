@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily Claude login expiry check
+
+[Timer]
+OnCalendar=*-*-* 09:43
+Persistent=true
+
+[Install]
+WantedBy=timers.target

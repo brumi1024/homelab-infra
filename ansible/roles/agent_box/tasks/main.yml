@@ -8,9 +8,14 @@
       - agent_box_peer_gate_key is match('^(ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?)?\Z')
       - agent_box_peer_address | length > 0 or (agent_box_peer_host_key ~ agent_box_peer_gate_key) | length == 0
       - agent_box_mirror_repos | reject('match', '^[a-z0-9][a-z0-9-]*\Z') | length == 0
+      - agent_box_remote_control | map(attribute='name') | reject('match', '^[a-z0-9][a-z0-9-]*\Z') | length == 0
+      - agent_box_remote_control | map(attribute='repo') | reject('match', '^[a-z0-9][a-z0-9-]*\Z') | length == 0
+      - agent_box_briefs | map(attribute='source') | reject('match', '^[A-Za-z0-9][A-Za-z0-9._/-]*\Z') | length == 0
+      - agent_box_briefs | map(attribute='target') | reject('match', '^[A-Za-z0-9.][A-Za-z0-9._/-]*\Z') | length == 0
     fail_msg: >-
       Set agent_box_mode to brain or ops, agent_box_peer_address to an IPv4 address, both keys to ssh-ed25519 public keys,
-      and agent_box_mirror_repos to repository names.
+      agent_box_mirror_repos and the name and repo of agent_box_remote_control to plain names,
+      and the source and target of agent_box_briefs to relative paths.
 
 - name: Look at the user that leaves the brain
   ansible.builtin.import_tasks: check_agent_leaves.yml
@@ -115,6 +120,10 @@
   loop_control:
     label: "{{ item.dest }}"
 
+- name: Read the Python packages of house-data
+  ansible.builtin.import_tasks: read_house_packages.yml
+  when: agent_box_mode == 'ops'
+
 - name: Install the Python packages of house-data
   ansible.builtin.pip:
     requirements: /usr/local/lib/agent-dispatch/house-requirements.txt
@@ -122,7 +131,7 @@
     virtualenv_command: python3 -m venv
     extra_args: "--require-hashes --only-binary=:all:"
     umask: "0022"
-  when: agent_box_mode == 'ops'
+  when: agent_box_mode == 'ops' and agent_box_house_packages.stdout_lines | sort != agent_box_house_wanted | sort
 
 - name: Create the key pair that opens the gate of the other box
   ansible.builtin.command:
@@ -224,6 +233,10 @@
 - name: Remove the user agent from the brain
   ansible.builtin.import_tasks: remove_agent.yml
   when: agent_box_mode == 'brain' and agent_box_remove_agent
+
+- name: Set up what the role keeps in the home of the user
+  ansible.builtin.import_tasks: home.yml
+  when: agent_box_user.uid is defined
 
 - name: Read the public keys of this box
   ansible.builtin.command: "cat /etc/agent-box/{{ agent_box_side.peer }}.key.pub /etc/ssh/ssh_host_ed25519_key.pub"

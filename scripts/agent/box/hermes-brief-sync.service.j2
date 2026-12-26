@@ -1,0 +1,9 @@
+# Hermes skips a context file that resolves outside its project root, so a link into the mirror does not load.
+[Unit]
+Description=Copy the Hermes briefs from the notes mirror into hermes's home
+
+[Service]
+Type=oneshot
+{% for brief in agent_box_briefs %}
+ExecStart=/usr/bin/install -m 0644 /srv/agent-hub/mirrors/{{ brief.source }} %h/{{ brief.target }}
+{% endfor %}

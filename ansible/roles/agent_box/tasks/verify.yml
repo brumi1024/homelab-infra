@@ -157,6 +157,9 @@
       }}
   when: agent_box_failed_units.stdout_lines | length > 0
 
+- name: Check what the role keeps in the home of the user
+  ansible.builtin.import_tasks: verify_home.yml
+
 - name: Check what only the brain has
   ansible.builtin.import_tasks: verify_brain.yml
   when: agent_box_mode == 'brain'

@@ -1,0 +1,6 @@
+[Unit]
+Description=Warn through ntfy before the Claude plan login expires
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/claude-login-check

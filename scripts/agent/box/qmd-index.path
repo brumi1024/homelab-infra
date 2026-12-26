@@ -1,0 +1,8 @@
+[Unit]
+Description=Re-index when a repository mirror swaps
+
+[Path]
+PathChanged=/srv/agent-hub/mirrors
+
+[Install]
+WantedBy=default.target

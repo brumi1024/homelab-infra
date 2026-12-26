@@ -1,0 +1,9 @@
+[Unit]
+Description=Fast-forward the main checkouts under ~/projects
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/checkout-sync
+TimeoutStartSec=900

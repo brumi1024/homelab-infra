@@ -20,6 +20,15 @@ agent_box_mirror_repos: []
 # Brain: "<address> <port>" pairs at home that answer root and must refuse hermes.
 agent_box_canaries: []
 
+# Brain: files of a mirror that hermes gets a copy of in its home whenever the
+# mirrors change, each with a source below /srv/agent-hub/mirrors and a target
+# below its home. While it is empty, hermes-brief-sync is not installed.
+agent_box_briefs: []
+
+# Ops: Remote Control servers of Claude Code, each with the name of its unit and
+# the repo under ~/projects that it serves. env_file loads the .env of that repo.
+agent_box_remote_control: []
+
 # Brain: remove the user agent and the rules that let hermes call it here, and
 # move its home to /root/agent-home. Refused while either still uses the other.
 agent_box_remove_agent: false

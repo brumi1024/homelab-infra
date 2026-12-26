@@ -1,0 +1,8 @@
+[Unit]
+Description=Start builds from cards in Ready and hand results back
+
+[Service]
+Type=oneshot
+Environment=BOARD_DISPATCH_COMMAND=/usr/local/bin/ops-dispatch
+ExecStart=/usr/local/bin/board-dispatch
+TimeoutStartSec=15min

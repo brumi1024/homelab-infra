@@ -1,0 +1,19 @@
+[Unit]
+Description=Claude Code Remote Control server for {{ agent_box_server.repo }}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/projects/{{ agent_box_server.repo }}
+EnvironmentFile=%h/.config/claude-rc/env
+{% if agent_box_server.env_file | default(false) %}
+EnvironmentFile=-%h/projects/{{ agent_box_server.repo }}/.env
+{% endif %}
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/claude remote-control --name {{ agent_box_server.name }} --spawn worktree --capacity 4 --permission-mode auto
+Restart=always
+RestartSec=30
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target

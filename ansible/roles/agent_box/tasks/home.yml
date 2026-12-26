@@ -1,0 +1,82 @@
+---
+# As that user, because root would follow a link that the user put in place of a folder.
+- name: Install and start what lives in the home of the user
+  become: true
+  become_user: "{{ agent_box_side.user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ agent_box_user.uid }}"
+  block:
+    # Without a mode, because a folder that is there keeps its own.
+    - name: Create the folders  # noqa: risky-file-permissions
+      ansible.builtin.file:
+        path: "{{ agent_box_home }}/{{ item }}"
+        state: directory
+      loop: "{{ (agent_box_home_files[agent_box_mode] | map(attribute='dest') | map('dirname') + ['.config/systemd/user']) | unique | sort }}"
+
+    # The scripts hold "{#", which starts a comment in a template.
+    - name: Install the scripts and units
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../../scripts/agent/box/{{ item.src }}"
+        dest: "{{ agent_box_home }}/{{ item.dest }}"
+        mode: "{{ item.mode | default('0644') }}"
+        force: "{{ not item.keep | default(false) }}"
+        comment_start_string: "<#"
+        comment_end_string: "#>"
+      loop: "{{ agent_box_home_files[agent_box_mode] }}"
+      loop_control:
+        label: "{{ item.dest }}"
+      register: agent_box_home_installed
+
+    - name: Install the units of the Remote Control servers
+      vars:
+        agent_box_server: "{{ item }}"
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../../scripts/agent/box/remote-control.service.j2"
+        dest: "{{ agent_box_home }}/.config/systemd/user/{{ item.name }}.service"
+        mode: "0644"
+      loop: "{{ agent_box_remote_control }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: agent_box_servers_installed
+
+    # Always, because an earlier run may have failed between a new file and this.
+    - name: Reload the user manager
+      ansible.builtin.systemd:
+        scope: user
+        daemon_reload: true
+
+    # A dry run cannot enable a unit whose file is not there yet.
+    - name: Enable and start the units, and restart those whose file changed
+      vars:
+        agent_box_changed: "{{ agent_box_home_installed.results | selectattr('changed') | map(attribute='item.dest') | map('basename') }}"
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        scope: user
+        enabled: true
+        state: "{{ 'restarted' if agent_box_changed is contains(item) else 'started' }}"
+      loop: "{{ agent_box_units[agent_box_mode] }}"
+      register: agent_box_units_started
+      changed_when: agent_box_units_started is changed or agent_box_units_started is failed
+      failed_when: agent_box_units_started is failed and not ansible_check_mode
+
+    - name: Enable the Remote Control servers without a start, which would end their sessions
+      ansible.builtin.systemd:
+        name: "{{ item.name }}.service"
+        scope: user
+        enabled: true
+      loop: "{{ agent_box_remote_control }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: agent_box_servers_enabled
+      changed_when: agent_box_servers_enabled is changed or agent_box_servers_enabled is failed
+      failed_when: agent_box_servers_enabled is failed and not ansible_check_mode
+
+- name: Name the Remote Control servers to restart by hand
+  ansible.builtin.debug:
+    msg: "The unit of {{ item }} changed. When its sessions are done, run as {{ agent_box_side.user }}: systemctl --user restart {{ item }}"
+  loop: "{{ agent_box_servers_installed.results | selectattr('changed') | map(attribute='item.name') }}"
+
+- name: Name the packages to install by hand
+  ansible.builtin.debug:
+    msg: "The packages of QMD changed. Install them as docs/agent-boxes.md says."
+  when: agent_box_home_installed.results | selectattr('changed') | selectattr('item.dest', 'match', '.local/share/qmd/') | length > 0
