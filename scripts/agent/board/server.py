@@ -206,6 +206,13 @@ def question(card: dict) -> str:
     return card["summary"]
 
 
+def waits_for(card: str, repo: str, building: set[tuple[str, str]], slots: list[int] | None) -> str:
+    """What keeps a card in Ready from starting. A busy repository comes first, because a free slot would not help then."""
+    if any(name == repo and other != card for other, name in building):
+        return "repo"
+    return "slots" if slots and slots[0] >= slots[1] else ""
+
+
 def suggestion(card: dict) -> dict | None:
     """The text that board-dispatch proposed for a captured card, until it is taken over."""
     if card["status"] != "triage" or card["started_at"] is not None:
@@ -618,6 +625,12 @@ class App:
         status = self.status()
         pulls = {entry["card"]: entry for entry in status.pop("pulls")}
         jobs = {job["card"]: job["job"] for job in status["jobs"] if job["card"] and job["phase"] not in ENDED}
+        building = {(card["id"], repo[1].lower()) for card in cards
+                    if card["status"] == "running" and card["assignee"] == ASSIGNEE and (repo := REPO.search(card["body"]))}
+        slots = None
+        if not status["stale"]:
+            building |= {(job["card"], job["repo"]) for job in status["jobs"] if job["phase"] not in ENDED}
+            slots = status["slots"].get("build")
         shown, done, asked = [], 0, 0
         for card in cards:
             repo = REPO.search(card["body"])
@@ -635,11 +648,12 @@ class App:
                 asked += 1
                 card = self.with_details(visit, card, latest)
             asks = question(card) if handed_back else ""
+            queued = build and card["status"] == "ready" and approved(card["events"])
             shown.append({
                 **{key: card[key] for key in ("id", "title", "body", "status", "created_at")},
                 "repo": repo[1].lower() if repo else "", "for_person": not build, "handed_back": handed_back,
                 "can_start": build and card["status"] in STARTABLE and not handed_back, "can_resume": build and handed_back,
-                "queued": build and card["status"] == "ready" and approved(card["events"]),
+                "queued": queued, "waits_for": waits_for(card["id"], repo[1].lower(), building, slots) if queued else "",
                 "question": asks, "comments": card["comments"][-8:], "suggestion": suggestion(card),
                 "job": jobs.get(card["id"], ""), "pull": pulls.get(card["id"]) or named_pull(card["id"], asks, self.settings.prefixes),
             })

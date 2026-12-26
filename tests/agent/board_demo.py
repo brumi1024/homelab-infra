@@ -298,6 +298,8 @@ def fill(demo: Demo) -> dict:
     world.add("Diagnosis: photo backup", "The nightly copy ended with an error about free space. Check the target before the next run.", age=40000)
     queued = world.add("Pin the reverse proxy to its new minor version", "Repo: komodo-app-stacks\n\nThe update waits since last week.", age=7200)
     world.move(queued, "ready")
+    behind = world.add("Close the shutters when nobody is at home", "Repo: ha-config\n\nOnly on the ground floor, and not while a window is open.", age=6400)
+    world.move(behind, "ready")
     first = world.add("Give the garden lights a dusk schedule", "Repo: ha-config\n\nThey should come on at dusk and go off at 23:00.",
                       "running", age=9000, started_at=int(now - 1400))
     second = world.add("Check the free space of every pool once a day", "Repo: homelab-infra\n\nOne check, one card when it fails.",

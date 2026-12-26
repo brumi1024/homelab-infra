@@ -83,6 +83,10 @@ It starts no model, and leaves what is known as it was when GitHub, Forgejo, a h
   A change to `ha-config` is deployed when `hactl status` names it on every host, one to `komodo-app-stacks` when Komodo runs its commit in each stack that it touches, and the other repositories deploy nothing by themselves.
 - **Spending:** the list price of the jobs of 30 days, and the share of their input that came from the cache.
 
+A card that was started and still waits in Ready says why: its repository is busy with another build, or else all build slots are taken.
+Builds count when their card is being built or this status names them; when the status is older than five minutes, only the cards count.
+With neither reason, as after the daily cap, the card shows none.
+
 `board-dispatch` reads the same file: a card in Review whose pull request is merged and deployed moves to Done.
 A pull request that was closed without a merge leaves its card in Review with a comment.
 

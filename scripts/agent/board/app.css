@@ -95,6 +95,7 @@ article + article.job { margin-top: 14px; }
 .lamp.run { color: var(--run); }
 .lamp.wait { color: var(--wait); }
 .lamp.bad { color: var(--bad); }
+.lamp.note { font-size: 14px; white-space: normal; }
 .lamp.plain::before { background: none; box-shadow: inset 0 0 0 2px currentColor; }
 
 button, .button {
