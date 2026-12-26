@@ -53,6 +53,7 @@ switched=
 : > "$log"
 for lane in "${lanes[@]}"; do
     use_lane "$lane"
+    printf '%s\n' "$lane" > "$(dirname "$log")/lane"
     from=$(( $(wc -c < "$log") + 1 ))
     rc=0
     if [[ -z "$session" ]]; then

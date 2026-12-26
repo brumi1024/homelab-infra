@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Turn cards that a person moved to Ready or To do on the Hermes board into change jobs. See docs/agent-dispatch.md.
 
-One pass, started by a timer: hand finished builds back to their cards, then start the next card when none is building.
+A pass hands finished builds back to their cards and starts the next ones where a slot is free, one for each repository.
+A timer or the board's page starts the first pass; while something builds, more follow, so that a new card or an end is seen in seconds.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -13,6 +15,7 @@ import shlex
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,7 +31,9 @@ APPROVALS = {"unblocked", "review_reopened"}
 # After one of these the card needs a new approval: it was handed back, or a model rewrote it.
 ENDINGS = {"blocked", "block_loop_detected", "review_requested", "specified", "decomposed"}
 HAND_BACKS = {"blocked", "block_loop_detected", "review_requested"}
-BUSY_SECONDS = 600
+BUSY_SECONDS = 120
+PASS_SECONDS = 15
+HEARTBEAT_SECONDS = 60
 # The note that says how long no card is worth trying, because the builder is busy or the day's builds are used up.
 QUEUE = "queue"
 
@@ -56,6 +61,11 @@ class Board:
     def comment(self, card: str, text: str) -> None:
         self("comment", card, text, "--author", AUTHOR)
 
+    def heartbeat(self, card: str, note: str) -> None:
+        """Only for show, so a failure changes nothing."""
+        with contextlib.suppress(Failed, subprocess.TimeoutExpired):
+            self("heartbeat", card, "--note", note)
+
 
 @dataclass(frozen=True)
 class Dispatcher:
@@ -66,9 +76,20 @@ class Dispatcher:
         try:
             result = json.loads(done.stdout)
             return {"status": str(result["status"]), "summary": str(result["summary"]), "job_id": result.get("job_id"),
-                    "stop_reason": result.get("stop_reason"), "artifacts": result.get("artifacts") or []}
+                    "stop_reason": result.get("stop_reason"), "artifacts": result.get("artifacts") or [],
+                    "review": result.get("review")}
         except (ValueError, KeyError, TypeError) as error:
             raise Failed(f"agent-dispatch {words[0]}: no result (exit {done.returncode})") from error
+
+    def progress(self, job: str) -> str:
+        """One line about a running build, for a person."""
+        done = subprocess.run([*self.command, "--status", job], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        try:
+            state = json.loads(done.stdout)
+            cost = f", {float(state['cost_usd']):.2f} USD" if state["cost_usd"] is not None else ""
+            return f"{str(state['phase'])[:20]}, turn {int(state['turn'])} of {int(state['max_turns'])}, {int(state['elapsed_s']) // 60} min{cost}"
+        except (ValueError, KeyError, TypeError):
+            return "building"
 
 
 class Notes:
@@ -110,6 +131,11 @@ def approved(details: dict) -> bool:
     return approval
 
 
+def repository(card: dict) -> str | None:
+    named = REPO.search(card["body"] or "")
+    return named[1].lower() if named else None
+
+
 def request(details: dict, continues: bool) -> str:
     card = details["task"]
     text = f"{card['title']}\n\n{card['body']}\n"
@@ -133,13 +159,18 @@ def settle(board: Board, dispatch: Dispatcher, notes: Notes, card: dict) -> None
     if result["stop_reason"] == "unreachable":
         raise Failed(result["summary"])
     if result["status"] == "running":
+        if time.time() - notes.read(card["id"]).get("beat", 0) >= HEARTBEAT_SECONDS:
+            notes.write(card["id"], beat=int(time.time()))
+            board.heartbeat(card["id"], dispatch.progress(job))
         return
     url = next((artifact["ref"] for artifact in result["artifacts"] if artifact.get("kind") == "pull_request"), None)
     summary = result["summary"][:MAX_SUMMARY]
+    if isinstance(result["review"], dict) and result["review"].get("risk"):
+        summary += f"\n\nReview: risk {result['review']['risk']}, {len(result['review'].get('findings') or [])} finding(s)."
     if result["status"] == "ok" and url:
         notes.write(card["id"], delivered=job)
         board("request-review", card["id"], "--force", "--summary", f"{summary}\n\n{url}")
-        notes.write(card["id"], job=None)
+        notes.write(card["id"], job=None, beat=None)
         board.comment(card["id"], f"{url}\n\n{summary}")
         return
     give_up(board, notes, card, result, f"job {job}")
@@ -149,49 +180,95 @@ def give_up(board: Board, notes: Notes, card: dict, result: dict, place: str) ->
     reason = result["stop_reason"] or result["status"]
     board("block", card["id"], f"{result['summary'][:MAX_SUMMARY]} ({reason}, {place})")
     # A pull request that was closed cannot go on, so the next build starts anew.
-    notes.write(card["id"], job=None, **({"delivered": None} if reason == "usage" else {}))
+    notes.write(card["id"], job=None, beat=None, **({"delivered": None} if reason == "usage" else {}))
 
 
-def start(board: Board, dispatch: Dispatcher, notes: Notes, card: dict) -> bool:
-    """Start a build for the card; False when the next card may be tried instead."""
+STARTED, NEXT, WAIT = "started", "next", "wait"
+
+
+def start(board: Board, dispatch: Dispatcher, notes: Notes, card: dict) -> str:
+    """Start a build for the card, or say whether the next card may be tried or all have to wait."""
     note = notes.read(card["id"])
     if note.get("job"):
         # Its build is still on the way, whoever moved the card; the next pass settles it.
         board("claim", card["id"], "--ttl", str(CLAIM_SECONDS))
-        return True
+        return STARTED
     details = board.details(card["id"])
     if not approved(details):
         if not any(comment["author"] == AUTHOR and comment["body"] == NOT_APPROVED for comment in details["comments"]):
             board.comment(card["id"], NOT_APPROVED)
-        return False
-    repo = REPO.search(card["body"] or "")
+        return NEXT
+    repo = repository(card)
     if not repo:
         board("block", card["id"], "The card needs a line such as 'Repo: homelab-infra'.")
-        return False
+        return NEXT
 
     # Claimed first, so a pass that dies on the way leaves a card that settle blocks, and never a second build.
     board("claim", card["id"], "--ttl", str(CLAIM_SECONDS))
     delivered = note.get("delivered")
-    result = dispatch(repo[1].lower(), "change", *(("--resume", delivered) if delivered else ()),
+    result = dispatch(repo, "change", *(("--resume", delivered) if delivered else ()), "--card", card["id"],
                       prompt=request(details, bool(delivered)))
     job = str(result["job_id"])
     if result["status"] == "running" and JOB.fullmatch(job):
         notes.write(card["id"], job=job)
         print(f"{card['id']} builds as {job}")
-        return True
+        with contextlib.suppress(Failed, subprocess.TimeoutExpired):
+            board.comment(card["id"], f"{'Continues' if delivered else 'Builds'} as job {job}.")
+        return STARTED
     if result["stop_reason"] in ("busy", "daily_cap"):
         now = int(time.time())
         notes.write(QUEUE, until=now + BUSY_SECONDS if result["stop_reason"] == "busy" else (now // 86400 + 1) * 86400)
         board("reclaim", card["id"], "--reason", result["summary"])
         print(f"{card['id']} waits: {result['summary']}")
-        return True
+        return WAIT
     if result["stop_reason"] == "unreachable":
         # The build may have started, so a person decides; the other cards wait instead of failing one by one.
         notes.write(QUEUE, until=int(time.time()) + BUSY_SECONDS)
         give_up(board, notes, card, result, "the build may have started")
-        return True
+        return WAIT
     give_up(board, notes, card, result, "not started")
-    return False
+    return NEXT
+
+
+def one_pass(board: Board, dispatch: Dispatcher, notes: Notes, builds: int) -> tuple[int, bool]:
+    """How many steps failed, and whether something builds."""
+    failures, building = 0, []
+    try:
+        for card in board.cards("running"):
+            try:
+                settle(board, dispatch, notes, card)
+            except (Failed, subprocess.TimeoutExpired) as error:
+                failures += 1
+                print(f"board_dispatch: {card['id']}: {error}", file=sys.stderr)
+        building = [repository(card) for card in board.cards("running")]
+        if notes.read(QUEUE).get("until", 0) > time.time():
+            return failures, bool(building)
+        # A card that somebody moved during its build comes first, because its slot is taken already.
+        for card in sorted(board.cards("ready"), key=lambda card: not notes.read(card["id"]).get("job")):
+            if len(building) >= builds:
+                break
+            repo = repository(card)
+            if repo in building:
+                continue
+            outcome = start(board, dispatch, notes, card)
+            if outcome == WAIT:
+                break
+            if outcome == STARTED:
+                building.append(repo)
+    except (Failed, subprocess.TimeoutExpired) as error:
+        failures += 1
+        print(f"board_dispatch: {error}", file=sys.stderr)
+    return failures, bool(building)
+
+
+def watch(one: Callable[[], tuple[int, bool]], seconds: int) -> int:
+    """Pass after pass while something builds; a failure ends it, and the timer tries again."""
+    deadline = time.monotonic() + seconds
+    while True:
+        failures, building = one()
+        if failures or not building or time.monotonic() + PASS_SECONDS > deadline:
+            return failures
+        time.sleep(PASS_SECONDS)
 
 
 def main() -> int:
@@ -200,21 +277,8 @@ def main() -> int:
     dispatch = Dispatcher(tuple(shlex.split(
         environment("BOARD_DISPATCH_COMMAND", "sudo -n -u agent /usr/local/bin/agent-dispatch"))))
     notes = Notes(Path(environment("BOARD_DISPATCH_STATE", str(Path.home() / ".local/state/board-dispatch"))))
-    failures = 0
-    try:
-        for card in board.cards("running"):
-            try:
-                settle(board, dispatch, notes, card)
-            except (Failed, subprocess.TimeoutExpired) as error:
-                failures += 1
-                print(f"board_dispatch: {card['id']}: {error}", file=sys.stderr)
-        if not board.cards("running") and notes.read(QUEUE).get("until", 0) <= time.time():
-            for card in board.cards("ready"):
-                if start(board, dispatch, notes, card):
-                    break
-    except (Failed, subprocess.TimeoutExpired) as error:
-        failures += 1
-        print(f"board_dispatch: {error}", file=sys.stderr)
+    builds = int(environment("BOARD_DISPATCH_BUILDS", "1"))
+    failures = watch(lambda: one_pass(board, dispatch, notes, builds), int(environment("BOARD_DISPATCH_WATCH_SECONDS", "0")))
     return 1 if failures else 0
 
 

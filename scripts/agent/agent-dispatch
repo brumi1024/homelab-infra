@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Runs one headless Claude Code worker as `agent`, or a build on the isolated builder, for the router and prints a JSON result.
-# Usage: agent-dispatch <repo> <mode> [--resume <job>] [--detach], prompt on standard input.
+# Usage: agent-dispatch <repo> <mode> [--resume <job>] [--card <card>] [--detach], prompt on standard input.
 #        `house analyze` answers a question about the house from Home Assistant's statistics; house is no repository.
 #        `web research` answers a question from web search and a fixed list of sites; web is no repository either.
 #        For diagnose the prompt is an alert: {"source": "uptime-kuma"|"home-assistant", "service": ..., "detail": ...}.
 #        agent-dispatch --job <job> prints a stored or running job's result; --stop <job> ends a running change job.
+#        --status <job> tells how far a change job is, and --log <job> shows the end of its log; neither starts or costs anything.
 
 set -Eeuo pipefail
 
 umask 077
 
 readonly repos=(homelab-infra komodo-app-stacks komodo-resource-syncs deploy-komodo-op ha-config agentic-notes)
+readonly card_pattern='^t_[0-9a-f]{4,32}$'
 readonly job_pattern='^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$'
 readonly max_prompt_bytes=32768
 readonly max_jobs=3
@@ -30,6 +32,9 @@ detach=0
 run_job=
 query_job=
 stop_job=
+look=
+look_job=
+card=
 job_id=
 job_dir=
 
@@ -92,10 +97,12 @@ notify() {
     local result=$1
     (( ${#run_job} > 0 )) || return 0
     [[ -r "$ntfy_file" ]] || return 0
-    local url token status title priority body click=()
+    local url token board status title priority body link ci review view=() click=()
     url=$(sed -n 's/^NTFY_URL=//p' "$ntfy_file" | tail -n1)
     token=$(sed -n 's/^NTFY_TOKEN=//p' "$ntfy_file" | tail -n1)
     [[ -n "$url" && -n "$token" ]] || return 0
+    board=$(sed -n 's/^BOARD_URL=//p' "$ntfy_file" | tail -n1)
+    [[ -z "$board" || -z "$card" ]] || view+=("view, Card, ${board%/}/#/card/$card")
     status=$(jq -r '.status' <<<"$result")
     title="$repo $mode: $status"
     case "$status" in
@@ -107,7 +114,25 @@ notify() {
         body="job $job_id"
     else
         body=$(jq -r '[.summary, (.artifacts[]? | "\(.kind): \(.ref)"), "job \(.job_id)"] | join("\n")' <<<"$result")
-        mapfile -t click < <(jq -r 'first(.artifacts[]? | select(.kind == "pull_request")) | "-H", "Click: \(.ref)"' <<<"$result")
+        link=$(jq -r 'first(.artifacts[]? | select(.kind == "pull_request")) | .ref' <<<"$result")
+        if [[ "$mode" == change && -n "$link" ]]; then
+            title="$repo: pull request ready"
+            priority=4
+            ci=$(jq -r '.checks_url // ""' <<<"$result")
+            review=$(jq -r '.review | select(. != null) | "Review: risk \(.risk), \(.findings | length) finding(s)"' <<<"$result")
+            [[ -z "$review" ]] || body=$review$'\n'$body
+            view=("view, Pull request, $link" ${ci:+"view, CI, $ci"} "${view[@]}")
+            click=(-H "Click: $link")
+        elif [[ -n "$link" ]]; then
+            click=(-H "Click: $link")
+        elif [[ "$mode" == change && ${#view[@]} -gt 0 ]]; then
+            # Blocked means a question, and the card is where it is answered.
+            [[ "$status" != blocked ]] || title="$repo: the builder asks"
+            click=(-H "Click: ${view[0]##*, }")
+        fi
+        if [[ "$mode" == change && ${#view[@]} -gt 0 ]]; then
+            click+=(-H "Actions: $(printf '%s; ' "${view[@]}")")
+        fi
     fi
     "$curl_bin" --fail --silent --show-error --max-time 20 \
         --config <(printf 'header = "Authorization: Bearer %s"\n' "$token") \
@@ -136,7 +161,7 @@ finish() {
 }
 
 usage() {
-    finish failed "usage: agent-dispatch <repo> <mode> [--resume <job>] [--detach], prompt on standard input; agent-dispatch --job|--stop <job>; repos: ${repos[*]}; modes: read change diagnose; or: agent-dispatch house analyze; or: agent-dispatch web research" usage 2
+    finish failed "usage: agent-dispatch <repo> <mode> [--resume <job>] [--detach], prompt on standard input; agent-dispatch --job|--status|--log|--stop <job>; repos: ${repos[*]}; modes: read change diagnose; or: agent-dispatch house analyze; or: agent-dispatch web research" usage 2
 }
 
 command -v jq >/dev/null 2>&1 || { printf '{"status":"failed","summary":"agent-dispatch: jq is required"}\n'; exit 1; }
@@ -150,6 +175,11 @@ case "$1" in
     --stop)
         (( $# == 2 )) || usage
         stop_job=$2
+        ;;
+    --status|--log)
+        (( $# == 2 )) || usage
+        look=${1#--}
+        look_job=$2
         ;;
     --run-job)
         (( $# == 2 )) || usage
@@ -166,6 +196,11 @@ case "$1" in
                 --resume)
                     (( $# >= 2 )) || usage
                     resume_job=$2
+                    shift 2
+                    ;;
+                --card)
+                    (( $# >= 2 )) || usage
+                    card=$2
                     shift 2
                     ;;
                 --detach)
@@ -204,6 +239,21 @@ if [[ -n "$query_job" ]]; then
     exit 0
 fi
 
+# Text of a build is in these answers, already cleaned, and only ever for a screen.
+if [[ -n "$look" ]]; then
+    [[ "$look_job" =~ $job_pattern ]] || finish blocked "malformed job id: $look_job" usage 2
+    stored=$state_dir/jobs/$look_job
+    jq -e '.mode == "change"' "$stored/request.json" >/dev/null 2>&1 || finish blocked "no change job: $look_job" usage 2
+    if [[ "$look" == log ]]; then
+        timeout 45 "$build_change" log "$stored" "$projects_dir" --config "$repo_env_dir" 2>/dev/null \
+            || jq -nc --arg job "$look_job" '{job: $job, lines: [], note: "the log cannot be read now", updated_at: (now | floor)}'
+        exit 0
+    fi
+    [[ -r "$stored/progress.json" ]] || finish blocked "job $look_job has reported no progress yet" usage 2
+    cat "$stored/progress.json"
+    exit 0
+fi
+
 if [[ -n "$stop_job" ]]; then
     [[ "$stop_job" =~ $job_pattern ]] || finish blocked "malformed job id: $stop_job" usage 2
     stored=$state_dir/jobs/$stop_job
@@ -225,6 +275,7 @@ if [[ -n "$run_job" ]]; then
     repo=$(jq -r '.repo' "$job_dir/request.json")
     mode=$(jq -r '.mode' "$job_dir/request.json")
     resume_job=$(jq -r '.resume_of // ""' "$job_dir/request.json")
+    card=$(jq -r '.card // ""' "$job_dir/request.json")
 fi
 
 allowed=0
@@ -233,6 +284,7 @@ for candidate in "${repos[@]}"; do
     [[ "$repo" == "$candidate" ]] && allowed=1
 done
 (( allowed == 1 )) || finish blocked "repository not on the allowlist: $repo" usage 2
+[[ -z "$card" || "$mode" == change && "$card" =~ $card_pattern ]] || finish blocked 'a card has an id such as t_1a2b3c4d and goes with a change' usage 2
 
 case "$mode" in
     read)
@@ -404,13 +456,20 @@ count_since() {
 
 day_start=$(date -u -d "$(date -u +%F)" +%s)
 
-# The builder takes one job at a time; workers on this machine share the numbered slots.
+# The builder takes BUILDER_JOBS at a time, one for each repository so that no two changes meet; workers on this machine share the numbered slots.
 # The router's read, analyze and research jobs leave the last one free, so that they cannot hold up an alert or a timer.
 take_slot() {
     slot_fd=
-    local slot slots=(builder) last=$max_jobs
+    local slot slots last=$max_jobs builds
     [[ ! "$mode" =~ ^(read|analyze|research)$ || -z "$routed" ]] || last=$(( max_jobs - 1 ))
-    [[ "$mode" == change ]] || mapfile -t slots < <(seq -f 'slot-%g' "$last")
+    if [[ "$mode" == change ]]; then
+        exec {repo_fd}>"$state_dir/locks/builder-repo-$repo"
+        flock -n "$repo_fd" || finish blocked "a build of $repo is already running; try again later" busy
+        builds=$(sed -n 's/^BUILDER_JOBS=\([1-9]\)[[:space:]]*$/\1/p' "$repo_env_dir/builder.env" | tail -n1)
+        mapfile -t slots < <(seq -f 'builder-%g' "${builds:-1}")
+    else
+        mapfile -t slots < <(seq -f 'slot-%g' "$last")
+    fi
     for slot in "${slots[@]}"; do
         exec {slot_fd}>"$state_dir/locks/$slot"
         if flock -n "$slot_fd"; then
@@ -481,13 +540,14 @@ if [[ -z "$run_job" ]]; then
     mkdir "$job_dir"
     printf '%s' "$prompt" > "$job_dir/prompt"
     jq -n --arg repo "$repo" --arg mode "$mode" --arg resume "$resume_job" --arg created "$(date -u +%FT%TZ)" \
-        --argjson detached "$detach" \
+        --argjson detached "$detach" --arg card "$card" \
         '{repo: $repo, mode: $mode, created: $created, resume_of: (if $resume == "" then null else $resume end),
-          detached: ($detached == 1)}' > "$job_dir/request.json"
+          card: (if $card == "" then null else $card end), detached: ($detached == 1)}' > "$job_dir/request.json"
 
     if (( detach == 1 )); then
         # The detached run takes its own slot; release ours so it can.
         exec {slot_fd}>&-
+        [[ "$mode" != change ]] || exec {repo_fd}>&-
         if [[ -n ${AGENT_DISPATCH_DETACH_INLINE:-} ]]; then
             nohup "$self" --run-job "$job_id" </dev/null >"$job_dir/detached.log" 2>&1 {admission_fd}>&- &
         else
@@ -512,7 +572,7 @@ if [[ -z "$run_job" ]]; then
 fi
 
 if [[ "$mode" == change ]]; then
-    output=$(run_command_env "$build_change" build "$job_dir" "$repo_dir" --config "$repo_env_dir" 2>>"$job_dir/stderr") || true
+    output=$(run_command_env "$build_change" build "$job_dir" "$repo_dir" --config "$repo_env_dir" --ntfy "$ntfy_file" 2>>"$job_dir/stderr") || true
     jq -e '.status and .summary' <<<"$output" >/dev/null 2>&1 \
         || finish failed "the build ended without a result; see $job_dir/stderr" no_output
     now_ms=$(uptime_ms)

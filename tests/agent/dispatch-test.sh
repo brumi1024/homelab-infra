@@ -123,10 +123,12 @@ cat > "$fake_build" <<EOF
 printf '%s\n' "\$*" >> "$build_log"
 env > "$env_capture"
 scenario=\$(cat "$scenario_file")
+if [[ "\$1" == log ]]; then printf '%s\n' '{"job":"x","lines":["> Bash make"],"updated_at":1}'; exit 0; fi
 [[ "\$1" == build ]] || { printf '%s\n' '{"status":"ok","summary":"the build was stopped","stop_reason":null}'; exit 0; }
 [[ "\$scenario" != build-hangs ]] || sleep 3
+[[ "\$scenario" != build-asks ]] || { printf '%s\n' '{"status":"blocked","summary":"Which port?","artifacts":[],"approval":null,"followups":[],"cost_usd":1,"stop_reason":null}'; exit 0; }
 [[ "\$scenario" != build-crashes ]] || { printf 'Traceback\n' >&2; exit 1; }
-printf '%s\n' '{"status":"ok","summary":"Opened a pull request.","artifacts":[{"kind":"pull_request","ref":"https://example.test/pulls/1"}],"approval":null,"followups":[],"cost_usd":2.5,"stop_reason":null}'
+printf '%s\n' '{"status":"ok","summary":"Opened a pull request.","artifacts":[{"kind":"pull_request","ref":"https://example.test/pulls/1"}],"approval":null,"followups":[],"cost_usd":2.5,"stop_reason":null,"checks_url":"https://example.test/pulls/1/checks","review":{"risk":"low","summary":"x","findings":[]}}'
 EOF
 chmod 755 "$fake_build"
 
@@ -383,17 +385,20 @@ change_job=$(jq -r .job_id <<<"$out")
 out=$(await "$change_job")
 expect 'change result' "$out" '.status == "ok" and .mode == "change" and .repo == "homelab-infra" and .cost_usd == 2.5
     and .artifacts[0].ref == "https://example.test/pulls/1" and .session_id == null and .duration_ms >= 0'
-[[ "$(cat "$build_log")" == "build $state/jobs/$change_job $projects/homelab-infra --config $repo_env_dir" ]] || fail "build call: $(cat "$build_log")"
+[[ "$(cat "$build_log")" == "build $state/jobs/$change_job $projects/homelab-infra --config $repo_env_dir --ntfy $ntfy_file" ]] || fail "build call: $(cat "$build_log")"
 [[ "$(cat "$state/jobs/$change_job/prompt")" == 'make a change' ]] || fail 'prompt not stored for the build'
 [[ ! -s "$args_file" ]] || fail 'a change started a worker on this machine'
 ! grep -qE '^(ANTHROPIC_|AGENT_DISPATCH_)' "$env_capture" || fail 'the environment of the caller reached the build'
 for _ in $(seq 1 25); do [[ ! -s "$curl_log" ]] || break; sleep 0.2; done
-grep -q '^BODY Opened a pull request\.' "$curl_log" || fail 'detached result not pushed'
+grep -q '^Opened a pull request\.\|^BODY Opened a pull request\.' "$curl_log" || fail 'detached result not pushed'
 grep -q 'pull_request: https://example.test/pulls/1' "$curl_log" || fail 'pull request missing from push'
 grep -q -- '-H Click: https://example.test/pulls/1' "$curl_log" || fail 'a tap does not open the pull request'
 grep -q '^CONFIG header = "Authorization: Bearer tk_testtoken"' "$curl_log" || fail 'token not sent'
 ! grep -q tk_testtoken < <(grep '^ARGS' "$curl_log") || fail 'token on the curl command line'
-grep -q -- 'Title: homelab-infra change: ok' "$curl_log" || fail 'push title'
+grep -q -- 'Title: homelab-infra: pull request ready -H Priority: 4' "$curl_log" || fail 'push title'
+grep -q '^BODY Review: risk low, 0 finding(s)' "$curl_log" || fail 'the review is missing from the push'
+grep -q -- 'Actions: view, Pull request, https://example.test/pulls/1; view, CI, https://example.test/pulls/1/checks; ' "$curl_log" || fail 'push actions'
+! grep -q 'view, Card' "$curl_log" || fail 'a card link without a card'
 ! grep -q 'tk_testtoken' "$env_capture" || fail 'ntfy token reached the build'
 pass=$((pass + 1))
 echo valid > "$scenario_file"
@@ -419,8 +424,19 @@ echo build-hangs > "$scenario_file"
 out=$(dispatch 'make a change' homelab-infra change)
 hanging_job=$(jq -r .job_id <<<"$out")
 for _ in $(seq 1 25); do ! grep -q "$hanging_job" "$build_log" || break; sleep 0.2; done
-out=$(dispatch 'make a change' homelab-infra change) && fail 'second concurrent build accepted'
-expect 'one build at a time' "$out" '.status == "blocked" and .stop_reason == "busy"'
+out=$(dispatch 'make a change' homelab-infra change) && fail 'second build of a repository accepted'
+expect 'one build for each repository' "$out" '.status == "blocked" and .stop_reason == "busy" and (.summary | contains("homelab-infra"))'
+git init --quiet "$projects/komodo-app-stacks"
+git init --quiet "$projects/ha-config"
+out=$(dispatch 'make a change' komodo-app-stacks change) && fail 'second concurrent build accepted'
+expect 'one build at a time unless configured' "$out" '.status == "blocked" and .stop_reason == "busy"'
+printf 'BUILDER_JOBS=2\n' >> "$repo_env_dir/builder.env"
+out=$(dispatch 'make a change' komodo-app-stacks change)
+expect 'two builds of two repositories' "$out" '.status == "running"'
+second_job=$(jq -r .job_id <<<"$out")
+for _ in $(seq 1 25); do ! grep -q "$second_job" "$build_log" || break; sleep 0.2; done
+out=$(dispatch 'make a change' ha-config change) && fail 'third concurrent build accepted'
+expect 'never three' "$out" '.status == "blocked" and .stop_reason == "busy"'
 echo valid > "$scenario_file"
 out=$(dispatch 'check the estate' homelab-infra read)
 expect 'a build leaves the worker slots free' "$out" '.status == "ok"'
@@ -429,6 +445,48 @@ out=$(stop "$hanging_job")
 expect 'stop' "$out" --arg job "$hanging_job" '.status == "ok" and .job_id == $job'
 grep -qxF "stop $state/jobs/$hanging_job $projects --config $repo_env_dir" "$build_log" || fail "stop call: $(tail -n1 "$build_log")"
 await "$hanging_job" > /dev/null
+await "$second_job" > /dev/null
+rm -rf "$projects/komodo-app-stacks" "$projects/ha-config"
+
+look() {
+    AGENT_DISPATCH_STATE="$state" AGENT_DISPATCH_PROJECTS="$projects" AGENT_DISPATCH_REPO_ENV_DIR="$repo_env_dir" \
+        AGENT_DISPATCH_BUILD_CHANGE="$fake_build" "$script" "$@"
+}
+out=$(look --status "$change_job") && fail 'progress of a job that reported none'
+expect 'no progress yet' "$out" '.status == "blocked"'
+printf '{"v":1,"phase":"build"}\n' > "$state/jobs/$change_job/progress.json"
+expect 'progress' "$(look --status "$change_job")" '.phase == "build"'
+expect 'log' "$(look --log "$change_job")" '.lines == ["> Bash make"]'
+jobs_before=$(find "$state/jobs" -mindepth 1 -maxdepth 1 | wc -l)
+for bad in "$job" '../x' 20260101T000000Z-cccccc "$change_job/.."; do
+    for word in --status --log; do
+        out=$(look "$word" "$bad") && fail "$word accepted $bad"
+        expect "$word refuses" "$out" '.status == "blocked" and .stop_reason == "usage"'
+    done
+done
+[[ $(find "$state/jobs" -mindepth 1 -maxdepth 1 | wc -l) == "$jobs_before" ]] || fail 'a look started a job'
+
+# With a card and the address of the board, a push leads to the card.
+printf 'BOARD_URL=https://board.test/board\n' >> "$ntfy_file"
+: > "$curl_log"
+echo build-asks > "$scenario_file"
+out=$(dispatch 'make a change' homelab-infra change --card t_1a2b3c4d)
+card_job=$(jq -r .job_id <<<"$out")
+await "$card_job" > /dev/null
+for _ in $(seq 1 25); do ! grep -q ^BODY "$curl_log" || break; sleep 0.2; done
+expect 'the card is recorded' "$(cat "$state/jobs/$card_job/request.json")" '.card == "t_1a2b3c4d"'
+grep -q -- 'Title: homelab-infra: the builder asks -H Priority: 4' "$curl_log" || fail 'a question is not told as one'
+grep -q '^BODY Which port?' "$curl_log" || fail 'the question is missing from the push'
+grep -q -- '-H Click: https://board.test/board/#/card/t_1a2b3c4d' "$curl_log" || fail 'a question does not lead to its card'
+for bad in ../x t_ZZ 't_1a2b;x'; do
+    out=$(dispatch 'make a change' homelab-infra change --card "$bad") && fail "card $bad accepted"
+    expect 'card id' "$out" '.status == "blocked" and .job_id == null'
+done
+out=$(dispatch 'check' homelab-infra read --card t_1a2b3c4d) && fail 'a read job took a card'
+expect 'cards go with builds' "$out" '.status == "blocked"'
+sed -i '/^BOARD_URL=/d' "$ntfy_file"
+echo valid > "$scenario_file"
+pass=$((pass + 1))
 for bad in "$hanging_job" "$job" '../x' 20260101T000000Z-cccccc; do
     out=$(stop "$bad") && fail "stop of $bad accepted"
     expect 'stop needs a running build' "$out" '.status == "blocked" and .stop_reason == "usage"'
@@ -790,7 +848,11 @@ out=$(head -c 40000 /dev/zero | tr '\0' a | SUDO_USER=hermes AGENT_DISPATCH_LIB=
 # shellcheck disable=SC2016  # $tmp is a jq variable
 expect 'sudo ignores overrides' "$out" --arg tmp "$tmp_dir" '.status != "ok" and (.summary | contains($tmp) | not)'
 lines_before=$(wc -l < "$build_log")
-out=$(printf 'make a change' | SUDO_USER=hermes AGENT_DISPATCH_REPO_ENV_DIR="$repo_env_dir" AGENT_DISPATCH_PROJECTS="$projects" \
+# Without the overrides the script looks into the home of the user, where this machine may have a real builder.
+mkdir -p "$tmp_dir/bin" "$tmp_dir/home"
+printf '#!/bin/sh\nprintf "x:x:0:0::%s:/bin/sh\\n"\n' "$tmp_dir/home" > "$tmp_dir/bin/getent"
+chmod 755 "$tmp_dir/bin/getent"
+out=$(printf 'make a change' | PATH="$tmp_dir/bin:$PATH" SUDO_USER=hermes AGENT_DISPATCH_REPO_ENV_DIR="$repo_env_dir" AGENT_DISPATCH_PROJECTS="$projects" \
     AGENT_DISPATCH_BUILD_CHANGE="$fake_build" "$script" homelab-infra change) || true
 expect 'sudo cannot bring its own builder' "$out" '.status == "blocked" and (.summary | contains("no builder"))'
 [[ $(wc -l < "$build_log") == "$lines_before" ]] || fail 'overrides honoured under sudo for a build'

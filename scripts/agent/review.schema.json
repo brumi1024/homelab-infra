@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Answer of a reviewer",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["risk", "summary", "findings"],
+  "properties": {
+    "risk": {"enum": ["low", "medium", "high"]},
+    "summary": {"type": "string", "minLength": 1, "maxLength": 1200},
+    "findings": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["priority", "kind", "file", "line", "text"],
+        "properties": {
+          "priority": {"enum": ["P0", "P1", "P2", "P3"]},
+          "kind": {"enum": ["regression", "edge case", "config", "security", "missing test"]},
+          "file": {"type": "string", "maxLength": 200},
+          "line": {"type": "integer", "minimum": 0},
+          "text": {"type": "string", "minLength": 1, "maxLength": 800}
+        }
+      }
+    }
+  }
+}

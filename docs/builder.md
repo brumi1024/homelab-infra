@@ -10,8 +10,10 @@ What comes back is checked before it becomes a pull request, and a person merges
 2. `build_change.py` packs the current `main` as a Git bundle and passes it to `build-job` in the builder, over SSH to the Proxmox host and then `pct exec`.
 3. The builder unpacks the copy, runs `make setup` when the repository has that target, and starts the agent on a new branch.
 4. Its commits leave as one patch, beside a structured answer, up to eight pictures and the logs.
-5. `build_change.py` applies the patch in a scratch repository, checks the result, commits it under the agent box's Git identity and opens the pull request.
-6. The phone gets the summary, and a tap opens the pull request.
+5. `build_change.py` applies the patch in a scratch repository and checks the result.
+6. Where a reviewer is configured, it reads the request and the diff; a serious finding goes back to the builder once, and the new version is checked and reviewed again.
+7. The change is committed under the agent box's Git identity and becomes a pull request with the review in its description.
+8. The phone gets the summary, and a tap opens the pull request.
 
 The agent box runs nothing that came from the builder: a tree of files, text and PNG pictures are all that cross over.
 The builder's own commits stay behind, so no author, message or hook of theirs reaches the repository.
@@ -25,7 +27,11 @@ The builder's own commits stay behind, so no author, message or hook of theirs r
   The agent and everything it starts see a placeholder.
 - **Nothing left for the next job.** A job runs as the `builder` user, sees only its own directory and starts with an empty home and no shared cache, and its working copy is deleted when it ends.
 - **A check before every job.** `check-isolation` tries the addresses in `builder_must_not_reach`; when one answers, or the internet does not, the job does not start.
-- **Limits.** One job at a time, two hours and 15 USD per job, 300 turns per lane, and 90 percent of the container's memory.
+- **Nothing between two jobs.** Jobs run beside each other as the same user, so each has process ids, temporary files and a directory of its own, and `/proc` leads to no other job.
+  They share the loopback interface, so a page that one serves for its tests answers the other.
+- **Limits.** `builder_jobs` at a time and one for each repository, two hours and 15 USD per job, 300 turns per lane, and `builder_memory_max` and `builder_cpu_quota` for each job.
+  Name the memory as an amount, because a percentage counts from the memory of the Proxmox host.
+  The pass that answers a review may cost another 5 USD.
   The agent keeps the budget itself, so code that a build runs could spend past it through `model-gateway` for as long as the job lasts.
   The backstop is a spending limit on the API key's workspace, and on a plan its own usage limits.
 
@@ -89,12 +95,41 @@ CI runs the same unread code, so a self-hosted runner needs the same lock; see [
 
    `FORGEJO_URL` is needed only for pictures in pull requests on Forgejo.
    Public repositories get no pictures.
+   `BUILDER_JOBS` allows as many builds at once as `builder_jobs` on the builder; without it there is one.
+   `BUILDER_PRICES=<input>,<output>,<cache read>,<cache write>`, in USD for a million tokens, gives an estimate of the cost while a build runs.
 6. Where a repository is public, list what must never appear there in `~/.config/agent-dispatch/private-patterns`, one regular expression per line: a personal domain, the name of the tailnet, a public address.
 
 The agent box needs root SSH to the Proxmox host, and push access to the repositories.
 On GitHub the change goes to a `builder/<job>` branch and `gh` opens the pull request.
 On Forgejo it is pushed to `refs/for/main`, which Forgejo treats like a pull request from a fork: its CI gets no secrets and a read-only token.
 Protect `main` on both, so that neither path can end there.
+
+## Watch a build
+
+`agent-dispatch --status <job>` prints how far a build is: phase, lane, turn, cost, the last tools and the last thing the agent said.
+`agent-dispatch --log <job>` prints the end of its log, with the tools it used and without what they answered.
+Neither starts a job or costs anything, and `ops-gate` passes both on for the board.
+
+The log is written by the job, so everything in it is untrusted.
+`read-progress` reads it with the rights of a job, follows no link and answers in 3 KB; `progress.py` checks every field, takes out control and invisible characters, secrets and private details, and cuts the rest.
+Phases after the build are set on the agent box, whatever the builder says.
+What is left is for a screen and never becomes part of a prompt.
+
+## Have changes reviewed
+
+Name a reviewer in `~/.config/agent-dispatch/review.env` on the agent box; without the file nothing is reviewed:
+
+```
+REVIEW_COMMAND=/usr/local/lib/agent-dispatch/review-claude
+REVIEW_MODEL=<model>
+```
+
+The reviewer sees the request, the names of the changed files and the diff, and never what the builder says about its own work.
+It has no tools, so text in a diff that addresses it finds nothing to act with, and its answer is shown as text.
+Its findings carry a priority: P0 and P1 go back to the builder once, and the rest is for the person who reads the pull request.
+A review that fails, takes longer than five minutes or does not fit the schema is reported as missing and holds nothing up.
+
+Another vendor is another program: it takes the prompt on standard input, prints the object of `review.schema.json`, and gets every variable of `review.env`, such as an API key, and none of the agent box's own.
 
 ## Change the agent
 
