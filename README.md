@@ -112,6 +112,7 @@ Both read the same vault and the same inventory shape.
 - [docs/maintenance.md](docs/maintenance.md): local and scheduled maintenance operation.
 - [docs/builder.md](docs/builder.md): the isolated container that turns a request into a pull request.
 - [docs/agent-boxes.md](docs/agent-boxes.md): the two machines behind an unattended agent and the gates between them.
+- [docs/board.md](docs/board.md): the web app to start, watch and review builds from a phone.
 - [docs/renovate-undo.md](docs/renovate-undo.md): undoing a merged Renovate patch update whose deploy failed.
 - [docs/merge-deploy.md](docs/merge-deploy.md): deploying a merged Home Assistant pull request that the owner labelled.
 - [AGENTS.md](AGENTS.md): the working agreement for coding agents operating this repository.

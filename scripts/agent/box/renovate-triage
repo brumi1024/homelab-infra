@@ -7,6 +7,7 @@ projects=${RENOVATE_TRIAGE_ROOT:-$HOME/projects}
 dispatch=${RENOVATE_TRIAGE_DISPATCH:-/usr/local/bin/agent-dispatch}
 repos=(komodo-app-stacks homelab-infra deploy-komodo-op komodo-resource-syncs)
 list=
+links=
 failed=()
 
 for repo in "${repos[@]}"; do
@@ -17,6 +18,7 @@ for repo in "${repos[@]}"; do
     fi
     for number in $open; do
         list+="- $repo: pull request $number (gh pr view $number -R $slug)"$'\n'
+        links+="https://github.com/$slug/pull/$number"$'\n'
     done
 done
 
@@ -37,4 +39,13 @@ fi
         printf 'Say that these repositories could not be listed: %s.\n' "${failed[*]}"
     fi
 } | "$dispatch" komodo-app-stacks read --detach || exit 1
+
+# One card a week that waits for a person; the verdicts come with the notification of the job.
+if [[ -n ${CARD_COMMAND:-} ]]; then
+    read -r -a card_command <<<"$CARD_COMMAND"
+    count=$(grep -c . <<<"${list%$'\n'}")
+    jq -n --arg key "renovate:$(date +%G-w%V)" --arg title "Renovate: $count open pull request(s) to look at" --arg body "$links" \
+        '{key: $key, title: $title, body: $body[0:7000]}' | timeout 60 "${card_command[@]}" >/dev/null \
+        || echo 'renovate-triage: the board took no card' >&2
+fi
 (( ${#failed[@]} == 0 ))

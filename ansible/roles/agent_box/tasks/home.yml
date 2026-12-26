@@ -46,9 +46,14 @@
         daemon_reload: true
 
     # A dry run cannot enable a unit whose file is not there yet.
-    - name: Enable and start the units, and restart those whose file changed
+    - name: Enable and start the units, and restart those whose file or program changed
       vars:
-        agent_box_changed: "{{ agent_box_home_installed.results | selectattr('changed') | map(attribute='item.dest') | map('basename') }}"
+        agent_box_new_board: >-
+          {{ agent_box_installed.results | default([]) | selectattr('changed') | map(attribute='item.dest')
+             | select('match', '/usr/local/lib/board/') | list }}
+        agent_box_changed: >-
+          {{ (agent_box_home_installed.results | selectattr('changed') | map(attribute='item.dest') | map('basename'))
+             + (['board.service'] if agent_box_new_board else []) }}
       ansible.builtin.systemd:
         name: "{{ item }}"
         scope: user

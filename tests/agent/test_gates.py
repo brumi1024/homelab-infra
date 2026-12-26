@@ -246,6 +246,32 @@ class PublishTest(GateTest):
                 self.assert_refused(self.publish(raw=raw), "")
 
 
+class StatusTest(GateTest):
+    def setUp(self):
+        super().setUp()
+        (self.root / "status").mkdir()
+        self.gate = self.install("brain-gate", **{"/srv/agent-hub/status": self.root / "status"})
+
+    def send(self, raw: bytes) -> int:
+        return self.run_script(self.gate, request="status", stdin=raw).returncode
+
+    def test_a_status_replaces_the_one_before(self):
+        for at in (1, 2):
+            self.assertEqual(0, self.send(json.dumps({"v": 1, "at": at}).encode()))
+        self.assertEqual(["status.json"], [path.name for path in (self.root / "status").iterdir()])
+        self.assertEqual(2, json.loads((self.root / "status/status.json").read_text())["at"])
+        self.assertEqual(0o644, (self.root / "status/status.json").stat().st_mode & 0o777)
+
+    def test_what_is_no_status_leaves_the_last_one(self):
+        good = b'{"v": 1, "at": 1}'
+        self.send(good)
+        for raw in (b"", b"[]", b"{", good + good, b'{"v": 2, "at": 1}', b'{"v": 1, "at": "1"}', b'{"v": 1, "at": 1, "x": "' + b"a" * 262144 + b'"}'):
+            with self.subTest(raw=raw[:30]):
+                self.assertEqual(2, self.send(raw))
+        self.assertEqual([good], [path.read_bytes() for path in (self.root / "status").iterdir()])
+        self.assertEqual(2, self.run_script(self.gate, request="status ../x", stdin=good).returncode)
+
+
 class CardTest(GateTest):
     def setUp(self):
         super().setUp()

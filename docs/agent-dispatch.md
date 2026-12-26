@@ -233,10 +233,11 @@ A detached run needs lingering enabled for the user, so its user manager exists 
 
 `scripts/agent/board_dispatch.py` turns cards of the Hermes Kanban board into `change` jobs.
 A timer runs it as the router's user, and with `BOARD_DISPATCH_WATCH_SECONDS` set it looks again every 15 seconds for as long as something builds.
-Each pass does two things:
+Each pass does three things:
 
 1. A card whose build has ended goes to Review with the summary, the risk its review names and the pull request, or to Blocked with the reason; Hermes puts a card that is blocked a second time in Triage instead.
-2. While fewer than `BOARD_DISPATCH_BUILDS` cards are building, one unless set, the oldest card in Ready that is assigned to `builder` starts, unless its repository has a build already.
+2. A card in Review whose pull request is merged and, where something deploys it, deployed goes to Done; [the status of the ops box](board.md#what-the-ops-box-tells) says so.
+3. While fewer than `BOARD_DISPATCH_BUILDS` cards are building, one unless set, the oldest card in Ready that is assigned to `builder` starts, unless its repository has a build already.
    Its title, its body and the comments since it was last handed back are the request, and a line `Repo: <repository>` names where.
 
 A card starts when a person has moved it to Ready or To do on the board's page, because only the page records such a move.
@@ -250,7 +251,7 @@ Moving a card from Review back to Ready continues its pull request; once that is
 While the builder is busy or the daily cap is reached, a card waits in Ready.
 Keep `kanban.auto_decompose` and `kanban.dispatch_in_gateway` off, so that Hermes neither rewrites a card in Triage nor works on one itself.
 
-The `agent_box` role installs it as `/usr/local/bin/board-dispatch`; give the router's user a timer for it.
+The `agent_box` role installs it as `/usr/local/bin/board-dispatch`, with a timer for the router's user.
 
 `BOARD_DISPATCH_COMMAND` replaces `sudo -n -u agent /usr/local/bin/agent-dispatch`; where the dispatcher runs on another machine, set it to `/usr/local/bin/ops-dispatch`.
 When that machine gives no answer, a running build is left alone, and a card whose start is uncertain is blocked for a person to look at.
@@ -275,5 +276,5 @@ Each job keeps its prompt, raw stream and result under `~/.local/state/agent-dis
 
 ## Tests
 
-`make agent-test` (also run by `make maint-test` and so by CI) runs shellcheck and `tests/agent/dispatch-test.sh`, which drives the wrapper against a fake `claude` and never starts a real worker, `tests/agent/test_board_dispatch.py`, which moves cards on a fake board, `tests/agent/test_house_data.py`, which sends hostile and ordinary requests to `house_data.py` beside a fake Home Assistant, `tests/agent/test_ops_read.py`, which does so to `ops_read.py` with commands of its own, and the tests of the [gates](agent-boxes.md#tests).
+`make agent-test` (also run by `make maint-test` and so by CI) runs shellcheck and `tests/agent/dispatch-test.sh`, which drives the wrapper against a fake `claude` and never starts a real worker, `tests/agent/test_board_dispatch.py`, which moves cards on a fake board, `tests/agent/test_house_data.py`, which sends hostile and ordinary requests to `house_data.py` beside a fake Home Assistant, `tests/agent/test_board_server.py`, which does so to the [board on the phone](board.md), `tests/agent/test_ops_read.py`, which does so to `ops_read.py` with commands of its own, and the tests of the [gates](agent-boxes.md#tests).
 It needs the packages that `make setup` installs.

@@ -29,7 +29,7 @@
     not item.stat.exists
     or item.stat.pw_name != 'root'
     or item.stat.mode != item.item.mode | default('0755')
-    or item.stat.checksum != lookup('ansible.builtin.file', playbook_dir ~ '/../../scripts/' ~ item.item.src, rstrip=false) | hash('sha256')
+    or item.stat.checksum != lookup('ansible.builtin.pipe', 'sha256sum ' ~ (playbook_dir ~ '/../../scripts/' ~ item.item.src) | quote) | split | first
 
 - name: Read the files that hold the gate shut
   ansible.builtin.command: "cat {{ item.dest }}"

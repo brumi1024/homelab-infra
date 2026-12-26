@@ -23,6 +23,15 @@ agent_box_files:
     - {src: agent/brain-gate, dest: /usr/local/bin/brain-gate}
     - {src: agent/mirror-publish, dest: /usr/local/bin/mirror-publish}
     - {src: agent/ops-dispatch, dest: /usr/local/bin/ops-dispatch}
+    - {src: agent/board/server.py, dest: /usr/local/lib/board/server.py}
+    - {src: agent/board/index.html, dest: /usr/local/lib/board/index.html, mode: "0644"}
+    - {src: agent/board/app.js, dest: /usr/local/lib/board/app.js, mode: "0644"}
+    - {src: agent/board/app.css, dest: /usr/local/lib/board/app.css, mode: "0644"}
+    - {src: agent/board/sw.js, dest: /usr/local/lib/board/sw.js, mode: "0644"}
+    - {src: agent/board/manifest.webmanifest, dest: /usr/local/lib/board/manifest.webmanifest, mode: "0644"}
+    - {src: agent/board/icons/icon-180.png, dest: /usr/local/lib/board/icons/icon-180.png, mode: "0644"}
+    - {src: agent/board/icons/icon-192.png, dest: /usr/local/lib/board/icons/icon-192.png, mode: "0644"}
+    - {src: agent/board/icons/icon-512.png, dest: /usr/local/lib/board/icons/icon-512.png, mode: "0644"}
   ops:
     - {src: agent/agent-dispatch, dest: /usr/local/bin/agent-dispatch}
     - {src: agent/ops-gate, dest: /usr/local/bin/ops-gate}
@@ -32,16 +41,19 @@ agent_box_files:
     - {src: agent/diagnose-gather, dest: /usr/local/lib/agent-dispatch/diagnose-gather}
     - {src: agent/diagnose.schema.json, dest: /usr/local/lib/agent-dispatch/diagnose.schema.json, mode: "0644"}
     - {src: agent/diagnose.settings.json, dest: /usr/local/lib/agent-dispatch/diagnose.settings.json, mode: "0644"}
+    - {src: agent/estate_status.py, dest: /usr/local/lib/agent-dispatch/estate_status.py}
     - {src: agent/house-requirements.txt, dest: /usr/local/lib/agent-dispatch/house-requirements.txt, mode: "0644"}
     - {src: agent/house_data.py, dest: /usr/local/lib/agent-dispatch/house_data.py}
     - {src: agent/ops_read.py, dest: /usr/local/lib/agent-dispatch/ops_read.py}
     - {src: agent/progress.py, dest: /usr/local/lib/agent-dispatch/progress.py, mode: "0644"}
     - {src: agent/read.settings.json, dest: /usr/local/lib/agent-dispatch/read.settings.json, mode: "0644"}
+    - {src: agent/reconcile.py, dest: /usr/local/lib/agent-dispatch/reconcile.py, mode: "0644"}
     - {src: agent/research.settings.json, dest: /usr/local/lib/agent-dispatch/research.settings.json, mode: "0644"}
     - {src: agent/review-claude, dest: /usr/local/lib/agent-dispatch/review-claude}
     - {src: agent/review.py, dest: /usr/local/lib/agent-dispatch/review.py, mode: "0644"}
     - {src: agent/review.schema.json, dest: /usr/local/lib/agent-dispatch/review.schema.json, mode: "0644"}
     - {src: agent/result.schema.json, dest: /usr/local/lib/agent-dispatch/result.schema.json, mode: "0644"}
+    - {src: agent/usage.py, dest: /usr/local/lib/agent-dispatch/usage.py, mode: "0644"}
     - {src: agent/mcp/empty.json, dest: /usr/local/lib/agent-dispatch/mcp/empty.json, mode: "0644"}
     - {src: agent/mcp/ha-config.json, dest: /usr/local/lib/agent-dispatch/mcp/ha-config.json, mode: "0644"}
     - {src: agent/mcp/house.json, dest: /usr/local/lib/agent-dispatch/mcp/house.json, mode: "0644"}
@@ -49,7 +61,8 @@ agent_box_files:
 
 # Rendered from scripts/agent/box/ into the home of the user of this box, as that user. The mode is 0644 unless named, and keep leaves a file that is there.
 agent_box_home_files:
-  brain: "{{ agent_box_brain_files + (agent_box_brief_files if agent_box_briefs else []) }}"
+  brain: >-
+    {{ agent_box_brain_files + (agent_box_brief_files if agent_box_briefs else []) + (agent_box_board_files if agent_box_board else []) }}
   ops:
     - {src: checkout-sync, dest: .local/bin/checkout-sync, mode: "0755"}
     - {src: claude-autoupdate.j2, dest: .local/bin/claude-autoupdate, mode: "0755"}
@@ -63,6 +76,9 @@ agent_box_home_files:
     - {src: claude-autoupdate.timer, dest: .config/systemd/user/claude-autoupdate.timer}
     - {src: claude-login-check.service, dest: .config/systemd/user/claude-login-check.service}
     - {src: claude-login-check.timer, dest: .config/systemd/user/claude-login-check.timer}
+    - {src: estate-status.path, dest: .config/systemd/user/estate-status.path}
+    - {src: estate-status.service, dest: .config/systemd/user/estate-status.service}
+    - {src: estate-status.timer, dest: .config/systemd/user/estate-status.timer}
     - {src: homelab-maint.service, dest: .config/systemd/user/homelab-maint.service}
     - {src: homelab-maint.timer, dest: .config/systemd/user/homelab-maint.timer}
     - {src: mirror-check.service, dest: .config/systemd/user/mirror-check.service}
@@ -90,13 +106,23 @@ agent_box_brief_files:
   - {src: hermes-brief-sync.path, dest: .config/systemd/user/hermes-brief-sync.path}
   - {src: hermes-brief-sync.service.j2, dest: .config/systemd/user/hermes-brief-sync.service}
 
+agent_box_board_files:
+  - {src: board.service, dest: .config/systemd/user/board.service}
+
 # Enabled and started, and restarted when their own file changed.
 agent_box_units:
-  brain: "{{ ['board-dispatch.timer', 'qmd.service', 'qmd-index.path'] + (['hermes-brief-sync.path'] if agent_box_briefs else []) }}"
+  brain: >-
+    {{
+      ['board-dispatch.timer', 'qmd.service', 'qmd-index.path']
+      + (['hermes-brief-sync.path'] if agent_box_briefs else [])
+      + (['board.service'] if agent_box_board else [])
+    }}
   ops:
     - checkout-sync.timer
     - claude-autoupdate.timer
     - claude-login-check.timer
+    - estate-status.path
+    - estate-status.timer
     - homelab-maint.timer
     - mirror-check.timer
     - mirror-sync.timer

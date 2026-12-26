@@ -1,16 +1,31 @@
 #!/usr/bin/env bash
-# Pushes to ntfy when the Claude plan login is within a week of expiring; no model call.
+# Notes for the board when the Claude plan login expires, and tells the operator once a day during its last week; no model call.
 set -Euo pipefail
 . "$HOME/.config/agent-hub/ntfy.env"
+state=$HOME/.local/state/estate-status
+mkdir -p "$state"
+
 expires=$("$HOME/.local/bin/claude" auth status 2>/dev/null | jq -r '.loginExpiresAt // empty')
-if [[ -z "$expires" ]]; then
+if [[ -z "$expires" ]] || ! seconds=$(date -d "$expires" +%s); then
+    rm -f "$state/login.json"
     title='{{ inventory_hostname }}: Claude login unreadable'
     body='claude auth status gave no loginExpiresAt; agent-dispatch jobs and timers may be failing. Run claude auth login as agent.'
 else
-    days=$(( ($(date -d "$expires" +%s) - $(date +%s)) / 86400 ))
+    jq -n --argjson at "$seconds" '{expires_at: $at}' > "$state/login.json.new" && mv "$state/login.json.new" "$state/login.json"
+    days=$(( (seconds - $(date +%s)) / 86400 ))
     (( days < 7 )) || exit 0
     title="{{ inventory_hostname }}: Claude login expires in $days days"
     body="The plan login on {{ inventory_hostname }} ends $expires. Run claude auth login as agent from a Remote Control session or tmux."
 fi
+
+today=$(date +%F)
+(( 10#$(date +%H) >= 9 )) && [[ "$(cat "$state/login.told" 2>/dev/null)" != "$today" ]] || exit 0
+if [[ -n ${CARD_COMMAND:-} ]]; then
+    read -r -a card_command <<<"$CARD_COMMAND"
+    # The board knows the key, so a week has one card.
+    jq -n --arg key "login:$(date +%G-w%V)" --arg title "$title" --arg body "$body" '{key: $key, title: $title, body: $body}' \
+        | timeout 60 "${card_command[@]}" >/dev/null || echo 'claude-login-check: the board took no card' >&2
+fi
 curl --fail --silent --show-error --max-time 20 --config <(printf 'header = "Authorization: Bearer %s"\n' "$NTFY_TOKEN") \
-    -H "Title: $title" -H 'Priority: 4' -H 'Tags: key' --data-binary "$body" "$NTFY_URL" >/dev/null
+    -H "Title: $title" -H 'Priority: 4' -H 'Tags: key' --data-binary "$body" "$NTFY_URL" >/dev/null || exit 1
+echo "$today" > "$state/login.told"

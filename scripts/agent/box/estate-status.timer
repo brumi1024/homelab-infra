@@ -1,0 +1,10 @@
+[Unit]
+Description=Tell the board every two minutes how things stand
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

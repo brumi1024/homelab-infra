@@ -1,0 +1,8 @@
+[Unit]
+Description=Tell the board at once when a job starts
+
+[Path]
+PathChanged=%h/.local/state/agent-dispatch/jobs
+
+[Install]
+WantedBy=default.target

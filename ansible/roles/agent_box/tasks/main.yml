@@ -119,6 +119,7 @@
   loop: "{{ agent_box_files[agent_box_mode] }}"
   loop_control:
     label: "{{ item.dest }}"
+  register: agent_box_installed
 
 - name: Read the Python packages of house-data
   ansible.builtin.import_tasks: read_house_packages.yml

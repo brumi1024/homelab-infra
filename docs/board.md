@@ -1,0 +1,113 @@
+# The board on the phone
+
+`scripts/agent/board/` is a small web app for the one person who runs the [agent boxes](agent-boxes.md): capture an idea, start a build, watch it, read its review and answer the builder.
+It runs on the brain as `hermes`, is one Python file without packages, and has no build step.
+Hermes's own board stays as it is, and everything works without this app.
+
+## What it does and does not hold
+
+- It holds no login: it passes the browser's Hermes cookie on to Hermes, and hands a renewed cookie back.
+  Hermes confirms the cookie for every API route, and a confirmation counts for at most 30 seconds.
+- Start, Resume and "Send CI failure back" are changes that Hermes makes through its own API, so its events show that a person moved the card, which is what [`board_dispatch.py`](agent-dispatch.md#builds-from-the-board) looks for.
+- What a build wrote reaches the page as text: known fields only, without control or reordering signs, cut to a length, and never parsed as HTML.
+- An address of a pull request, a CI run or a picture that lies outside `BOARD_LINK_PREFIXES` is dropped.
+- The service worker keeps the app's own files on the phone, and no card, log or answer.
+
+## Routes
+
+The server accepts each with and without `/board` in front, because a proxy may take the prefix off.
+
+| Route | Needs | Does |
+| --- | --- | --- |
+| `GET /board/` and its assets | nothing | The app without data |
+| `GET /board/api/state` | login | The cards, joined with the last status of the ops box |
+| `GET /board/api/jobs/<job>/log` | login | `ops-dispatch --log`, at most once in three seconds for all viewers |
+| `POST /board/api/cards/<id>/start` | login | Moves a card for the builder with a `Repo:` line to Ready |
+| `POST /board/api/cards/<id>/resume` | login | Adds `{"text"}` as a comment and moves the card to Ready |
+| `POST /board/api/cards/<id>/retry-ci` | login | Adds the CI excerpt of the status as a comment and moves the card to Ready |
+| `POST /board/api/jobs/<job>/stop` | login | `ops-dispatch --stop` |
+| `POST /board/api/capture` | login | Makes a card in Triage from `{"text", "repo"}` |
+| `POST /board/api/capture-token` | login | Makes a new capture token, shows it once and ends the old one |
+| `POST /board/inbox` | capture token | Makes a card in Triage from `{"text", "url"}`, at most 8 KiB and 20 an hour |
+
+Every write except the inbox also needs the app's own `Origin` and the header `X-Board: 1`.
+The inbox takes no cookie, ignores every other field, and rewrites the word `Repo:` in the text, so what it takes in can neither start nor name a repository.
+Such a card is for a person: to have it built, write a new one under Capture or add the `Repo:` line in Hermes.
+
+## Set it up
+
+1. As `hermes`, write `~/.config/board.env`:
+
+   ```
+   BOARD_PUBLIC_URL=https://brain.example.ts.net/board
+   BOARD_LINK_PREFIXES=https://github.com/owner/ https://git.example/owner/ https://ops.example.ts.net/pictures/
+   BOARD_PREVIEWS_ORIGIN=https://ops.example.ts.net
+   BOARD_STATUS_FILE=/srv/agent-hub/status/status.json
+   ```
+
+2. Set `agent_box_board: true` for the brain and apply the `agent_box` role, which installs the app in `/usr/local/lib/board/`, starts `board.service`, and closes its port to every other user.
+3. Publish it as root beside Hermes, on the same name, because the browser sends the cookie to that name only:
+
+   ```
+   tailscale serve --bg --set-path /board http://127.0.0.1:8650
+   ```
+
+4. On the phone, open the address in Safari, sign in, and use Share, then Add to Home Screen.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BOARD_PUBLIC_URL` | none, required | The address in the browser; its origin is the only one that may write |
+| `BOARD_PORT` | `8650` | The port on `127.0.0.1` |
+| `BOARD_HERMES_URL` | `http://127.0.0.1:9119` | Hermes's web page and API |
+| `BOARD_LINK_PREFIXES` | none, so no link shows | Addresses with a space between them; each counts as a folder |
+| `BOARD_PREVIEWS_ORIGIN` | none | Where pictures may come from; their folder has to be in the prefixes as well |
+| `BOARD_STATUS_FILE` | none | The status that `brain-gate` writes; without it, only the cards show |
+| `BOARD_STATE` | `~/.local/state/board` | The hash of the capture token and the count of captures |
+| `BOARD_OPS_DISPATCH` | `/usr/local/bin/ops-dispatch` | Reads logs and stops builds |
+| `BOARD_CARD` | `/usr/local/bin/board-card` | Makes the cards of the inbox |
+| `BOARD_WAKE` | `systemctl --user start --no-block board-dispatch.service` | Runs after a start |
+
+The last three are commands in words, run without a shell.
+
+`BOARD_PUBLIC_URL` also takes the place of `@BOARD_URL@` in the briefs of the router, and as `BOARD_URL` in `~/.config/agent-hub/ntfy.env` on the ops box it puts a link to the card into each push.
+
+## What the ops box tells
+
+`scripts/agent/estate_status.py` on the ops box sends one JSON object to `brain-gate`, every two minutes, at once when a job starts, and every 12 seconds while a build runs.
+It starts no model, and leaves what is known as it was when GitHub, Forgejo, a host or Komodo does not answer.
+
+- **Builds:** the progress of the running ones and of those that ended within a day, the slots in use, and the expiry of the Claude login that `claude-login-check` noted.
+- **Pull requests:** for each one that a build opened, its state, its checks with the end of a failed log, the review, and whether the change is deployed.
+  It asks every two minutes while one is open and every 15 otherwise, only where the checkout of that repository comes from, and only about pull requests that its own account opened.
+  A change to `ha-config` is deployed when `hactl status` names it on every host, one to `komodo-app-stacks` when Komodo runs its commit in each stack that it touches, and the other repositories deploy nothing by themselves.
+- **Spending:** the list price of the jobs of 30 days, and the share of their input that came from the cache.
+
+`board-dispatch` reads the same file: a card in Review whose pull request is merged and deployed moves to Done.
+A pull request that was closed without a merge leaves its card in Review with a comment.
+
+As `agent`, put these into `~/.config/estate-status.env` with mode 0600:
+
+| Variable | Meaning |
+| --- | --- |
+| `STATUS_SEND` | The command that takes the status, `ssh -F /etc/agent-box/brain.ssh_config -- brain status` |
+| `STATUS_FORGEJO_TOKEN` | A token that can read repositories and issues; without it, only GitHub is asked |
+| `STATUS_FORGEJO_USER` | The account whose pull requests count |
+| `STATUS_FORGEJO_REPOS` | Repositories, as `owner/name`, whose issues opened by a workflow become a card |
+
+With `CARD_COMMAND` in the environment, four sources put a card for a person into Triage, once for each fault or week: a failing maintenance check, open Renovate pull requests, a login that is about to expire, and an issue that a workflow opened.
+None of them has a `Repo:` line, so none can be built as it is.
+
+## Capture from other apps
+
+Create a token under Capture and put it into a Shortcut that takes text and links from the share sheet:
+
+- Get Contents of URL, method POST, address `https://brain.example.ts.net/board/inbox`.
+- A header `Authorization` with the value `Bearer <token>`.
+- A JSON body with `text`, `url` or both.
+
+## Tests
+
+`make agent-test` runs `tests/agent/test_board_server.py`, which sends requests through the real server to a fake Hermes, and `tests/agent/test_estate_status.py`, which gives the ops box fake answers of GitHub, Forgejo, `hactl` and Komodo.
+To see the app with made-up cards, run `python3 tests/agent/board_demo.py 8651` and sign in with any password.
+`tests/agent/board_shots.js` drives that in a browser with Playwright and saves a picture of each view in both themes; it is not part of the suite.
+After a change to `icons/make.py`, run it and commit the icons.
