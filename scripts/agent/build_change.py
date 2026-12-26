@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import pictures
-from progress import Cleaner, Progress, log_lines
+from progress import OPENER, Cleaner, Progress, log_lines
 from review import NotReviewed, Review, Reviewer
 
 BUSY = 75
@@ -153,7 +153,7 @@ class Phone:
         if self.board and card:
             headers["Click"] = f"{self.board}/#/card/{card}"
         try:
-            urllib.request.urlopen(urllib.request.Request(self.url, body.encode(), headers), timeout=15).close()
+            OPENER.open(urllib.request.Request(self.url, body.encode(), headers), timeout=15).close()
         except (OSError, ValueError) as error:
             print(f"build_change: the phone was not told: {type(error).__name__}", file=sys.stderr)
 

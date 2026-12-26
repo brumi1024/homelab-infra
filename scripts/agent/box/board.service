@@ -13,7 +13,8 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictRealtime=true
 RestrictSUIDSGID=true
 SystemCallArchitectures=native
-MemoryMax=128M
+# A capture from the share sheet starts the Hermes CLI in here.
+MemoryMax=256M
 MemorySwapMax=0
 TasksMax=64
 

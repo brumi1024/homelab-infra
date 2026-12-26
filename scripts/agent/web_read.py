@@ -99,8 +99,9 @@ class Server:
         self.child: subprocess.Popen | None = None
 
     def stop_child(self) -> None:
-        if self.child and self.child.poll() is None:
-            with suppress(ProcessLookupError):
+        # Without poll(), which would clear away a first process that has ended while others of its group still hold the pipe.
+        if self.child and self.child.returncode is None:
+            with suppress(ProcessLookupError, PermissionError):
                 os.killpg(self.child.pid, signal.SIGKILL)
 
     def search(self, query: object) -> str:

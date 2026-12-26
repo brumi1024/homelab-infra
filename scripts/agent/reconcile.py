@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import quote
 
-from progress import Cleaner
+from progress import OPENER, Cleaner
 
 JOB = re.compile(r"([0-9]{8})T([0-9]{6})Z-[0-9a-f]{6}")
 PULL = re.compile(r"(https://[A-Za-z0-9.-]+)/([\w.-]+/[\w.-]+)/pulls?/([0-9]{1,9})")
@@ -45,7 +45,7 @@ def run(*command: str, folder: Path | None = None, seconds: int = 60) -> str:
 
 def fetch(url: str, token: str) -> bytes:
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": f"token {token}"}), timeout=20) as answer:
+        with OPENER.open(urllib.request.Request(url, headers={"Authorization": f"token {token}"}), timeout=20) as answer:
             return answer.read(MAX_ANSWER)
     except (OSError, ValueError) as error:
         raise NoAnswer(f"Forgejo: {type(error).__name__}") from error

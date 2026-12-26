@@ -7,6 +7,7 @@ const STEPS = ["setup", "build", "checks", "review", "publish"];
 const TITLES = { inbox: "Inbox", live: "Live", review: "Review", infra: "Infra", capture: "Capture", card: "Card" };
 const STATUS_NAMES = { triage: "In triage", todo: "To do", scheduled: "Scheduled", ready: "Ready", running: "Being built", done: "Done" };
 const PHASE_NAMES = { queued: "Queued", setup: "Setting up", build: "Building", checks: "Checking", review: "In review", fix: "Fixing findings", publish: "Publishing" };
+const ENDED = { done: ["good", "Built"], blocked: ["wait", "Blocked"], failed: ["bad", "Failed"], stopped: ["plain", "Stopped"] };
 
 let state = null;
 let signedOut = false;
@@ -156,7 +157,7 @@ function copyButton(text, what) {
 
 // Parts of cards
 
-const knownRepos = () => [...new Set((state ? state.cards : []).map((card) => card.repo).filter(Boolean))].sort();
+const knownRepos = () => (state ? [...new Set([...(state.repos || []), ...state.cards.map((card) => card.repo).filter(Boolean)])].sort() : []);
 
 const lamp = (kind, text) => el("span", { class: `lamp ${kind}`, text });
 const heading = (text, count) => el("h2", { class: "group" }, text, count === undefined ? null : el("span", { text: count }));
@@ -230,10 +231,10 @@ function figure(name, value) {
 function jobPanel(job, card) {
   const turns = job.turn === null ? "–" : `${job.turn}${job.max_turns ? ` / ${job.max_turns}` : ""}`;
   return el("article", { class: "job" },
-    el("div", { class: "marks" }, lamp("run", PHASE_NAMES[job.phase] || job.phase), job.repo ? el("code", { text: job.repo }) : null,
+    el("div", { class: "marks" }, lamp(...(ENDED[job.phase] || ["run", PHASE_NAMES[job.phase] || job.phase])), job.repo ? el("code", { text: job.repo }) : null,
       job.lane ? el("span", { text: `${job.lane} lane` }) : null, job.updated_at ? ago(job.updated_at) : null),
     el("h3", {}, card ? el("a", { href: `#/card/${card.id}`, text: card.title }) : job.job),
-    rail(job),
+    ENDED[job.phase] ? null : rail(job),
     el("dl", { class: "figures" }, figure("Turn", turns), figure("Elapsed", span(job.elapsed_s)), figure("Cost", money(job.cost_usd)), figure("Commits", job.commits ?? "–")),
     job.last_note ? el("blockquote", { text: job.last_note }) : null,
     job.recent_actions.length ? el("ol", { class: "actions", "aria-label": "Recent actions, newest first" }, [...job.recent_actions].reverse().slice(0, 6).map((action) =>
@@ -242,11 +243,13 @@ function jobPanel(job, card) {
 
 function jobTail(job) {
   const lines = el("pre", { tabindex: "0", role: "region", "aria-label": "Log" , text: "Reading the log…" });
-  const box = el("details", { class: "log" }, el("summary", { text: "Log" }), lines);
-  const log = { box, lines, busy: false };
+  // A build that ends while its log is open leaves it open.
+  const box = el("details", { class: "log", open: logs.get(job.job)?.box.open }, el("summary", { text: "Log" }), lines);
+  const ended = Boolean(ENDED[job.phase]);
+  const log = { box, lines, busy: false, ended, endedAt: job.updated_at || 0, read: false };
   logs.set(job.job, log);
   box.addEventListener("toggle", () => readLog(job.job));
-  const stop = el("button", {
+  const stop = ended ? null : el("button", {
     class: "small danger", text: "Stop build",
     onclick: async (event) => {
       const button = event.currentTarget;
@@ -260,11 +263,13 @@ function jobTail(job) {
 
 async function readLog(job) {
   const log = logs.get(job);
-  if (!log || log.busy || !log.box.open || !log.box.isConnected || document.hidden || signedOut) return;
+  if (!log || log.busy || log.read || !log.box.open || !log.box.isConnected || document.hidden || signedOut) return;
   log.busy = true;
   try {
     const answer = await call(`/jobs/${job}/log`);
     if (!answer.waiting) {
+      // The log of an ended job does not change, but the server may still give the answer from before the end.
+      log.read = log.ended && !answer.error && answer.updated_at > log.endedAt;
       const atEnd = log.lines.scrollHeight - log.lines.scrollTop - log.lines.clientHeight < 40;
       const text = answer.error || answer.lines.join("\n") || "The log is empty.";
       if (text !== log.lines.textContent) {
@@ -277,6 +282,7 @@ async function readLog(job) {
   }
   log.busy = false;
   clearTimeout(log.timer);
+  if (log.read) return;
   log.timer = setTimeout(readLog, LOG_REFRESH, job);
 }
 
@@ -425,6 +431,7 @@ function tokenPanel() {
 // Views: lists of [key, what it depends on, how to build it]
 
 const running = () => state.jobs.filter((job) => PHASE_NAMES[job.phase]);
+const lastEnded = (card) => state.jobs.filter((job) => job.card === card && ENDED[job.phase]).sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0))[0];
 const waiting = () => state.cards.filter((card) => ["triage", "todo", "ready"].includes(card.status) && !card.handed_back);
 const handedBack = () => state.cards.filter((card) => card.handed_back);
 const pending = () => state.infra.filter((entry) => entry.state !== "clean");
@@ -434,7 +441,7 @@ const group = (text, cards, build) => (cards.length ? [[`group:${text}`, cards.l
 
 function jobParts(job) {
   const card = state.cards.find((one) => one.id === job.card);
-  return [[`job:${job.job}`, [job, card && card.title], () => jobPanel(job, card)], [`tail:${job.job}`, 0, () => jobTail(job)]];
+  return [[`job:${job.job}`, [job, card && card.title], () => jobPanel(job, card)], [`tail:${job.job}`, Boolean(ENDED[job.phase]), () => jobTail(job)]];
 }
 
 const VIEWS = {
@@ -449,7 +456,7 @@ const VIEWS = {
   },
   live() {
     const parts = running().flatMap(jobParts);
-    const known = new Set(state.jobs.map((job) => job.card));
+    const known = new Set(running().map((job) => job.card));
     const silent = state.cards.filter((card) => card.status === "running" && !known.has(card.id));
     parts.push(...group("No report yet", silent, inboxCard), ...group("Waiting to start", waiting().filter((card) => card.queued), inboxCard));
     return parts.length ? parts : [["empty", 0, () => empty("Nothing is being built.", "Start a card from the Inbox.")]];
@@ -467,19 +474,21 @@ const VIEWS = {
     return parts;
   },
   capture() {
-    return [["capture", [...new Set(state.cards.map((card) => card.repo))].sort(), captureForm], ["token", [token, state.capture_url], tokenPanel]];
+    return [["capture", knownRepos(), captureForm], ["token", [token, state.capture_url], tokenPanel]];
   },
   card(id) {
     const card = state.cards.find((one) => one.id === id);
     if (!card) return [["empty", id, () => empty("This card is not on the board.", "It may be archived, or finished long ago.")]];
     const job = running().find((one) => one.card === id);
+    const ended = job ? null : lastEnded(id);
     return [
-      [`page:${id}`, card, () => el("article", { class: "page" }, cardMarks(card, card.waits_for ? null : stateLamp(card)), waitNote(card),
+      [`page:${id}`, [card, card.suggestion && knownRepos()], () => el("article", { class: "page" }, cardMarks(card, card.waits_for ? null : stateLamp(card)), waitNote(card),
         bodyOf(card) ? el("p", { class: "words", text: bodyOf(card) }) : null, card.can_start && !card.queued ? startButton(card) : null,
         card.for_person ? el("p", { class: "quiet", text: "Needs you: it names no repository for the builder, so nothing here can start it." }) : null,
         suggestionPanel(card), card.handed_back ? null : pullPanel(card))],
       ...(job ? jobParts(job) : []),
       ...(card.handed_back ? [[`card:${id}`, card, () => reviewCard(card, true)]] : []),
+      ...(ended ? jobParts(ended) : []),
       ...(card.comments.length ? [[`comments:${id}`, card.comments, () => el("section", { class: "comments" }, heading("Comments", card.comments.length),
         [...card.comments].reverse().map((comment) => el("div", {}, el("div", { class: "marks" }, el("strong", { text: comment.author }), ago(comment.at)), long(comment.text, 500))))]] : []),
     ];
@@ -577,7 +586,7 @@ function render() {
   count("infra", pending().length);
   show(box, VIEWS[view](id));
   document.querySelectorAll("time.ago").forEach(tell);
-  for (const job of logs.keys()) if (!running().some((one) => one.job === job)) logs.delete(job);
+  for (const [job, log] of logs) if (!log.box.isConnected) logs.delete(job);
 }
 
 window.addEventListener("hashchange", () => {
