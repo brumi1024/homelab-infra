@@ -267,8 +267,9 @@ class Demo:
             "BOARD_PUBLIC_URL": f"{self.origin}/board", "BOARD_HERMES_URL": self.origin, "BOARD_PREVIEWS_ORIGIN": self.previews,
             "BOARD_LINK_PREFIXES": f"https://git.example/owner/ {self.previews}/pictures", "BOARD_STATUS_FILE": str(self.status_file),
             "BOARD_STATE": str(root / "state"), "BOARD_OPS_DISPATCH": str(root / "ops-dispatch"), "BOARD_WAKE": str(root / "wake"),
-            "BOARD_CARD": str(SCRIPTS / "board-card"),
+            "BOARD_CARD": str(SCRIPTS / "board-card"), "BOARD_REPOS_FILE": str(root / "mirror-repos"),
         }
+        (root / "mirror-repos").write_text("agentic-notes\nha-config\nhomelab-infra\nkomodo-app-stacks\nkomodo-resource-syncs\n")
         self.app = board.App(board.Settings.read(self.environment), **clocks)
         self.server = board.Server(("127.0.0.1", 0), self.app)
         self.world.app_port = self.server.server_port

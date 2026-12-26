@@ -94,7 +94,8 @@ class Reviewer:
         """The configured reviewer, or none. Its program gets every variable of the file and nothing else of ours."""
         if not file.exists():
             return None
-        values = dict(re.findall(r"^([A-Z_][A-Z0-9_]*)=(.*?)\s*$", file.read_text(), re.MULTILINE))
+        values = {name: value[1:-1] if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'" else value
+                  for name, value in re.findall(r"^([A-Z_][A-Z0-9_]*)=(.*?)\s*$", file.read_text(), re.MULTILINE)}
         command = values.get("REVIEW_COMMAND", "")
         return cls(command, values) if command.startswith("/") else None
 

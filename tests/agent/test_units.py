@@ -126,6 +126,15 @@ class FilesTest(unittest.TestCase):
                         elif not program.startswith("/usr/bin/"):
                             self.assertIn(program, programs)
 
+    def test_every_unit_that_can_make_a_card_knows_where_to(self):
+        makers = {
+            "claude-login-check.service": BOX / "claude-login-check.j2", "renovate-triage.service": BOX / "renovate-triage",
+            "homelab-maint.service": ROOT / "scripts/maint/cards.sh", "estate-status.service": ROOT / "scripts/agent/estate_status.py",
+        }
+        for name, script in makers.items():
+            self.assertIn("CARD_COMMAND", script.read_text(), script)
+            self.assertRegex(units("ops")[name], r"(?m)^EnvironmentFile=-?%h/\.config/agent-dispatch/env$", name)
+
     def test_nothing_private_is_in_a_file(self):
         self.assertRegex("http://192.0.2.7:80", PRIVATE)
         self.assertRegex("box.example.ts.net", PRIVATE)

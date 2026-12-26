@@ -64,6 +64,8 @@ Such a card is for a person until "Use this text" gives it a repository.
 | `BOARD_PREVIEWS_ORIGIN` | none | Where pictures may come from; their folder has to be in the prefixes as well |
 | `BOARD_STATUS_FILE` | none | The status that `brain-gate` writes; without it, only the cards show |
 | `BOARD_STATE` | `~/.local/state/board` | The hash of the capture token and the count of captures |
+| `BOARD_REPOS` | none | Repositories to offer for a card, with a space between them |
+| `BOARD_REPOS_FILE` | `/etc/agent-box/mirror-repos` | Where they come from without `BOARD_REPOS`; `agentic-notes` is left out, because no build changes it |
 | `BOARD_OPS_DISPATCH` | `/usr/local/bin/ops-dispatch` | Reads logs and stops builds |
 | `BOARD_CARD` | `/usr/local/bin/board-card` | Makes the cards of the inbox |
 | `BOARD_WAKE` | `systemctl --user start --no-block board-dispatch.service` | Runs after a start |
@@ -87,6 +89,8 @@ It starts no model, and leaves what is known as it was when GitHub, Forgejo, a h
 A card that was started and still waits in Ready says why: its repository is busy with another build, or else all build slots are taken.
 Builds count when their card is being built or this status names them; when the status is older than five minutes, only the cards count.
 With neither reason, as after the daily cap, the card shows none.
+
+A card without a running build shows its last one for a day after the end, with the log that was kept, which is read once.
 
 `board-dispatch` reads the same file: a card in Review whose pull request is merged and deployed moves to Done.
 A pull request that was closed without a merge leaves its card in Review with a comment.

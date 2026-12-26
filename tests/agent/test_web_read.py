@@ -195,6 +195,15 @@ class WebRead(unittest.TestCase):
         self.assertIsNotNone(self.server.child.poll())
         self.assertLess(time.monotonic() - started, 15)
 
+    def test_a_reader_whose_first_process_is_gone(self):
+        (self.root / "ssh").write_text("#!/bin/sh\nsleep 60 &\n")
+        started = time.monotonic()
+        with unittest.mock.patch.object(web_read, "PAGE_SECONDS", 1):
+            self.refused("read_page", url="https://site.test/")
+        self.assertLess(time.monotonic() - started, 10)
+        with unittest.mock.patch.object(web_read.os, "killpg", side_effect=PermissionError), subprocess.Popen(["true"]) as self.server.child:
+            self.server.stop_child()
+
     def test_a_job_reads_25_pages(self):
         for _ in range(5):
             self.refused("read_page", url="no address")

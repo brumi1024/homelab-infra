@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.server
+import io
 import json
+import tempfile
 import threading
 from pathlib import Path
 
 import build_change as bc
+import reconcile
+import review
 import test_build_change as base
 
 REVIEWER = r"""#!/usr/bin/env bash
@@ -192,6 +197,43 @@ class Phone(base.Case):
         headers, body = heard[0]
         self.assertEqual(("2", "https://board.example.org/board/#/card/t_1a", "Greet"), (headers["Priority"], headers["Click"], body))
         self.assertEqual(1, len(heard))
+
+    def test_the_token_follows_no_redirect(self):
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers["Authorization"]))
+                self.send_response(302 if self.path == "/t" else 200)
+                self.send_header("Location", "/elsewhere")
+                self.end_headers()
+
+            do_POST = do_GET
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        address = f"http://127.0.0.1:{server.server_port}/t"
+        with contextlib.redirect_stderr(io.StringIO()) as told:
+            bc.Phone(address, "tk").push("t", "b", None, 2, "x")
+        self.assertIn("HTTPError", told.getvalue())
+        with self.assertRaises(reconcile.NoAnswer):
+            reconcile.fetch(address, "tk")
+        self.assertEqual([("/t", "Bearer tk"), ("/t", "token tk")], seen)
+
+
+class Settings(base.unittest.TestCase):
+    def test_quotes_around_a_value_are_no_part_of_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder, "review.env")
+            file.write_text("REVIEW_COMMAND=\"/opt/review\"\nREVIEW_MODEL='some model'\nREVIEW_A=\"half\nREVIEW_B='\nREVIEW_C=\n")
+            reviewer = review.Reviewer.load(file)
+        self.assertEqual(("/opt/review", "some model", '"half', "'", ""),
+                         (reviewer.command, *(reviewer.env[f"REVIEW_{name}"] for name in ("MODEL", "A", "B", "C"))))
 
 
 if __name__ == "__main__":

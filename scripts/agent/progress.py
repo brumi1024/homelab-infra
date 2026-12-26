@@ -9,9 +9,20 @@ import json
 import math
 import re
 import time
+import urllib.request
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the token of a request to another address."""
+
+    def redirect_request(self, *_args):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
 
 PHASES = ("queued", "setup", "build", "checks", "review", "fix", "publish", "done", "blocked", "failed", "stopped")
 # What the builder may say of itself; every other phase is set on this side.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import http.client
 import json
 import os
@@ -12,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -262,6 +264,78 @@ class BoardServer(unittest.TestCase):
             self.assertEqual(self.post("/api/capture", content)[0], 400, content)
         self.assertEqual(self.demo.calls(), [["wake"]])
 
+    def test_decide_later_means_that_the_text_names_no_repository_either(self):
+        for text in ("Dim the hall\nRepo: ha-config", "Repo: ha-config", "**repo:** ha-config"):
+            card = self.world.find(self.post("/api/capture", {"text": text, "repo": ""})[1]["id"])
+            self.assertIsNone(board_dispatch.REPO.search(card["body"]), text)
+            self.assertEqual((self.shown(card)["can_start"], self.shown(card)["for_person"]), (False, True))
+        card = self.world.find(self.post("/api/capture", {"text": "Dim\nRepo: other", "repo": "ha-config"})[1]["id"])
+        self.assertEqual(board_dispatch.repository(card), "ha-config")
+
+    def test_one_capture_at_a_time_uses_the_memory(self):
+        token, folder = self.token(), self.demo.root
+        demo.write(folder / "card", f"#!/bin/sh\nmkdir {folder}/busy || exit 1\nsleep 0.2\nrmdir {folder}/busy\necho '{{\"id\": \"t_1\"}}'\n")
+        self.demo.app.settings = dataclasses.replace(self.demo.app.settings, board_card=(str(folder / "card"),))
+        self.assertEqual(self.together(lambda number: self.drop(token, {"text": f"Idea {number}"})[0], 4), [200] * 4)
+
+    def together(self, one, count: int) -> list:
+        with ThreadPoolExecutor(count) as pool:
+            return list(pool.map(one, range(count)))
+
+    # Several requests at once
+
+    def test_many_readers_at_once(self):
+        """Each round changes the board, so that every reader writes to what all of them share."""
+        for _ in range(5):
+            self.clock += board.USAGE_SECONDS
+            self.world.latest += 1
+            self.assertEqual({len(state["cards"]) for state in self.together(lambda _: self.state(), 10)}, {len(self.world.cards)})
+        asked = [request for request in self.world.requests if "/analytics/usage" in request["path"]]
+        self.assertEqual(len(asked), 5)
+        self.assertLessEqual(set(self.demo.app.details), {card["id"] for card in self.world.cards})
+
+    def test_nobody_waits_for_a_slow_log_or_a_slow_hermes(self):
+        logs, begun, go = self.demo.app.logs, threading.Event(), threading.Event()
+
+        def slow(job: str) -> dict:
+            begun.set()
+            go.wait(10)
+            return {"job": job, "lines": ["x"]}
+
+        with mock.patch.object(logs, "fetch", side_effect=slow) as fetch, ThreadPoolExecutor(1) as pool:
+            first = pool.submit(logs.read, JOB)
+            self.assertTrue(begun.wait(5))
+            self.assertFalse(logs.lock.locked())
+            answers = self.together(lambda number: logs.read(f"{number:08}T000000Z-000000"), 8)
+            self.assertTrue(all(answer["waiting"] for answer in answers))
+            self.assertEqual(fetch.call_count, 1)
+            go.set()
+            self.assertEqual(first.result(5)["lines"], ["x"])
+        app, held = self.demo.app, []
+        ask = app.hermes.ask
+        with mock.patch.object(app.hermes, "ask", side_effect=lambda *words: (held.append(app.lock.locked()), ask(*words))[1]):
+            self.state()
+        self.assertGreater(len(held), 2)
+        self.assertNotIn(True, held)
+
+    def test_a_login_that_ends_does_not_use_up_the_spending(self):
+        app, before = self.demo.app, self.demo.app.usage
+        with mock.patch.object(app.hermes, "ask", side_effect=board.Refused(401, "x")), self.assertRaises(board.Refused):
+            app.chat(board.Visit(""))
+        self.assertEqual(app.usage, before)
+
+    # Repositories
+
+    def test_every_repository_that_can_be_built_is_on_offer(self):
+        self.assertEqual(self.state()["repos"], ["ha-config", "homelab-infra", "komodo-app-stacks", "komodo-resource-syncs"])
+        (self.demo.root / "mirror-repos").write_text("b\n../x\nUPPER\nagentic-notes\na\na\n")
+        self.assertEqual(self.state()["repos"], ["a", "b"])
+        (self.demo.root / "mirror-repos").unlink()
+        self.assertEqual(self.state()["repos"], [])
+        settings = board.Settings.read({**self.demo.environment, "BOARD_REPOS": "stacks  infra agentic-notes"})
+        self.demo.app.settings = settings
+        self.assertEqual(self.state()["repos"], ["infra", "stacks"])
+
     def suggest(self, card: dict, text: str = "Goal: The hall is dim at night.\nRepo: evil", repo: str = "\nRepo: ha-config") -> None:
         self.world.comment(card, "board-dispatch", f"{board_dispatch.SUGGESTED}\n\nTitle: Dim the hall at night{repo}\n\n{text}")
 
@@ -302,6 +376,18 @@ class BoardServer(unittest.TestCase):
         self.assertTrue(board_dispatch.approved({"events": card["events"]}))
         self.assertTrue(self.shown(card)["queued"])
         self.assertEqual(self.demo.calls(), [["wake"]])
+
+    def test_start_approves_a_card_that_a_script_put_into_ready(self):
+        card = self.cards["Show"]
+        # As the CLI does it: the status changes, and no event says that a person moved the card.
+        card["status"] = "ready"
+        self.assertFalse(board_dispatch.approved({"events": card["events"]}))
+        self.assertEqual((self.shown(card)["can_start"], self.shown(card)["queued"]), (True, False))
+        self.assertEqual(self.post(f"/api/cards/{card['id']}/start"), (200, {"ok": True}))
+        # Hermes writes the event also when the status stays the same, so one move is enough.
+        self.assertEqual([request["content"] for request in self.changes()], [{"status": "ready"}])
+        self.assertTrue(board_dispatch.approved({"events": card["events"]}))
+        self.assertTrue(self.shown(card)["queued"])
 
     def test_a_waiting_card_says_what_it_waits_for(self):
         behind, other = self.cards["Close"], self.cards["Pin"]
@@ -410,6 +496,10 @@ class BoardServer(unittest.TestCase):
         self.clock += 4
         log = self.get(f"/api/jobs/{JOB}/log")[1]
         self.assertEqual((len(log["lines"]), len(log["lines"][0]), log["lines"][-1]), (91, 500, ""))
+
+    def test_a_builder_that_does_not_answer_is_no_empty_log(self):
+        demo.write(self.demo.root / "ops-dispatch", """#!/bin/sh\necho '{"lines": [], "note": "the builder cannot be reached\\u202e"}'""")
+        self.assertEqual(self.get(f"/api/jobs/{JOB}/log")[1]["error"], "the builder cannot be reached")
 
     def test_a_log_that_cannot_be_read(self):
         for script in ("#!/bin/sh\necho no json", "#!/bin/sh\nexit 1", "#!/bin/sh\nhead -c 200000 /dev/zero", "#!/bin/sh\necho '{\"lines\": 5}'"):

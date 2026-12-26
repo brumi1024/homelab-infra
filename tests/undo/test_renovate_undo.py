@@ -1,6 +1,7 @@
 """Hermetic tests: real Git repositories, with GitHub and Komodo faked at the request level."""
 
 import contextlib
+import http.server
 import io
 import json
 import os
@@ -8,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -367,6 +369,32 @@ class UndoTest(unittest.TestCase):
         world.sent = delivered
         self.run_undo()
         self.assertEqual(len(world.sent), 1)
+
+
+
+class Redirect(unittest.TestCase):
+    def test_a_token_follows_no_redirect(self):
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append(self.path)
+                self.send_response(302)
+                self.send_header("Location", "/elsewhere")
+                self.end_headers()
+
+            do_GET = do_POST
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with self.assertRaises(RuntimeError):
+            ru.http_post(f"http://127.0.0.1:{server.server_port}/t", b"x", {"Authorization": "Bearer tk"})
+        self.assertEqual(["/t"], seen)
 
 
 if __name__ == "__main__":

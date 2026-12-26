@@ -53,6 +53,10 @@ MAX_HERMES = 4 * 1024 * 1024
 MAX_OUTPUT = 64 * 1024
 MAX_DETAILS = 24
 MAX_DONE = 20
+MAX_REPOS = 50
+CAPTURE_SECONDS = 30
+# The notes have a mirror like the others, and no build changes them.
+NOT_BUILT = {"agentic-notes"}
 
 STARTABLE = {"triage", "todo", "ready"}
 HAND_BACKS = {"blocked", "block_loop_detected", "review_requested"}
@@ -367,6 +371,8 @@ class Settings:
     ops_dispatch: tuple[str, ...]
     board_card: tuple[str, ...]
     wake: tuple[str, ...]
+    repos: tuple[str, ...]
+    repos_file: str
 
     @classmethod
     def read(cls, environment: Mapping[str, str]) -> Settings:
@@ -395,7 +401,9 @@ class Settings:
             state=Path(environment.get("BOARD_STATE") or Path.home() / ".local/state/board"),
             ops_dispatch=command("BOARD_OPS_DISPATCH", "/usr/local/bin/ops-dispatch"),
             board_card=command("BOARD_CARD", "/usr/local/bin/board-card"),
-            wake=command("BOARD_WAKE", "systemctl --user start --no-block board-dispatch.service"))
+            wake=command("BOARD_WAKE", "systemctl --user start --no-block board-dispatch.service"),
+            repos=tuple(environment.get("BOARD_REPOS", "").split()),
+            repos_file=environment.get("BOARD_REPOS_FILE") or "/etc/agent-box/mirror-repos")
 
 
 @dataclass
@@ -518,25 +526,36 @@ class Logs:
         self.command = command
         self.clock = clock
         self.lock = threading.Lock()
+        # Held while one log is fetched, which can take half a minute; whoever comes meanwhile gets the last answer.
+        self.fetching = threading.Lock()
         self.last = -math.inf
         self.asked: dict[str, float] = {}
         self.answers: dict[str, tuple[float, dict]] = {}
 
     def read(self, job: str) -> dict:
         now = self.clock()
-        self.asked[job] = now
-        if self.lock.acquire(blocking=False):
+        with self.lock:
+            self.asked[job] = now
+        if self.fetching.acquire(blocking=False):
             try:
-                if now - self.last >= LOG_SECONDS:
-                    self.asked = {name: at for name, at in list(self.asked.items()) if at > now - 15}
-                    self.answers = {name: answer for name, answer in self.answers.items() if name in self.asked}
-                    # The log that waited longest, so that two watchers do not starve each other.
-                    due = min(list(self.asked), key=lambda name: self.answers.get(name, (-math.inf,))[0])
-                    self.last = now
-                    self.answers[due] = (now, self.fetch(due))
+                if due := self.due(now):
+                    answer = self.fetch(due)
+                    with self.lock:
+                        self.answers[due] = (now, answer)
             finally:
-                self.lock.release()
-        return self.answers.get(job, (0, {"job": job, "lines": [], "updated_at": None, "waiting": True}))[1]
+                self.fetching.release()
+        with self.lock:
+            return self.answers.get(job, (0, {"job": job, "lines": [], "updated_at": None, "waiting": True}))[1]
+
+    def due(self, now: float) -> str:
+        """The log that waited longest, so that two watchers do not starve each other, or none while it is too early."""
+        with self.lock:
+            if now - self.last < LOG_SECONDS:
+                return ""
+            self.last = now
+            self.asked = {name: at for name, at in self.asked.items() if at > now - 15}
+            self.answers = {name: answer for name, answer in self.answers.items() if name in self.asked}
+            return min(self.asked, key=lambda name: self.answers.get(name, (-math.inf,))[0], default="")
 
     def fetch(self, job: str) -> dict:
         code, output = run(self.command, ("--log", job))
@@ -544,6 +563,9 @@ class Logs:
         lines = answer.get("lines")
         if code or not isinstance(lines, list):
             return {"job": job, "lines": [], "updated_at": None, "error": clean(answer.get("summary"), 300) or "No log can be read."}
+        # What build_change.py says when the builder does not answer.
+        if not lines and (note := clean(answer.get("note"), 300)):
+            return {"job": job, "lines": [], "updated_at": None, "error": note}
         return {"job": job, "lines": [clean(line, 500) for line in lines[-200:]], "updated_at": number(answer.get("updated_at"))}
 
 
@@ -603,6 +625,9 @@ class App:
         self.hermes = Hermes(settings, clock)
         self.logs = Logs(settings.ops_dispatch, clock)
         self.inbox = Inbox(settings.state, now)
+        self.capturing = threading.Lock()
+        # For the two below; never held while Hermes is asked.
+        self.lock = threading.Lock()
         self.details: dict[str, tuple[tuple, dict]] = {}
         self.clock = clock
         self.usage: tuple[float, object] = (-USAGE_SECONDS, None)
@@ -624,10 +649,22 @@ class App:
                 pass
         return status_of(raw, self.now(), self.settings.prefixes)
 
+    def repos(self) -> list[str]:
+        """What a build can change: the configured repositories, or else those that have a mirror here."""
+        names = self.settings.repos
+        if not names:
+            try:
+                with open(self.settings.repos_file, encoding="utf-8") as file:
+                    names = file.read(MAX_BODY).split()
+            except (OSError, ValueError):
+                pass
+        return sorted({name for name in names if REPO_NAME.fullmatch(name)} - NOT_BUILT)[:MAX_REPOS]
+
     def with_details(self, visit: Visit, card: dict, latest: object) -> dict:
         """The card with its comments and events, asked for again only after something changed on the board."""
         mark = (card["status"], card["comment_count"], latest)
-        known = self.details.get(card["id"])
+        with self.lock:
+            known = self.details.get(card["id"])
         if latest is None or not known or known[0] != mark:
             try:
                 known = (mark, self.hermes.card(visit, card["id"]))
@@ -635,20 +672,30 @@ class App:
                 if refused.status == 401:
                     raise
                 return card
-            self.details[card["id"]] = known
+            with self.lock:
+                self.details[card["id"]] = known
         return {**card, **{key: known[1][key] for key in ("comments", "events")}, "summary": known[1]["summary"] or card["summary"]}
 
     def chat(self, visit: Visit) -> object:
         """What Hermes used in 30 days, or nothing; the board is worth showing without it."""
-        asked, usage = self.usage
-        if self.clock() - asked >= USAGE_SECONDS:
-            try:
-                usage = self.hermes.ask(visit, "GET", "/api/analytics/usage?days=30")
-            except Refused as refused:
-                if refused.status == 401:
-                    raise
-            self.usage = (self.clock(), usage)
-        return usage
+        now = self.clock()
+        with self.lock:
+            asked, usage = self.usage
+            if now - asked < USAGE_SECONDS:
+                return usage
+            # Noted first, so that the others show the last answer instead of asking as well.
+            self.usage = (now, usage)
+        try:
+            new = self.hermes.ask(visit, "GET", "/api/analytics/usage?days=30")
+        except Refused as refused:
+            if refused.status != 401:
+                return usage
+            with self.lock:
+                self.usage = (asked, usage)
+            raise
+        with self.lock:
+            self.usage = (now, new)
+        return new
 
     def state(self, visit: Visit) -> dict:
         cards, latest = self.hermes.board(visit)
@@ -688,8 +735,9 @@ class App:
                 "job": jobs.get(card["id"], ""), "pull": pulls.get(card["id"]) or named_pull(card["id"], asks, self.settings.prefixes),
             })
         ids = {card["id"] for card in shown}
-        self.details = {card: known for card, known in list(self.details.items()) if card in ids}
-        return {**status, "spend": with_chat(status["spend"], self.chat(visit), self.now()), "now": self.now(), "cards": shown, "capture_url": f"{self.settings.origin}/board/inbox"}
+        with self.lock:
+            self.details = {card: known for card, known in self.details.items() if card in ids}
+        return {**status, "repos": self.repos(), "spend": with_chat(status["spend"], self.chat(visit), self.now()), "now": self.now(), "cards": shown, "capture_url": f"{self.settings.origin}/board/inbox"}
 
     def wake(self) -> None:
         """Best effort: the timer of board-dispatch finds the card as well."""
@@ -765,7 +813,7 @@ class App:
         repo = content.get("repo") or ""
         if repo and not matching(repo, REPO_NAME):
             raise Refused(400, "This is no name of a repository.")
-        body = f"{CAPTURED}\n\n{text}"
+        body = f"{CAPTURED}\n\n{text if repo else defused(text)}"
         made = self.hermes.create(visit, headline(text), f"Repo: {repo}\n\n{body}" if repo else body)
         self.wake()
         return {"id": made}
@@ -778,6 +826,15 @@ class App:
             raise Refused(400, "The url is no address of a web page.")
         if not text and not url:
             raise Refused(400, "Send a text, a url or both.")
+        # One at a time, because each starts the Hermes CLI within the memory of this service.
+        if not self.capturing.acquire(timeout=CAPTURE_SECONDS):
+            raise Refused(503, "Another capture is still being saved.")
+        try:
+            return self.save(text, url)
+        finally:
+            self.capturing.release()
+
+    def save(self, text: str, url: str) -> dict:
         if not self.inbox.admit():
             raise Refused(429, f"No more than {INBOX_LIMIT} captures an hour.")
         body = "\n\n".join(part for part in (CAPTURED, text, f"Link: {url}" if url else "") if part)

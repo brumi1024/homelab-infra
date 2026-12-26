@@ -2,6 +2,9 @@
 
 set -Eeuo pipefail
 
+# A session on the ops box has the real one, and a card of this test would land on the live board.
+unset CARD_COMMAND
+
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/homelab-maint-test.XXXXXX")
 trap 'rm -rf "$tmp_dir"' EXIT

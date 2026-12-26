@@ -182,10 +182,20 @@ class Komodo:
         return self.request("execute", "DeployStack", {"stack": stack, "services": []})["_id"]["$oid"]
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the token to another address."""
+
+    def redirect_request(self, *_args):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
 def http_post(url: str, body: bytes, headers: dict[str, str]):
     request = urllib.request.Request(url, data=body, headers={"User-Agent": "renovate-undo", **headers})
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with OPENER.open(request, timeout=60) as response:
             return json.loads(response.read() or b"null")
     except urllib.error.HTTPError as error:
         raise RuntimeError(f"POST failed with HTTP {error.code}") from error
