@@ -45,13 +45,21 @@ def save(file: Path, content: object) -> None:
     new.replace(file)
 
 
-def held(folder: Path, pattern: str, locks: Path = Path("/proc/locks")) -> int:
-    """How many of these lock files are held; trying to take one could turn a real request away."""
-    try:
-        taken = {int(match[1]) for match in re.finditer(r"FLOCK\s.*?:([0-9]+)\s", locks.read_text())}
-    except OSError:
-        return 0
-    return sum(file.stat().st_ino in taken for file in folder.glob(pattern))
+def held(folder: Path, pattern: str, proc: Path = Path("/proc")) -> int:
+    """How many of these lock files are held; trying to take one could turn a real request away.
+
+    A container's /proc/locks leaves out a lock whose taker has ended, as `flock` has; the open file still shows it.
+    """
+    files = {str(file.resolve()) for file in folder.glob(pattern)}
+    taken = set()
+    for link in proc.glob("[0-9]*/fd/*"):
+        try:
+            name = os.readlink(link)
+            if name in files and "FLOCK" in (link.parent.parent / "fdinfo" / link.name).read_text():
+                taken.add(name)
+        except OSError:
+            continue
+    return len(taken)
 
 
 def builds(jobs: Path, now: float) -> list[dict]:

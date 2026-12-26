@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import io
 import json
 import os
@@ -252,7 +251,8 @@ class EstateTest(unittest.TestCase):
             (locks / name).touch()
         self.assertEqual(0, es.held(locks, "builder-[0-9]"))
         with (locks / "builder-1").open() as file:
-            fcntl.flock(file, fcntl.LOCK_EX)
+            self.assertEqual(0, es.held(locks, "builder-[0-9]"))
+            subprocess.run(["flock", "-n", str(file.fileno())], pass_fds=[file.fileno()], check=True)
             self.assertEqual(1, es.held(locks, "builder-[0-9]"))
 
     def test_the_status_arrives(self):
