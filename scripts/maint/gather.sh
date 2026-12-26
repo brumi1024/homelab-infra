@@ -117,7 +117,7 @@ run_dashboard_issue() {
     if [[ -n ${MAINT_RENOVATE_ISSUE:-} ]]; then
         issue_number=$MAINT_RENOVATE_ISSUE
     else
-        issue_number=$(cd "$dashboard_repo" && gh issue list --state open --search "$issue_search" --limit 1 --json number --jq '.[0].number' 2>/dev/null) || status=$?
+        issue_number=$(cd "$dashboard_repo" && gh issue list --state open --author app/renovate --search "$issue_search" --limit 1 --json number --jq '.[0].number' 2>/dev/null) || status=$?
     fi
 
     if (( status != 0 )); then

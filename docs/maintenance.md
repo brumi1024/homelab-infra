@@ -224,7 +224,7 @@ systemctl --user enable --now claude-auth-check.timer
 | `MAINT_SKIP_REPOS` | `0` | Set to `1` to omit Git fetch, status, and Renovate PR checks. |
 | `MAINT_SKIP_DASHBOARD` | `0` | Set to `1` to omit the Renovate dashboard issue check. |
 | `MAINT_DASHBOARD_REPO` | `$MAINT_PROJECTS_DIR/komodo-app-stacks` | Repository in which the dashboard issue is queried. |
-| `MAINT_RENOVATE_ISSUE_SEARCH` | `Renovate dashboard` | Search phrase used to find the open dashboard issue. |
+| `MAINT_RENOVATE_ISSUE_SEARCH` | `Renovate dashboard` | Search phrase used to find the open dashboard issue among those Renovate opened. |
 | `MAINT_RENOVATE_ISSUE` | Unset | Exact issue number that bypasses dashboard search. |
 | `MAINT_SKIP_HA` | `0` | Set to `1` to omit Home Assistant drift and validation checks. |
 | `MAINT_HA_REPO_DIR` | `$MAINT_PROJECTS_DIR/ha-config` | Home Assistant repository used as the working directory. |
