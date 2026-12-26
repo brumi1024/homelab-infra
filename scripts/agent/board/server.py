@@ -40,6 +40,7 @@ HIDDEN = ("C", "Zl", "Zp")
 LOGIN_SECONDS = 30
 LOG_SECONDS = 3
 STALE_SECONDS = 300
+USAGE_SECONDS = 600
 INBOX_LIMIT = 20
 INBOX_SECONDS = 3600
 MAX_THREADS = 12
@@ -208,6 +209,8 @@ def question(card: dict) -> str:
 
 def waits_for(card: str, repo: str, building: set[tuple[str, str]], slots: list[int] | None) -> str:
     """What keeps a card in Ready from starting. A busy repository comes first, because a free slot would not help then."""
+    if any(other == card for other, _ in building):
+        return ""
     if any(name == repo and other != card for other, name in building):
         return "repo"
     return "slots" if slots and slots[0] >= slots[1] else ""
@@ -304,6 +307,19 @@ def status_of(raw: bytes, now: float, prefixes: tuple[str, ...]) -> dict:
                   "by_kind": {clean(kind, 40): cost for kind, value in list(mapping(spend.get("by_kind")).items())[:12]
                               if (cost := number(value, 1e6)) is not None}},
     }
+
+
+def with_chat(spend: dict, usage: object, now: float) -> dict:
+    """The spending with what Hermes itself used, by the days of this box."""
+    days = [(row.get("day"), number(row.get("estimated_cost"), 1e6) or 0) for row in entries(mapping(usage).get("daily"), 40)]
+    total = sum(cost for _, cost in days)
+    if not total:
+        return spend
+    first = {"day": 0, "week": 6, "month": 30}
+    since = {name: time.strftime("%Y-%m-%d", time.localtime(now - back * 86400)) for name, back in first.items()}
+    used = {name: sum(cost for day, cost in days if isinstance(day, str) and day >= start) for name, start in since.items()}
+    return {**spend, **{name: round((spend[name] or 0) + cost, 2) for name, cost in used.items()},
+            "by_kind": {**spend["by_kind"], "chat": round(used["month"], 2)}}
 
 
 # What this service talks to
@@ -588,6 +604,8 @@ class App:
         self.logs = Logs(settings.ops_dispatch, clock)
         self.inbox = Inbox(settings.state, now)
         self.details: dict[str, tuple[tuple, dict]] = {}
+        self.clock = clock
+        self.usage: tuple[float, object] = (-USAGE_SECONDS, None)
         files = {name: (HERE / name).read_bytes() for name, _ in ASSETS.values()}
         version = hashlib.sha256(b"".join(name.encode() + content for name, content in sorted(files.items()))).hexdigest()[:16]
         files["sw.js"] = files["sw.js"].replace(b"@VERSION@", version.encode())
@@ -619,6 +637,18 @@ class App:
                 return card
             self.details[card["id"]] = known
         return {**card, **{key: known[1][key] for key in ("comments", "events")}, "summary": known[1]["summary"] or card["summary"]}
+
+    def chat(self, visit: Visit) -> object:
+        """What Hermes used in 30 days, or nothing; the board is worth showing without it."""
+        asked, usage = self.usage
+        if self.clock() - asked >= USAGE_SECONDS:
+            try:
+                usage = self.hermes.ask(visit, "GET", "/api/analytics/usage?days=30")
+            except Refused as refused:
+                if refused.status == 401:
+                    raise
+            self.usage = (self.clock(), usage)
+        return usage
 
     def state(self, visit: Visit) -> dict:
         cards, latest = self.hermes.board(visit)
@@ -659,7 +689,7 @@ class App:
             })
         ids = {card["id"] for card in shown}
         self.details = {card: known for card, known in list(self.details.items()) if card in ids}
-        return {**status, "now": self.now(), "cards": shown, "capture_url": f"{self.settings.origin}/board/inbox"}
+        return {**status, "spend": with_chat(status["spend"], self.chat(visit), self.now()), "now": self.now(), "cards": shown, "capture_url": f"{self.settings.origin}/board/inbox"}
 
     def wake(self) -> None:
         """Best effort: the timer of board-dispatch finds the card as well."""

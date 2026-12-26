@@ -527,7 +527,7 @@ function renderFacts() {
   show(byId("spend"), [["spend", spend, () => el("div", {},
     el("dl", { class: "figures" }, figure("Today", money(spend.day)), figure("This week", money(spend.week)), figure("This month", money(spend.month))),
     kinds.length ? el("dl", { class: "kinds" }, kinds.map(([kind, cost]) => figure(kind, money(cost)))) : null,
-    el("p", { class: "quiet", text: "At list prices. The plan login is not billed by them." }))]]);
+    el("p", { class: "quiet", text: "At list prices. Only chat is billed by them; the rest runs on the plan." }))]]);
 }
 
 function renderNotices() {

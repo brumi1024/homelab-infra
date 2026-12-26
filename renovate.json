@@ -26,6 +26,11 @@
       "description": "A person merges what runs beside the Home Assistant token or in the home of hermes",
       "matchFileNames": ["scripts/agent/house-requirements.txt", "scripts/agent/box/qmd/package.json"],
       "automerge": false
+    },
+    {
+      "description": "QMD decides which versions of its two native packages it loads, so they change with it, by hand",
+      "matchPackageNames": ["@node-llama-cpp/linux-x64", "sqlite-vec-linux-x64"],
+      "enabled": false
     }
   ]
 }
