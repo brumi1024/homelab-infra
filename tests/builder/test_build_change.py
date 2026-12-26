@@ -39,13 +39,15 @@ fi
 case "$action" in
     submit) cat >"$FAKE_BUILDER/parcel.tar" ;;
     status) cat "$FAKE_BUILDER/state.json" ;;
-    fetch) cat "$FAKE_BUILDER/out/$file" ;;
+    fetch) if [[ "$job" == "$FIRST_JOB" || ! -d "$FAKE_BUILDER/out-fix" ]]; then cat "$FAKE_BUILDER/out/$file"; else cat "$FAKE_BUILDER/out-fix/$file"; fi ;;
+    tail) cat "$FAKE_BUILDER/tail" ;;
 esac
 """
 FAKE_GH = r"""#!/usr/bin/env bash
 set -eu
 printf '%s\0' "$@" >"$FAKE_BUILDER/gh-$2"
 case "$2" in
+    comment) cat >"$FAKE_BUILDER/gh-comment" ;;
     create) cat >"$FAKE_BUILDER/gh-body"; printf 'https://github.com/owner/stacks/pull/12\n' ;;
     view) cat "$FAKE_BUILDER/gh-state" ;;
 esac
@@ -73,7 +75,7 @@ class World:
         self.root, self.fake, self.jobs = root, root / "fake", root / "jobs"
         host = "github.com/owner/stacks.git" if github else "git.example.org/owner/home.git"
         self.origin, self.checkout, self.copy = root / host, root / "checkout", root / "copy"
-        self.env = {"PATH": f"{root / 'bin'}:{os.environ['PATH']}", "HOME": str(root), "FAKE_BUILDER": str(self.fake),
+        self.env = {"PATH": f"{root / 'bin'}:{os.environ['PATH']}", "HOME": str(root), "FAKE_BUILDER": str(self.fake), "FIRST_JOB": JOB,
                     "GIT_CONFIG_GLOBAL": str(root / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
 
     def populate(self):
@@ -127,10 +129,11 @@ class World:
     def fail(self, action, times, code, message):
         (self.fake / f"fail-{action}").write_text(f"{times} {code} {message}\n")
 
-    def hand_over(self, patch=None, files=(), **fields):
+    def hand_over(self, patch=None, files=(), to="out", **fields):
         answer = {"status": "ok", "summary": "The page greets.", "title": "Greet the reader", "description": "Says hello.",
                   "checks": [], "check_live": [], "undo": "", "pictures": [], "followups": [], "cost_usd": 1.5} | fields
-        out = self.fake / "out"
+        out = self.fake / to
+        out.mkdir(exist_ok=True)
         (out / "result.json").write_text(json.dumps(answer, ensure_ascii=False))
         if patch is not None:
             (out / "change.patch").write_bytes(patch)
@@ -238,7 +241,7 @@ class GitHub(Case):
         with self.assertRaises(subprocess.CalledProcessError):
             self.world.git("cat-file", "-e", blob, cwd=self.world.checkout)
         self.assertEqual(sorted(p.name for p in (self.world.jobs / JOB).iterdir()),
-                         ["change.patch", "delivery.json", "prompt", "request.json", "setup.log", "worker.log"])
+                         ["builder-job", "change.patch", "delivery.json", "progress.json", "prompt", "request.json", "setup.log", "worker.log"])
 
     def test_text_is_made_harmless(self):
         self.world.write({"a.txt": "a\n"})

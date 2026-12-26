@@ -20,16 +20,23 @@ import tarfile
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, field
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import BinaryIO
 
+from progress import Cleaner, Progress, log_lines
+from review import NotReviewed, Review, Reviewer
+
 BUSY = 75
-POLL_SECONDS = 20
+POLL_SECONDS = 15
 MAX_WAIT = 3 * 3600
-MAX_LOST_POLLS = 30
+MAX_LOST_POLLS = 40
 FETCH_ATTEMPTS = 5
 KEEP_PICTURE_DAYS = 30
+# What the one pass that answers a review may cost.
+FIX_BUDGET_USD = 5
 
 MAX_ANSWER = 256 * 1024
 MAX_PATCH = 5 * 1024 * 1024
@@ -85,6 +92,14 @@ class Config:
     vmid: int
     forgejo_url: str
     private: dict[str, str]
+    # USD for a million tokens of input, output, cache read and cache write, for the estimate while a build runs.
+    prices: tuple[float, ...] = ()
+    max_turns: int = 300
+    reviewer: Reviewer | None = None
+
+    @property
+    def cleaner(self) -> Cleaner:
+        return Cleaner([*SECRETS.values(), *self.private.values()])
 
     @classmethod
     def load(cls, directory: Path) -> Config:
@@ -103,7 +118,40 @@ class Config:
                 except re.error as error:
                     raise Stop("setup", f"line {number} of {patterns} is not a regular expression") from error
                 private[f"a private detail (pattern {number})"] = line
-        return cls(host, int(vmid), values.get("FORGEJO_URL", "").rstrip("/"), private)
+        try:
+            prices = tuple(float(price) for price in values.get("BUILDER_PRICES", "").split(",") if price)
+        except ValueError as error:
+            raise Stop("setup", f"BUILDER_PRICES in {file} must be numbers with commas") from error
+        turns = values.get("BUILDER_MAX_TURNS", "")
+        return cls(host, int(vmid), values.get("FORGEJO_URL", "").rstrip("/"), private, prices,
+                   int(turns) if turns.isdigit() else 300, Reviewer.load(directory / "review.env"))
+
+
+@dataclass(frozen=True)
+class Phone:
+    """Pushes to the operator while a build goes on; its end is told by agent-dispatch."""
+
+    url: str = ""
+    token: str = ""
+    board: str = ""
+
+    @classmethod
+    def load(cls, file: Path | None) -> Phone:
+        if not file or not file.exists():
+            return cls()
+        values = dict(re.findall(r"^([A-Z_]+)=(\S+)\s*$", file.read_text(), re.MULTILINE))
+        return cls(values.get("NTFY_URL", ""), values.get("NTFY_TOKEN", ""), values.get("BOARD_URL", "").rstrip("/"))
+
+    def push(self, title: str, body: str, card: str | None, priority: int, tag: str) -> None:
+        if not self.url or not self.token:
+            return
+        headers = {"Authorization": f"Bearer {self.token}", "Title": title, "Priority": str(priority), "Tags": tag}
+        if self.board and card:
+            headers["Click"] = f"{self.board}/#/card/{card}"
+        try:
+            urllib.request.urlopen(urllib.request.Request(self.url, body.encode(), headers), timeout=15).close()
+        except (OSError, ValueError) as error:
+            print(f"build_change: the phone was not told: {type(error).__name__}", file=sys.stderr)
 
 
 @dataclass(frozen=True)
@@ -302,6 +350,10 @@ def check_tree(scratch: Git, start: str, tree: str) -> Change:
     return change
 
 
+def found_in(text: str, patterns: dict[str, str]) -> str | None:
+    return next((name for name, pattern in patterns.items() if re.search(pattern, text, re.IGNORECASE)), None)
+
+
 def check_words(scratch: Git, start: str, tree: str, text: str, patterns: dict[str, str]) -> None:
     """Refuse what must not be published; the message names the place, never the match."""
     # Added lines get a mark of their own, so none can pass for a file header, and --text looks into every file.
@@ -371,6 +423,15 @@ class Remote:
             raise Stop("error", f"the change was pushed as {branch}, but no pull request address came back")
         return found.group()
 
+    def checks(self, url: str) -> str:
+        return f"{url}/checks" if self.github else f"{url.rsplit('/pulls/', 1)[0]}/actions"
+
+    def comment(self, url: str, text: str) -> None:
+        """Say something under an open pull request; only GitHub has a login for that here."""
+        if self.github:
+            subprocess.run(["gh", "pr", "comment", url, "--body-file", "-"], input=text.encode(), capture_output=True,
+                           timeout=120, check=True)
+
     def push_pictures(self, scratch: Git, job: str, pictures: list[bytes], identity: dict[str, str]) -> str:
         """Pictures get a branch of their own, away from the change, which a later job deletes when it is old."""
         blobs = [scratch.text("hash-object", "-w", "--stdin", stdin=picture) for picture in pictures]
@@ -384,7 +445,24 @@ class Remote:
         return f"{self.forgejo_url}/{self.name}/raw/commit/{commit}"
 
 
-def write_body(answer: Answer, change: Change, pictures: list[str], job: str) -> str:
+def write_review(review: Review | None, note: str) -> str:
+    """The review as Markdown in which nothing of the reviewer's is a tag, a link that shows a picture, or a mention."""
+    if not review:
+        return f"## Automated review\n\nNot reviewed: {inert(note)}." if note else ""
+    lines = [f"**Risk: {review.risk}.** {inert(clean(review.summary, 1200))}", ""]
+    for finding in review.findings:
+        place = f"{finding.file}:{finding.line}" if finding.line else finding.file
+        lines.append(f"- **{finding.priority} {finding.kind}** {code(place)}: {inert(clean(finding.text, 800))}")
+    if not review.findings:
+        lines.append("No findings.")
+    if review.partial:
+        lines.append("\nThe diff was too long, so only its first part was read.")
+    if note:
+        lines.append(f"\n{inert(note)}")
+    return "## Automated review\n\nBy a model that saw the request and the diff, and not the builder's account of them.\n\n" + "\n".join(lines)
+
+
+def write_body(answer: Answer, change: Change, pictures: list[str], job: str, review: str = "") -> str:
     sections = {
         "Read these first": [f"- {code(path)} steers an agent, runs by itself or hides part of a diff" for path in change.read_first],
         "Pictures": pictures,
@@ -395,6 +473,8 @@ def write_body(answer: Answer, change: Change, pictures: list[str], job: str) ->
         "Changed by the builder but not committed": [f"- {code(path)}" for path in answer.uncommitted],
     }
     text = inert(answer.description or answer.summary)
+    if review:
+        text += f"\n\n{review}"
     for title, lines in sections.items():
         if lines:
             text += f"\n\n## {title}\n\n" + "\n".join(lines)
@@ -403,40 +483,162 @@ def write_body(answer: Answer, change: Change, pictures: list[str], job: str) ->
             "Nobody has read it yet: until you have, let CI run it and nothing else.\n")
 
 
-def publish(scratch: Git, remote: Remote, builder: Builder, job_dir: Path, answer: Answer, start: str, branch: str,
-            url: str | None, identity: dict[str, str], patterns: dict[str, str]) -> tuple[str, Change]:
-    job = job_dir.name
-    patch = builder.collect(job, "change.patch", MAX_PATCH)
-    if not patch:
-        raise Stop("invalid_output", "the builder says it is done, but it handed over no change or one that is too large")
-    (job_dir / "change.patch").write_bytes(patch)
-    change = check_tree(scratch, start, apply_patch(scratch, start, patch))
-    if not change.paths:
-        raise Stop("invalid_output", "the builder says it is done, but its patch changes nothing")
+@dataclass(frozen=True)
+class Attempt:
+    """A finished build whose change passed the checks: the job on the builder that holds its files, and what it says."""
 
-    title = answer.title or one_line(answer.summary, 100)
-    message = f"{title}\n\n{answer.description}".strip() + "\n"
-    check_words(scratch, start, change.tree, f"{message}\n{write_body(answer, change, answer.captions, job)}", patterns)
+    job: str
+    answer: Answer
+    change: Change
 
-    lines = []
-    if remote.forgejo_url and not remote.github:
-        found = [(caption, builder.collect(job, f"picture-{number}.png", MAX_PICTURE))
-                 for number, caption in enumerate(answer.captions, 1)]
-        found = [(caption, picture) for caption, picture in found if picture and picture.startswith(PNG)]
-        if found:
-            base = remote.push_pictures(scratch, job, [picture for _, picture in found], identity)
-            lines = [f"{inert(caption)}\n\n![]({base}/{number}.png)\n" for number, (caption, _) in enumerate(found, 1)]
+    @property
+    def title(self) -> str:
+        return self.answer.title or one_line(self.answer.summary, 100)
 
-    commit = scratch.text("commit-tree", change.tree, "-p", start, "-F", "-", stdin=message.encode(), env=identity)
-    url = remote.deliver(scratch, commit, branch, title, write_body(answer, change, lines, job), url)
-    (job_dir / "delivery.json").write_text(json.dumps({"branch": branch, "url": url, "commit": commit}) + "\n")
-    return url, change
+    @property
+    def message(self) -> str:
+        return f"{self.title}\n\n{self.answer.description}".strip() + "\n"
 
 
-def submit(builder: Builder, job: str, bundle: Path, branch: str, start: str, prompt: str) -> None:
+@dataclass(frozen=True)
+class Work:
+    """One request on its way: where it builds, what it starts from and where it goes."""
+
+    job_dir: Path
+    repo: str
+    request: str
+    scratch: Git
+    remote: Remote
+    builder: Builder
+    config: Config
+    progress: Progress
+    identity: dict[str, str]
+    start: str
+    branch: str
+    url: str | None
+
+    @property
+    def patterns(self) -> dict[str, str]:
+        return SECRETS | self.config.private if self.remote.github else SECRETS
+
+    def stopped(self) -> None:
+        if (self.job_dir / "stop").exists():
+            raise Stop("stopped", "the build was stopped")
+
+    def run(self, job: str, start: str, prompt: str, directory: Path, budget: float | None = None) -> Answer:
+        """One pass on the builder, from the bundle of the scratch repository to its answer."""
+        (self.job_dir / "builder-job").write_text(job)
+        bundle = self.scratch.directory / "repo.bundle"
+        self.scratch("bundle", "create", "--quiet", str(bundle), "--branches")
+        self.stopped()
+        submit(self.builder, job, bundle, self.branch, start, prompt, budget)
+        bundle.unlink()
+        state = wait(self.builder, job, lambda told: self.progress.heard(told, fixing=budget is not None))
+        answer = read_answer(self.builder, job, state, directory)
+        self.progress.spent(answer.cost_usd)
+        return answer
+
+    def check(self, job: str, answer: Answer, base: str, directory: Path) -> Attempt:
+        patch = self.builder.collect(job, "change.patch", MAX_PATCH)
+        if not patch:
+            raise Stop("invalid_output", "the builder says it is done, but it handed over no change or one that is too large")
+        (directory / "change.patch").write_bytes(patch)
+        attempt = Attempt(job, answer, check_tree(self.scratch, self.start, apply_patch(self.scratch, base, patch)))
+        if not attempt.change.paths:
+            raise Stop("invalid_output", "the builder says it is done, but its patch changes nothing")
+        text = f"{attempt.message}\n{write_body(answer, attempt.change, answer.captions, self.job_dir.name)}"
+        check_words(self.scratch, self.start, attempt.change.tree, text, self.patterns)
+        return attempt
+
+    def review(self, attempt: Attempt) -> Review:
+        diff = self.scratch("diff-tree", "-p", "-U10", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
+                            self.start, attempt.change.tree)
+        review = self.config.reviewer(self.repo, self.request, attempt.change.paths, diff, self.config.cleaner)
+        self.progress.spent(review.cost_usd)
+        (self.job_dir / "review.json").write_text(json.dumps(review.as_dict()) + "\n")
+        return review
+
+    def fix(self, attempt: Attempt, review: Review) -> Attempt:
+        """Give the change and its serious findings back to the builder, once."""
+        directory = self.job_dir / "fix"
+        directory.mkdir(exist_ok=True)
+        base = self.scratch.text("commit-tree", attempt.change.tree, "-p", self.start, "-F", "-", stdin=attempt.message.encode(),
+                                 env=self.identity)
+        self.scratch("update-ref", f"refs/heads/{self.branch}", base)
+        findings = "\n".join(f"- {finding.priority} {finding.kind}, {finding.file}:{finding.line}: {finding.text}" for finding in review.serious)
+        prompt = (f"{self.request}\n\nYour branch already holds a finished version of this change. A reviewer who saw only the request and the "
+                  f"diff reports the faults below. Check each one, fix those that are real, leave the rest of the change alone, and say in "
+                  f"your summary which you fixed and why you left the others.\n\n{findings}\n")
+        job = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{os.urandom(3).hex()}"
+        answer = self.run(job, self.branch, prompt, directory, FIX_BUDGET_USD)
+        if answer.status != "ok":
+            raise Stop(answer.stop_reason or answer.status, answer.summary)
+        fixed = self.check(job, answer, base, directory)
+        # The first answer describes the whole change; the second one only what it did about the review.
+        first = attempt.answer
+        return replace(fixed, answer=replace(answer, title=first.title, summary=first.summary, description=first.description,
+                                             undo=first.undo, check_live=first.check_live or answer.check_live))
+
+    def judge(self, attempt: Attempt) -> tuple[Attempt, Review | None, str]:
+        """Review the change, let the builder answer serious findings once, and review that. Nothing here holds a change up."""
+        if not self.config.reviewer:
+            return attempt, None, ""
+        self.progress.write(phase="review")
+        try:
+            review = self.review(attempt)
+        except NotReviewed as error:
+            return attempt, None, str(error)
+        if not review.serious:
+            return attempt, review, ""
+        self.stopped()
+        count = f"{len(review.serious)} serious finding(s)"
+        self.progress.write(phase="fix", last_note=f"The review has {count}; the builder gets one pass to answer.")
+        try:
+            fixed = self.fix(attempt, review)
+        except (Stop, Unreachable, subprocess.SubprocessError) as error:
+            if isinstance(error, Stop) and error.reason == "stopped":
+                raise
+            reason = reason_of(error) if isinstance(error, subprocess.SubprocessError) else str(error)
+            return attempt, review, f"The builder was asked to answer the serious findings and did not finish: {one_line(reason, 300)}"
+        self.progress.write(phase="review")
+        try:
+            return fixed, self.review(fixed), f"This is the review after one pass that answered {count} of an earlier one."
+        except NotReviewed as error:
+            return fixed, None, f"the first review had {count}, the builder answered them, and then {error}"
+
+    def publish(self, attempt: Attempt, review: Review | None, note: str) -> str:
+        self.stopped()
+        self.progress.write(phase="publish")
+        job, scratch, remote, answer = self.job_dir.name, self.scratch, self.remote, attempt.answer
+        said = write_review(review, note)
+        # The reviewer read the request, which may name what a public repository must not.
+        if name := found_in(said, self.patterns):
+            said = f"## Automated review\n\nWithheld, because it contains {name}."
+        lines = []
+        if remote.forgejo_url and not remote.github:
+            found = [(caption, self.builder.collect(attempt.job, f"picture-{number}.png", MAX_PICTURE))
+                     for number, caption in enumerate(answer.captions, 1)]
+            found = [(caption, picture) for caption, picture in found if picture and picture.startswith(PNG)]
+            if found:
+                base = remote.push_pictures(scratch, job, [picture for _, picture in found], self.identity)
+                lines = [f"{inert(caption)}\n\n![]({base}/{number}.png)\n" for number, (caption, _) in enumerate(found, 1)]
+        commit = scratch.text("commit-tree", attempt.change.tree, "-p", self.start, "-F", "-", stdin=attempt.message.encode(),
+                              env=self.identity)
+        url = remote.deliver(scratch, commit, self.branch, attempt.title, write_body(answer, attempt.change, lines, job, said), self.url)
+        (self.job_dir / "delivery.json").write_text(json.dumps({"branch": self.branch, "url": url, "commit": commit}) + "\n")
+        if self.url and said:
+            try:
+                remote.comment(url, said)
+            except subprocess.SubprocessError as error:
+                print(f"build_change: the review was not added to {url}: {reason_of(error)}", file=sys.stderr)
+        return url
+
+
+def submit(builder: Builder, job: str, bundle: Path, branch: str, start: str, prompt: str, budget: float | None = None) -> None:
+    request = {"branch": branch, "start": start} | ({"budget_usd": budget} if budget else {})
     with tempfile.TemporaryFile(dir=bundle.parent) as parcel:
         with tarfile.open(fileobj=parcel, mode="w") as archive:
-            for name, data in (("request.json", json.dumps({"branch": branch, "start": start}).encode()),
+            for name, data in (("request.json", json.dumps(request).encode()),
                                ("prompt.md", prompt.encode())):
                 entry = tarfile.TarInfo(name)
                 entry.size = len(data)
@@ -446,12 +648,12 @@ def submit(builder: Builder, job: str, bundle: Path, branch: str, start: str, pr
         builder.call("submit", job, stdin=parcel, timeout=600)
 
 
-def wait(builder: Builder, job: str) -> dict:
+def wait(builder: Builder, job: str, tell: Callable[[object], None] = lambda told: None) -> dict:
     deadline, lost = time.monotonic() + MAX_WAIT, 0
     while time.monotonic() < deadline:
         time.sleep(POLL_SECONDS)
         try:
-            state = json.loads(builder.call("status", job))
+            state = json.loads(builder.call("status", job, limit=8192))
             running = state["state"] == "running"
         except (Stop, Unreachable, ValueError, KeyError, TypeError) as error:
             lost += 1
@@ -461,6 +663,7 @@ def wait(builder: Builder, job: str) -> dict:
         lost = 0
         if not running:
             return state
+        tell(state.get("progress"))
     raise Stop("timeout", "the builder did not finish in time")
 
 
@@ -478,16 +681,20 @@ def read_answer(builder: Builder, job: str, state: dict, job_dir: Path) -> Answe
     raise Stop("error", f"the build ended without a usable answer: {detail}")
 
 
-def build(job_dir: Path, repo_dir: Path, config: Config) -> dict:
+def build(job_dir: Path, repo_dir: Path, config: Config, phone: Phone) -> dict:
     job, repo = job_dir.name, Git(repo_dir)
     builder = Builder(config.host, config.vmid)
     request = json.loads((job_dir / "request.json").read_text())
-    prompt = f"# Request for {request['repo']}\n\n{(job_dir / 'prompt').read_text()}\n"
+    name, card, wish = request["repo"], request.get("card"), (job_dir / "prompt").read_text()
+    prompt = f"# Request for {name}\n\n{wish}\n"
+    progress = Progress(job_dir, config.cleaner, config.prices, config.max_turns, card=card, repo=name, on_lane=lambda before, after:
+                        phone.push(f"{name}: build goes on in lane {after}", f"The {before} lane refused to go on.\njob {job}", card, 4, "warning"))
+    phone.push(f"{name}: build started", f"{one_line(wish.strip().splitlines()[0], 200)}\njob {job}", card, 2, "hammer")
 
+    result, jobs = None, [job]
     with tempfile.TemporaryDirectory(dir=job_dir, prefix="scratch.") as directory:
         # A repository of its own that borrows the checkout's objects, so nothing from the builder enters the checkout.
         scratch = Git(Path(directory))
-        bundle = scratch.directory / "repo.bundle"
         try:
             remote = Remote(repo.text("remote", "get-url", "--push", "origin"), config.forgejo_url)
             person = {"NAME": repo.text("config", "user.name"), "EMAIL": repo.text("config", "user.email")}
@@ -503,59 +710,97 @@ def build(job_dir: Path, repo_dir: Path, config: Config) -> dict:
             scratch("init", "--quiet", "--bare", ".")
             objects = repo.text("rev-parse", "--path-format=absolute", "--git-path", "objects")
             (scratch.directory / "objects/info/alternates").write_text(f"{objects}\n")
-            for name, commit in heads.items():
-                scratch("update-ref", f"refs/heads/{name}", commit)
-            scratch("bundle", "create", "--quiet", str(bundle), "--branches")
+            for head, commit in heads.items():
+                scratch("update-ref", f"refs/heads/{head}", commit)
+            work = Work(job_dir, name, prompt, scratch, remote, builder, config, progress, identity, start, branch, url)
+            answer = work.run(job, branch if url else "main", prompt, job_dir)
         except subprocess.SubprocessError as error:
             raise Stop("setup", f"the repository could not be prepared: {reason_of(error)}") from error
 
-        submit(builder, job, bundle, branch, branch if url else "main", prompt)
-        bundle.unlink()
-        answer = read_answer(builder, job, wait(builder, job), job_dir)
         result = {"status": answer.status, "summary": answer.summary, "artifacts": [], "approval": None,
                   "followups": answer.followups, "cost_usd": answer.cost_usd, "stop_reason": answer.stop_reason}
         if answer.status == "ok":
-            patterns = SECRETS | config.private if remote.github else SECRETS
+            progress.write(phase="checks")
             try:
-                url, change = publish(scratch, remote, builder, job_dir, answer, start, branch, url, identity, patterns)
+                attempt, review, note = work.judge(work.check(job, answer, start, job_dir))
+                jobs = list({job, attempt.job, (job_dir / "builder-job").read_text()})
+                url = work.publish(attempt, review, note)
             except Stop as stop:
                 return result | {"status": stop.status, "summary": stop.summary, "stop_reason": stop.reason}
             except subprocess.SubprocessError as error:
                 return result | {"status": "failed", "stop_reason": "error",
                                  "summary": f"the change was built but not published: {reason_of(error)}"}
-            result["artifacts"] = [{"kind": "pull_request", "ref": url}]
-            if change.read_first:
-                result["summary"] += f"\nRead first: {', '.join(change.read_first)}"
+            result |= {"artifacts": [{"kind": "pull_request", "ref": url}], "checks_url": remote.checks(url),
+                       "cost_usd": round(progress.before, 6) or None,
+                       "review": review.as_dict() if review else None, "review_note": note}
+            if attempt.change.read_first:
+                result["summary"] += f"\nRead first: {', '.join(attempt.change.read_first)}"
 
     # A change that could not be published stays on the builder until it is pruned; nothing else is needed there.
-    try:
-        builder.call("remove", job)
-    except (Stop, Unreachable) as error:
-        print(f"build_change: job {job} was not removed from the builder: {error}", file=sys.stderr)
+    for finished in jobs:
+        try:
+            builder.call("remove", finished)
+        except (Stop, Unreachable) as error:
+            print(f"build_change: job {finished} was not removed from the builder: {error}", file=sys.stderr)
     return result
+
+
+def end(job_dir: Path, result: dict) -> None:
+    """Leave the last phase behind, also for a build that never got to report one."""
+    file = job_dir / "progress.json"
+    try:
+        state = json.loads(file.read_text())
+    except (OSError, ValueError):
+        return
+    phase = {"ok": "done", "blocked": "blocked"}.get(result["status"], "stopped" if result["stop_reason"] == "stopped" else "failed")
+    state |= {"phase": phase, "current_tool": None, "updated_at": int(time.time())}
+    file.with_suffix(".new").write_text(json.dumps(state, ensure_ascii=False) + "\n")
+    file.with_suffix(".new").replace(file)
+
+
+def running_job(job_dir: Path) -> str:
+    """The job on the builder that works for this one now, which is another during the pass that answers a review."""
+    file = job_dir / "builder-job"
+    job = file.read_text() if file.exists() else ""
+    return job if JOB.fullmatch(job) else job_dir.name
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["build", "stop"])
+    parser.add_argument("action", choices=["build", "stop", "log"])
     parser.add_argument("job_dir", type=Path)
     parser.add_argument("repo_dir", type=Path)
     parser.add_argument("--config", type=Path, default=Path.home() / ".config/agent-dispatch")
+    parser.add_argument("--ntfy", type=Path)
     arguments = parser.parse_args()
+    job_dir = arguments.job_dir
     result = {"status": "ok", "summary": "the build was stopped", "artifacts": [], "approval": None, "followups": [],
               "cost_usd": None, "stop_reason": None}
     try:
-        if not JOB.fullmatch(arguments.job_dir.name):
+        if not JOB.fullmatch(job_dir.name):
             raise Stop("usage", "malformed job id", "blocked")
         config = Config.load(arguments.config)
+        builder = Builder(config.host, config.vmid)
+        if arguments.action == "log":
+            stored = [file for file in (job_dir / "fix/worker.log", job_dir / "worker.log", job_dir / "setup.log") if file.exists() and file.stat().st_size]
+            raw = stored[0].read_bytes()[-48 * 1024:] if (job_dir / "result.json").exists() and stored else \
+                b"" if (job_dir / "result.json").exists() else builder.call("tail", running_job(job_dir), limit=64 * 1024, timeout=30)
+            print(json.dumps({"job": job_dir.name, "lines": log_lines(raw, config.cleaner), "updated_at": int(time.time())}))
+            return 0
         if arguments.action == "stop":
-            Builder(config.host, config.vmid).call("stop", arguments.job_dir.name)
+            (job_dir / "stop").touch()
+            builder.call("stop", running_job(job_dir))
         else:
-            result = build(arguments.job_dir, arguments.repo_dir, config)
+            result = build(job_dir, arguments.repo_dir, config, Phone.load(arguments.ntfy))
     except Stop as stop:
         result |= {"status": stop.status, "summary": stop.summary, "stop_reason": stop.reason}
     except Unreachable as error:
         result |= {"status": "failed", "summary": f"the builder cannot be reached: {error}", "stop_reason": "setup"}
+    if arguments.action == "log":
+        print(json.dumps({"job": job_dir.name, "lines": [], "note": result["summary"], "updated_at": int(time.time())}))
+        return 0
+    if arguments.action == "build":
+        end(job_dir, result)
     print(json.dumps(result))
     return 0
 

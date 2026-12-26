@@ -7,7 +7,8 @@ The router reaches it through a single sudoers rule, so the wrapper, not either 
 sudo -u agent /usr/local/bin/agent-dispatch <repo> <mode> [--resume <job>] [--detach] < prompt.txt
 sudo -u agent /usr/local/bin/agent-dispatch house analyze [--resume <job>] [--detach] < question.txt
 sudo -u agent /usr/local/bin/agent-dispatch web research [--resume <job>] [--detach] < question.txt
-sudo -u agent /usr/local/bin/agent-dispatch --job|--stop <job>
+sudo -u agent /usr/local/bin/agent-dispatch <repo> change [--resume <job>] [--card <card>] < request.txt
+sudo -u agent /usr/local/bin/agent-dispatch --job|--status|--log|--stop <job>
 ```
 
 A router on another machine calls `ops-dispatch` with the same words; see [agent-boxes.md](agent-boxes.md).
@@ -16,6 +17,7 @@ The prompt is read from standard input, so it never shows in the sudo log or the
 A `read`, `analyze` or `research` worker gets it below a fixed first line, because Claude Code runs a prompt that starts with `/` as a command of its own.
 `--job` prints a stored result, `status: running` while a detached job is still going, or `failed` when it was interrupted, for example by a reboot.
 `--stop` ends a running `change` job, which then reports `stop_reason: stopped`.
+`--status` and `--log` show how far a `change` job is; see [builder.md](builder.md#watch-a-build).
 
 | Mode | Permission mode | Works in | Budget, timeout | Can do |
 | --- | --- | --- | --- | --- |
@@ -25,7 +27,7 @@ A `read`, `analyze` or `research` worker gets it below a fixed first line, becau
 | `research`, on `web` only | `dontAsk`, `--restricted` with `research.settings.json` | an empty directory | $1, 10 min | Search the web, and open pages of a fixed list of sites; see [Web research](#web-research) |
 | `diagnose` | `--restricted --tools ""` | an empty directory | $1, 5 min | Nothing: it reads the gathered evidence and returns a root cause and a remedy from a fixed list |
 
-`change` always runs detached, one job at a time and at most eight a day.
+`change` always runs detached, one job for each repository, as many at once as `BUILDER_JOBS` in `builder.env` says, and at most eight a day.
 It returns `blocked` until `~/.config/agent-dispatch/builder.env` names a builder, and always on `agentic-notes`, which is changed in a Remote Control session.
 `apply` returns `blocked`: live changes go through a Remote Control session, where a person answers each prompt.
 A worker that returns `needs_approval` or an `approval` object is turned into `blocked`, since no built mode grants one.
@@ -223,15 +225,18 @@ The question goes to Anthropic and its search, so it should hold no names, addre
 When the job ends, the wrapper posts the summary, artifacts and job id to ntfy, with a tap opening the pull request, using `NTFY_URL` and `NTFY_TOKEN` from `~/.config/agent-hub/ntfy.env` (mode 0600).
 A `house` job posts only its status and id.
 The token reaches `curl` through a file descriptor, never its arguments, and never enters the worker's environment.
+A `change` job also pushes quietly when it starts and loudly when it goes on in another lane, and its result comes with buttons for the pull request and its CI.
+With `BOARD_URL=<address of the board>` in the same file, a job that names its card links to it; the push service then sees that address.
 A detached run needs lingering enabled for the user, so its user manager exists without a login.
 
 ## Builds from the board
 
 `scripts/agent/board_dispatch.py` turns cards of the Hermes Kanban board into `change` jobs.
-A timer runs it as the router's user, and each pass does two things:
+A timer runs it as the router's user, and with `BOARD_DISPATCH_WATCH_SECONDS` set it looks again every 15 seconds for as long as something builds.
+Each pass does two things:
 
-1. A card whose build has ended goes to Review with the summary and the pull request, or to Blocked with the reason; Hermes puts a card that is blocked a second time in Triage instead.
-2. When no card is building, the oldest card in Ready that is assigned to `builder` starts.
+1. A card whose build has ended goes to Review with the summary, the risk its review names and the pull request, or to Blocked with the reason; Hermes puts a card that is blocked a second time in Triage instead.
+2. While fewer than `BOARD_DISPATCH_BUILDS` cards are building, one unless set, the oldest card in Ready that is assigned to `builder` starts, unless its repository has a build already.
    Its title, its body and the comments since it was last handed back are the request, and a line `Repo: <repository>` names where.
 
 A card starts when a person has moved it to Ready or To do on the board's page, because only the page records such a move.

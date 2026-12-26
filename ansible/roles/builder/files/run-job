@@ -29,6 +29,9 @@ mkdir -p "$HOME" "$BUILD_PICTURES"
 git clone --quiet --branch main "$in/repo.bundle" "$repo" 2>>"$out/setup.log" \
     || give_up setup 'the repository copy could not be unpacked'
 cd "$repo"
+# A second pass over a change may spend less than a first one.
+budget=$(request '.budget_usd // empty')
+[[ -z "$budget" ]] || export BUILD_BUDGET_USD=$budget
 git config user.name builder
 git config user.email builder@localhost
 git switch --quiet --create "$(request .branch)" --no-track "origin/$(request .start)"

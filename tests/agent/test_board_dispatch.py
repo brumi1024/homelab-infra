@@ -39,6 +39,8 @@ if words[0] == "kanban":
         print(json.dumps(card(name)))
     elif verb in world["broken"]:
         code = 1
+    elif verb == "heartbeat":
+        card(name)["beats"] = card(name).get("beats", []) + [option("--note")]
     elif verb == "comment":
         world["clock"] += 1
         card(name)["comments"].append({"author": option("--author"), "body": words[3], "created_at": world["clock"]})
@@ -53,7 +55,9 @@ if words[0] == "kanban":
         target["said"] = option("--summary") or " ".join(words[3:])
 else:
     world["calls"].append({"words": words, "prompt": "" if words[0].startswith("--") else sys.stdin.read()})
-    if words[0] == "--job":
+    if words[0] == "--status":
+        print(json.dumps(world["progress"]))
+    elif words[0] == "--job":
         print(json.dumps(world["results"].get(words[1], {"status": "running", "summary": "still running"})))
     elif words[0] == "--stop":
         print(json.dumps({"status": "ok", "summary": "stopped"}))
@@ -77,6 +81,7 @@ class BoardTest(unittest.TestCase):
         (self.root / "fake").chmod(0o755)
         self.world = self.root / "world.json"
         self.save({"clock": 0, "cards": [], "calls": [], "results": {}, "broken": [],
+                   "progress": {"phase": "build", "turn": 4, "max_turns": 300, "elapsed_s": 130, "cost_usd": 1.234},
                    "start": [started(job) for job in JOBS]})
         env = {"FAKE_WORLD": str(self.world), "BOARD_DISPATCH_HERMES": str(self.root / "fake"),
                "BOARD_DISPATCH_COMMAND": str(self.root / "fake"), "BOARD_DISPATCH_STATE": str(self.root / "state")}
@@ -137,13 +142,14 @@ class BoardTest(unittest.TestCase):
         self.add()
         self.assertEqual((0, "running"), (self.run_pass(), self.status()))
         call = self.load()["calls"][0]
-        self.assertEqual(["homelab-infra", "change"], call["words"])
+        self.assertEqual(["homelab-infra", "change", "--card", "t_1"], call["words"])
         self.assertEqual("Greet\n\nGoal: greet\nRepo: homelab-infra\n", call["prompt"])
         self.assertEqual((0, "running"), (self.run_pass(), self.status()))
         self.finish()
         self.assertEqual((0, "review"), (self.run_pass(), self.status()))
         self.assertIn(PULL, self.card()["said"])
-        self.assertIn(PULL, self.card()["comments"][0]["body"])
+        self.assertIn(PULL, self.card()["comments"][-1]["body"])
+        self.assertIn(JOBS[0], self.card()["comments"][0]["body"])
 
     def test_one_build_at_a_time(self):
         self.add("t_1")
@@ -154,6 +160,58 @@ class BoardTest(unittest.TestCase):
         self.finish()
         self.run_pass()
         self.assertEqual(("review", "running"), (self.status("t_1"), self.status("t_2")))
+
+    def test_two_builds_at_once_but_one_for_each_repository(self):
+        self.add("t_1")
+        self.add("t_2")
+        self.add("t_3", body="Repo: ha-config")
+        self.add("t_4", body="Repo: komodo-app-stacks")
+        with mock.patch.dict(os.environ, {"BOARD_DISPATCH_BUILDS": "2"}):
+            self.run_pass()
+            self.assertEqual(["running", "ready", "running", "ready"], [self.status(f"t_{number}") for number in range(1, 5)])
+            self.run_pass()
+            self.assertEqual(2, len(self.starts()))
+            self.finish()
+            with self.change() as world:
+                world["start"] = [started("20260102T030405Z-000003")]
+            self.run_pass()
+        self.assertEqual(["review", "running", "running", "ready"], [self.status(f"t_{number}") for number in range(1, 5)])
+
+    def test_a_moved_card_whose_build_still_runs_keeps_its_slot(self):
+        self.add("t_1")
+        self.run_pass()
+        self.move("t_1")
+        self.add("t_0", body="Repo: ha-config")
+        self.run_pass()
+        self.assertEqual(("running", "ready", 1), (self.status("t_1"), self.status("t_0"), len(self.starts())))
+
+    def test_a_running_build_shows_a_sign_of_life_once_a_minute(self):
+        self.add()
+        self.run_pass()
+        now = 1_800_000_000
+        for clock in (now, now + 15, now + 59, now + 60):
+            with mock.patch("board_dispatch.time.time", return_value=clock):
+                self.assertEqual(0, self.run_pass())
+        self.assertEqual(["build, turn 4 of 300, 2 min, 1.23 USD"] * 2, self.card()["beats"])
+        with self.change() as world:
+            world["progress"], world["broken"] = {"phase": None}, ["heartbeat"]
+        self.assertEqual((0, "running"), (self.run_pass(), self.status()))
+
+    def test_the_risk_of_the_review_is_on_the_card(self):
+        self.add()
+        self.run_pass()
+        self.finish(review={"risk": "medium", "summary": "x", "findings": [{}, {}]})
+        self.run_pass()
+        self.assertIn("Review: risk medium, 2 finding(s).", self.card()["said"])
+
+    def test_passes_follow_each_other_only_while_something_builds(self):
+        outcomes = [(0, True), (0, True), (0, False), (0, True)]
+        with mock.patch("board_dispatch.time.sleep") as sleep:
+            self.assertEqual(0, bd.watch(lambda: outcomes.pop(0), 600))
+            self.assertEqual((1, 2), (len(outcomes), sleep.call_count))
+            self.assertEqual(1, bd.watch(lambda: (1, True), 600))
+            self.assertEqual(0, bd.watch(lambda: (0, True), 0))
+            self.assertEqual(2, sleep.call_count)
 
     def test_only_a_person_starts_a_build(self):
         self.add("t_1", by_person=False)
@@ -229,7 +287,7 @@ class BoardTest(unittest.TestCase):
         self.move(kind="review_reopened", say="Louder.")
         self.run_pass()
         call = self.starts()[-1]
-        self.assertEqual(["homelab-infra", "change", "--resume", JOBS[0]], call["words"])
+        self.assertEqual(["homelab-infra", "change", "--resume", JOBS[0], "--card", "t_1"], call["words"])
         self.assertIn("came back from review", call["prompt"])
         self.assertTrue(call["prompt"].endswith("Remarks on the card:\n\nLouder.\n"))
         # The pull request was closed meanwhile, so the next try starts anew.
@@ -240,7 +298,7 @@ class BoardTest(unittest.TestCase):
             world["start"].append(started(JOBS[0]))
         self.move(kind="unblocked")
         self.run_pass()
-        self.assertEqual(["homelab-infra", "change"], self.starts()[-1]["words"])
+        self.assertEqual(["homelab-infra", "change", "--card", "t_1"], self.starts()[-1]["words"])
 
     def test_the_answer_to_a_question_reaches_the_builder(self):
         self.add()
@@ -286,7 +344,7 @@ class BoardTest(unittest.TestCase):
             world["broken"] = []
         self.move(kind="review_reopened")
         self.run_pass()
-        self.assertEqual(["--resume", JOBS[0]], self.starts()[-1]["words"][2:])
+        self.assertEqual(["--resume", JOBS[0], "--card", "t_1"], self.starts()[-1]["words"][2:])
 
     def test_a_failed_build_blocks_the_card_with_the_reason(self):
         self.add()
@@ -302,7 +360,7 @@ class BoardTest(unittest.TestCase):
             world["start"] = [{"status": "blocked", "summary": "wait", "stop_reason": reason, "job_id": None}
                               for reason in ("busy", "daily_cap")] + world["start"]
         midnight = (now // 86400 + 1) * 86400
-        for clock, starts, status in ((now, 1, "ready"), (now + 599, 1, "ready"), (now + 600, 2, "ready"),
+        for clock, starts, status in ((now, 1, "ready"), (now + 119, 1, "ready"), (now + 120, 2, "ready"),
                                       (midnight - 1, 2, "ready"), (midnight, 3, "running")):
             with mock.patch("board_dispatch.time.time", return_value=clock):
                 self.assertEqual((0, status, starts), (self.run_pass(), self.status(), len(self.starts())))

@@ -179,6 +179,7 @@
     - check-isolation
     - finish-job
     - reachable
+    - read-progress
     - run-job
     - "agents/{{ builder_agent }}"
   tags: builder

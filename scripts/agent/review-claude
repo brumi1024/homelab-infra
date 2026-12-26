@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Reviews a change with Claude Code on the plan login: prompt on standard input, one JSON object on standard output.
+# The worker has no tools, so a diff that talks it into something finds nothing to do it with. See docs/builder.md.
+
+set -Eeuo pipefail
+
+lib=${REVIEW_LIB:-/usr/local/lib/agent-dispatch}
+
+result=$("${REVIEW_CLAUDE:-claude}" -p \
+    --restricted --tools "" --disable-slash-commands \
+    ${REVIEW_MODEL:+--model "$REVIEW_MODEL"} \
+    --permission-mode dontAsk --permission-prompts none \
+    --settings "$lib/diagnose.settings.json" \
+    --strict-mcp-config --mcp-config "$lib/mcp/empty.json" \
+    --output-format json \
+    --json-schema "$(jq -c 'del(."$schema", .title)' "$lib/review.schema.json")" \
+    --max-budget-usd "${REVIEW_BUDGET_USD:-1.00}" --max-turns 3)
+jq -ce 'if type == "array" then map(select(.type == "result")) | last else . end
+    | select(.is_error != true) | .structured_output + {cost_usd: .total_cost_usd}' <<<"$result"

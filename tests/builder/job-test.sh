@@ -38,16 +38,16 @@ trap cleanup EXIT
 useradd --system --user-group --no-create-home --shell /usr/sbin/nologin builder
 install -d /etc/builder /var/lib/builder /usr/local/lib/builder/agents
 install -m 0755 "$role/files/build-job" /usr/local/sbin/build-job
-install -m 0755 "$role/files/run-job" "$role/files/finish-job" /usr/local/lib/builder/
+install -m 0755 "$role/files/run-job" "$role/files/finish-job" "$role/files/read-progress" /usr/local/lib/builder/
 install -m 0644 "$role/files/instructions.md" "$role/files/result.schema.json" /usr/local/lib/builder/
 printf '#!/bin/sh\n' > /usr/local/lib/builder/check-isolation
 chmod 0755 /usr/local/lib/builder/check-isolation
-sed 's/{{ builder_job_timeout }}/5min/; s/{{ builder_memory_max }}/90%/' "$role/templates/build-job@.service.j2" \
+sed 's/{{ builder_job_timeout }}/5min/; s/{{ builder_memory_max }}/1G/; s/{{ builder_cpu_quota }}/200%/' "$role/templates/build-job@.service.j2" \
     > /etc/systemd/system/build-job@.service
 printf '[Unit]\nStopWhenUnneeded=yes\n[Service]\nExecStart=/bin/sleep infinity\n' > /etc/systemd/system/model-gateway.service
 printf 'secret\n' > /etc/builder/plan.conf
 chmod 0600 /etc/builder/plan.conf
-printf 'BUILD_AGENT=fake\nBUILD_SETUP_TIMEOUT=1m\n' > /etc/builder/builder.env
+printf 'BUILD_AGENT=fake\nBUILD_JOBS=2\nBUILD_SETUP_TIMEOUT=1m\n' > /etc/builder/builder.env
 cat > /usr/local/lib/builder/agents/fake <<'AGENT'
 #!/usr/bin/env bash
 set -eu
@@ -59,6 +59,16 @@ for path in /etc/builder/plan.conf "$job/state" "$job/in/request.json" "$job/pla
     if touch "$path/x" "$path" 2>/dev/null; then echo "can write $path" >> "$5"; fi
 done
 if grep -q 'then fail' "$1"; then exit 1; fi
+if grep -q 'and wait' "$1"; then
+    printf '{"type":"assistant","message":{"id":"m","usage":{},"content":[{"type":"tool_use","name":"Bash","input":{"command":"make test"}}]}}\n' >> "$5"
+    printf 'private\n' > /tmp/mine
+    while [[ ! -e "$BUILD_PICTURES/go" ]]; do sleep 0.2; done
+fi
+if grep -q 'and pry' "$1"; then
+    for root in /proc/[0-9]*/root; do
+        if cat "$root/tmp/mine" >/dev/null 2>&1; then echo 'reads the files of another job' >> "$5"; fi
+    done
+fi
 printf 'b\n' > a.txt
 git commit -qam 'Use b'
 jq -n '{status: "ok", summary: "Done.", title: "Use b", description: "", checks: [], check_live: [], undo: "", pictures: [],
@@ -117,7 +127,28 @@ state=$(ended "$bad")
 [[ "$(jq -r '"\(.state) \(.result)"' <<<"$state")" == 'finished exit-code' ]] || fail "a failed job ended as $state"
 [[ "$(build-job fetch "$bad" result.json | jq -r .status)" == failed ]] || fail 'a failed job leaves no answer'
 
-for job in "$good" "$bad"; do
+# Two jobs run beside each other, a third one waits, and neither sees the other.
+long=20260101T000000Z-cccccc pry=20260101T000000Z-dddddd third=20260101T000000Z-eeeeee
+submit "$long" 'please build and wait'
+for _ in $(seq 1 50); do
+    state=$(build-job status "$long")
+    [[ "$(jq -r '.progress.actions[0].what? // empty' <<<"$state")" != 'make test' ]] || break
+    sleep 0.2
+done
+[[ "$(jq -r '"\(.state) \(.progress.phase) \(.progress.actions[0].what)"' <<<"$state")" == 'running build make test' ]] || fail "the progress of a job is $state"
+grep -q 'make test' < <(build-job tail "$long") || fail 'the log of a running job is not shown'
+submit "$pry" 'please build and pry'
+[[ "$(jq -r .result <<<"$(ended "$pry")")" == success ]] || fail 'a second job did not run beside the first'
+# An older systemd ignores the setting that hides the processes of another job.
+if (( $(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p') >= 257 )); then
+    [[ "$(build-job fetch "$pry" worker.log)" == working ]] || fail "$(build-job fetch "$pry" worker.log)"
+fi
+sed -i 's/^BUILD_JOBS=.*/BUILD_JOBS=1/' /etc/builder/builder.env
+if submit "$third" 'please build' 2>/dev/null; then fail 'a job started although all slots are taken'; fi
+build-job stop "$long"
+[[ "$(jq -r .state <<<"$(ended "$long")")" == finished ]] || fail 'a stopped job goes on'
+
+for job in "$good" "$bad" "$long" "$pry"; do
     build-job remove "$job"
 done
 [[ -z "$(ls -A /var/lib/builder)" ]] || fail 'a removed job leaves files behind'

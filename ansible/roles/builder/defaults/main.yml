@@ -11,7 +11,11 @@ builder_budget_usd: 15
 builder_max_turns: 300
 builder_setup_timeout: 900
 builder_job_timeout: 2h
-builder_memory_max: 90%
+# Jobs at once, and what each may take. The memory is an amount, because a
+# percentage counts from the memory of the Proxmox host, not of the container.
+builder_jobs: 1
+builder_memory_max: 7G
+builder_cpu_quota: 400%
 
 # 1Password items whose "credential" field pays for the builds: a Claude plan
 # token from `claude setup-token`, and an API key. With both, a build starts on

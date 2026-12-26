@@ -1,0 +1,116 @@
+#!/usr/bin/python3 -I
+"""Tell how far a running job is, from its log. Runs as the builder user, because the job writes that log.
+
+Usage: read-progress progress|tail <job directory>
+"""
+
+import json
+import os
+import stat
+import sys
+from collections import deque
+
+MAX_LOG = 64 * 1024 * 1024
+MAX_TAIL = 48 * 1024
+ACTIONS = 12
+
+
+def read(path, tail=None):
+    """The end of a regular file, or nothing; a job may have put a link or a pipe in its place."""
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return b""
+    with os.fdopen(handle, "rb") as file:
+        about = os.fstat(handle)
+        if not stat.S_ISREG(about.st_mode):
+            return b""
+        limit = tail or MAX_LOG
+        file.seek(max(0, about.st_size - limit))
+        return file.read(limit)
+
+
+def events(log):
+    for line in log.split(b"\n"):
+        try:
+            event = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(event, dict):
+            yield event
+
+
+def blocks(event):
+    message = event.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+
+
+def words(value, limit):
+    return str(value)[:limit] if isinstance(value, (str, int, float)) else ""
+
+
+def subject(tool, given):
+    """What a tool works on: a path, or the first word of a command, never its arguments."""
+    if not isinstance(given, dict):
+        return ""
+    if tool == "Bash":
+        command = [word for word in words(given.get("command"), 400).split() if "=" not in word]
+        if command[:1] == ["cd"] and "&&" in command:
+            command = command[command.index("&&") + 1:]
+        keep = 2 if command[:1] and command[0] in ("git", "make", "npm", "npx", "uv", "python3", "gh") else 1
+        return " ".join(command[:keep])[:120]
+    path = words(given.get("file_path") or given.get("path") or given.get("pattern"), 400)
+    return path.split("/work/repo/", 1)[-1][-120:]
+
+
+def progress(out):
+    log = read(f"{out}/worker.log")
+    found = {"phase": "build" if log else "setup", "lane": words(read(f"{out}/lane").decode(errors="replace").strip(), 20)}
+    messages, tokens = {}, {"input": 0, "output": 0, "read": 0, "write": 0}
+    actions, moment, turns, commits, note, spent = deque(maxlen=ACTIONS), "", 0, 0, "", None
+    for event in events(log):
+        moment = words(event.get("timestamp") or event.get("written_at"), 40) or moment
+        kind = event.get("type")
+        if kind == "system" and event.get("subtype") == "thinking_tokens":
+            more = event.get("estimated_tokens_delta")
+            tokens["output"] += more if isinstance(more, int) and 0 < more < 100_000 else 0
+        elif kind == "assistant":
+            message = event["message"] if isinstance(event.get("message"), dict) else {}
+            usage = message.get("usage")
+            if isinstance(usage, dict):
+                messages[words(message.get("id"), 80)] = usage
+            for block in blocks(event):
+                if block.get("type") == "text":
+                    note = words(block.get("text"), 2000).strip() or note
+                    tokens["output"] += len(words(block.get("text"), 200_000)) // 4
+                elif block.get("type") == "tool_use":
+                    tool, given = words(block.get("name"), 40), block.get("input")
+                    tokens["output"] += len(json.dumps(given)) // 4
+                    actions.append({"at": moment, "tool": tool, "what": subject(tool, given)})
+                    if tool == "Bash" and isinstance(given, dict) and "git commit" in words(given.get("command"), 4000):
+                        commits += 1
+        elif kind == "user":
+            turns += 1
+        elif kind == "result" and isinstance(event.get("total_cost_usd"), (int, float)):
+            spent = event["total_cost_usd"]
+    for usage in messages.values():
+        for name, field in (("input", "input_tokens"), ("read", "cache_read_input_tokens"), ("write", "cache_creation_input_tokens")):
+            tokens[name] += usage[field] if isinstance(usage.get(field), int) else 0
+    found |= {"turn": turns + bool(messages), "tokens": tokens, "spent": spent, "commits": commits, "actions": list(actions), "note": note[:280]}
+    while len(answer := json.dumps(found)) > 3000 and found["actions"]:
+        found["actions"].pop(0)
+    return answer
+
+
+def main():
+    action, job = sys.argv[1:]
+    out = f"{job}/out"
+    if action == "progress":
+        print(progress(out))
+    else:
+        sys.stdout.buffer.write(read(f"{out}/worker.log", MAX_TAIL) or read(f"{out}/setup.log", MAX_TAIL))
+
+
+if __name__ == "__main__":
+    main()

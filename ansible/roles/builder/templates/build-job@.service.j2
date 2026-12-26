@@ -27,6 +27,8 @@ RestrictSUIDSGID=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+# Another job runs as the same user, and /proc would lead into its files.
+PrivatePIDs=yes
 RemoveIPC=yes
 TemporaryFileSystem=/var/lib/builder:ro
 BindReadOnlyPaths=/var/lib/builder/%i
@@ -37,5 +39,6 @@ InaccessiblePaths=/etc/builder
 # A build that outgrows its memory loses one process, not the container.
 MemoryMax={{ builder_memory_max }}
 MemorySwapMax=0
+CPUQuota={{ builder_cpu_quota }}
 OOMPolicy=continue
 TasksMax=4096

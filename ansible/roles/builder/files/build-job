@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Takes build jobs from the dispatcher, one at a time, and runs each as the unprivileged builder user.
+# Takes build jobs from the dispatcher, as many at once as builder.env allows, and runs each as the unprivileged builder user.
 # Usage: build-job submit <job>        tar of request.json, prompt.md and repo.bundle on standard input
-#        build-job status <job>        prints {"state": "running" | "finished" | "lost", ...}
+#        build-job status <job>        prints {"state": "running" | "finished" | "lost", ...}, with "progress" while it runs
+#        build-job tail <job>          the end of the log of a running job
 #        build-job fetch <job> <file>  result.json, change.patch, setup.log, worker.log or picture-<n>.png
 #        build-job stop <job>
 #        build-job remove <job>
@@ -15,28 +16,36 @@ readonly job_pattern='^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$'
 readonly file_pattern='^(result\.json|change\.patch|setup\.log|worker\.log|picture-[1-8]\.png)$'
 readonly keep_minutes=2880
 readonly busy=75
+max_jobs=$(sed -n 's/^BUILD_JOBS=//p' /etc/builder/builder.env)
+readonly max_jobs=${max_jobs:-1}
 
 die() {
     printf 'build-job: %s\n' "$1" >&2
     exit "${2:-1}"
 }
 
-(( $# >= 2 )) || die 'usage: build-job submit|status|fetch|stop|remove <job> [<file>]' 2
+(( $# >= 2 )) || die 'usage: build-job submit|status|tail|fetch|stop|remove <job> [<file>]' 2
 action=$1
 job=$2
 [[ "$job" =~ $job_pattern ]] || die 'malformed job id' 2
 dir=$jobs_dir/$job
 unit=build-job@$job.service
 
-is_running() {
-    [[ -n "$(systemctl list-units --plain --no-legend --state=active,activating,deactivating "$1")" ]]
+running() {
+    systemctl list-units --plain --no-legend --state=active,activating,deactivating "$1" | wc -l
+}
+
+# The log belongs to the job, so whatever reads it has the rights of the job, little time and little memory.
+look() {
+    timeout --kill-after=2 20 runuser -u builder -- prlimit --as=1073741824 /usr/local/lib/builder/read-progress "$1" "$dir" 2>/dev/null \
+        | head -c "$2" || true
 }
 
 case "$action" in
     submit)
         exec 9>/run/build-job.lock
         flock -n 9 || die 'another job is being submitted' "$busy"
-        ! is_running 'build-job@*.service' || die 'a job is already running' "$busy"
+        (( $(running 'build-job@*.service') < max_jobs )) || die "$max_jobs job(s) already running" "$busy"
         [[ -s /etc/builder/plan.conf || -s /etc/builder/api.conf ]] || die 'no model credential is installed'
         [[ ! -e "$dir" ]] || die 'this job already exists' 2
         find "$jobs_dir" -mindepth 1 -maxdepth 1 -mmin "+$keep_minutes" -exec rm -rf {} +
@@ -53,12 +62,18 @@ case "$action" in
         [[ -d "$dir" ]] || die 'unknown job' 2
         # Asked in this order, because the state is written just before the unit goes away.
         state=lost
-        ! is_running "$unit" || state=running
+        (( $(running "$unit") == 0 )) || state=running
         if [[ -r "$dir/state/state.json" ]]; then
             cat "$dir/state/state.json"
         else
-            printf '{"state": "%s"}\n' "$state"
+            progress=null
+            [[ "$state" != running ]] || progress=$(look progress 3072 | jq -c . 2>/dev/null) || progress=null
+            jq -nc --arg state "$state" --argjson progress "${progress:-null}" '{state: $state, progress: $progress}'
         fi
+        ;;
+    tail)
+        [[ -d "$dir" ]] || die 'unknown job' 2
+        look tail 49152
         ;;
     fetch)
         [[ "${3:-}" =~ $file_pattern ]] || die 'not a file a job hands over' 2
