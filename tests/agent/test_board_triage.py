@@ -20,9 +20,8 @@ import board_triage as bt  # noqa: E402
 import fake_services as fake  # noqa: E402
 
 
-def hit(path: str, text: str = "The disk was full; the old copies were deleted.") -> dict:
-    return {"docid": "#1", "file": f"qmd://agentic-notes/{path}", "title": "x", "score": 1, "line": 3,
-            "snippet": f"3: @@ -3,2 @@ (2 before, 9 after)\n4: {text}"}
+def hit(path: str, line: int = 1) -> dict:
+    return {"docid": "#1", "file": f"qmd://agentic-notes/{path}", "title": "x", "score": 1, "line": line, "snippet": "1: @@ -1,3 @@ (0 before, 9 after)\n2: ---"}
 
 
 class BoardTriage(unittest.TestCase):
@@ -31,14 +30,22 @@ class BoardTriage(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.world = fake.install(self.root, [fake.card("t_0001")])
+        self.note("Incidents/one-offs.md", "---\ntype: log\n---\n" + "Something else.\n" * 9 + "The photo backup stopped: the disk was full.\nThe old copies were deleted.\n")
+        for path in ("Estate/a.md", "Reports/index.md", "Archive/old.md"):
+            self.note(path, "photo backup")
         self.web = fake.Web()
         self.addCleanup(self.web.close)
         self.web.answers |= {"/query": (200, {"results": [hit("Incidents/one%2Doffs.md")]}), "/messages": fake.says("It happened before (Incidents/one-offs.md).")}
         for patch in (mock.patch.dict(os.environ, {"HOME": str(self.root), "FAKE_WORLD": str(self.world), "BOARD_TRIAGE_HERMES": str(self.root / "hermes"),
-                                                  "BOARD_TRIAGE_STATE": str(self.root / "state")}),
+                                                  "BOARD_TRIAGE_STATE": str(self.root / "state"), "BOARD_TRIAGE_NOTES": str(self.root / "notes")}),
                       mock.patch.object(bt, "SEARCH", self.web.address("/query")), mock.patch.object(ask_claude, "API", self.web.address("/messages"))):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def note(self, path: str, text: str) -> None:
+        file = self.root / "notes" / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
 
     def run_once(self) -> int:
         self.said = io.StringIO()
@@ -65,7 +72,7 @@ class BoardTriage(unittest.TestCase):
         self.assertLessEqual(asked[0]["content"]["max_tokens"], 2000)
         self.assertNotIn("other-secret", json.dumps(self.web.server.asked))
         self.assertEqual({"card": {"title": "The photo backup fails", "body": "It stops at night."},
-                          "notes": [{"file": "Incidents/one-offs.md", "text": "The disk was full; the old copies were deleted."}]},
+                          "notes": [{"file": "Incidents/one-offs.md", "text": "The photo backup stopped: the disk was full.\nThe old copies were deleted."}]},
                          json.loads(asked[0]["content"]["messages"][0]["content"]))
         # Without its own list, the comment on the card says the same.
         (self.root / "state/cards.json").unlink()
@@ -124,10 +131,31 @@ class BoardTriage(unittest.TestCase):
         self.assertEqual((1, {}), (len(self.web.asked("/messages")), self.comments()))
 
     def test_the_notes_about_what_is_live_come_first(self):
-        found = bt.excerpts([hit("Plans/a.md"), hit("Reports/b.md"), hit("Repos/c.md"), hit("Estate/d.md", "y" * 5000), hit("Repos/c.md", "again")])
-        self.assertEqual(["Repos/c.md", "Estate/d.md", "Plans/a.md"], [one["file"] for one in found])
-        self.assertEqual(bt.MAX_SNIPPET, len(found[1]["text"]))
-        self.assertEqual(bt.KEPT, len(bt.excerpts([hit(f"Repos/{number}.md") for number in range(20)])))
+        for path in ("Plans/a.md", "Repos/c.md", *(f"Repos/{number}.md" for number in range(20))):
+            self.note(path, "text")
+        self.note("Estate/d.md", "y" * 5000)
+        self.root.joinpath("secret.md").write_text("secret")
+
+        def found(*hits: dict) -> list[dict]:
+            return bt.excerpts(list(hits), [], self.root / "notes")
+
+        some = found(*(hit(path) for path in ("Plans/a.md", "Reports/index.md", "Repos/c.md", "Repos/gone.md", "../secret.md", "%2E%2E/secret.md", f"/{self.root}/secret.md", "Estate/d.md", "Repos/c.md")))
+        self.assertEqual(["Repos/c.md", "Estate/d.md", "Plans/a.md"], [one["file"] for one in some])
+        self.assertEqual(bt.MAX_EXCERPT, len(some[1]["text"]))
+        self.assertEqual(bt.KEPT, len(found(*(hit(f"Repos/{number}.md") for number in range(20)))))
+
+    def test_an_excerpt_is_where_the_words_are(self):
+        self.note("Repos/a.md", "photo\n" + "something else entirely, for forty letters\n" * 20 + "The backup of docker-1:\nno space for a photo.\n" + "z\n" * 20)
+        asked = [{"type": "lex", "query": '"docker-1"'}, {"type": "lex", "query": "photo backup"}, {"type": "vec", "query": "zzz"}]
+        [one] = bt.excerpts([hit("Repos/a.md")], asked, self.root / "notes")
+        self.assertTrue(one["text"].startswith("The backup of docker-1:\nno space for a photo.\nz"), one)
+        self.note("Repos/a.md", "The backup of a photo.\n" + "x " * 900 + "docker-1 " + "y " * 900)
+        [one] = bt.excerpts([hit("Repos/a.md")], asked, self.root / "notes")
+        self.assertIn("docker-1", one["text"])
+        self.note("Repos/a.md", "a\n" * 21 + "The backup\n")
+        # A hit by its meaning holds none of the words.
+        [one] = bt.excerpts([hit("Repos/a.md", 22)], [{"type": "lex", "query": "nothing"}], self.root / "notes")
+        self.assertTrue(one["text"].startswith("The backup"), one)
 
     def test_the_searches(self):
         asked = bt.searches("The -photo backup on `docker-1` \"fails\"", "restic says ERR_DISK_FULL\n`rm\" -rf \"/`")

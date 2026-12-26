@@ -183,7 +183,7 @@ The build still needs its own tap on Start Build.
 
 With `agent_box_enrichment`, `board-triage` on the brain looks at Triage every ten minutes and writes on a card without a `Repo:` line what the notes already say about it: whether it happened before, and what fixed it then.
 
-- It searches the notes in QMD itself, by the names, the errors and the title on the card, and leaves out `Reports/` and `Archive/`.
+- It searches the notes in QMD itself, by the names, the errors and the title on the card, leaves out `Reports/` and `Archive/`, and takes the few lines around the words out of at most five notes.
 - It then asks Haiku once, without any tool, with the key in `~/.hermes/.env`; when the search finds nothing, it asks nobody.
 - A card has its turn once, at most three in a run and twenty in a day, and both are written down before the question, so a failed one is not repeated.
 - Captured ideas and the weekly Renovate card are left out.

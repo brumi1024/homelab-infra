@@ -37,7 +37,10 @@ SEARCH = "http://127.0.0.1:8181/query"
 COLLECTION = "agentic-notes"
 ASKED = 30
 KEPT = 5
-MAX_SNIPPET = 700
+MAX_EXCERPT = 700
+# A paragraph on one line is looked at in pieces of this length.
+MAX_PIECE = 350
+MAX_NOTE = 1024 * 1024
 FIRST = ("Incidents/one-offs.md", "Estate/", "Repos/")
 LEFT_OUT = ("Reports/", "Archive/")
 SMALL_WORDS = frozenset("""about after again also and are been before but can could does for from has have how into its just like make more need new not
@@ -134,27 +137,61 @@ def search(asked: list[dict]) -> list[dict]:
         raise Failed(f"QMD does not answer: {type(error).__name__}") from None
 
 
-def excerpts(results: list[dict]) -> list[dict]:
+def excerpt(note: Path, words: dict[str, int], line: object) -> str:
+    """The part of a note with the most of the words, or else that from the line that the search names.
+
+    The snippet of QMD is made for the first search only, and with a phrase it is the start of the file.
+    """
+    with note.open(encoding="utf-8", errors="replace") as text:
+        lines = text.read(MAX_NOTE).split("\n")
+    named = max(0, line - 1) if isinstance(line, int) else 0
+    pieces = [(number, one[at:at + MAX_PIECE]) for number, one in enumerate(lines) for at in range(0, len(one) or 1, MAX_PIECE)]
+    best, start = 0, next((at for at, (number, _) in enumerate(pieces) if number >= named), 0)
+    held = [{word for word in words if word in piece.lower()} for _, piece in pieces]
+    for at in range(len(pieces)):
+        if not held[at]:
+            continue
+        found, length, end = set(), 0, at
+        while end < len(pieces) and (length := length + len(pieces[end][1]) + 1) <= MAX_EXCERPT + 1:
+            found |= held[end]
+            end += 1
+        if (score := sum(words[word] for word in found)) > best:
+            best, start = score, at
+    return clean("\n".join(piece for _, piece in pieces[start:start + MAX_EXCERPT]), MAX_EXCERPT, lines=True)
+
+
+def excerpts(results: list[dict], asked: list[dict], mirror: Path) -> list[dict]:
     """The best few, with what describes the estate now before the rest."""
     found = {}
     for result in results:
         file = unquote(str(result.get("file"))).removeprefix("qmd://")
         path = file.removeprefix(f"{COLLECTION}/")
-        lines = [re.sub(r"^\d+: ?", "", line) for line in str(result.get("snippet") or "").split("\n")]
-        text = clean("\n".join(line for line in lines if not line.startswith("@@ ")), MAX_SNIPPET, lines=True)
-        if path != file and not path.startswith(LEFT_OUT) and text:
-            found.setdefault(path, {"file": clean(path, 200), "text": text})
-    return [found[path] for path in sorted(found, key=lambda path: not path.startswith(FIRST))][:KEPT]
+        if path != file and not path.startswith(LEFT_OUT) and ".." not in Path(path).parts and not path.startswith("/"):
+            found.setdefault(path, result.get("line"))
+    # A name or an error says more than a word of the title.
+    words = {}
+    for query in (one["query"].lower() for one in asked if one["type"] == "lex"):
+        for word in query.split():
+            words.setdefault(word.strip('"'), 3 if '"' in query else 1)
+    chosen = []
+    for path in sorted(found, key=lambda path: not path.startswith(FIRST)):
+        try:
+            text = excerpt(mirror / path, words, found[path])
+        except OSError:
+            continue
+        if text and len(chosen) < KEPT:
+            chosen.append({"file": clean(path, 200), "text": text})
+    return chosen
 
 
-def serve(board: Board, noted: Noted, calls: Allowance, card: dict, keys: Path) -> bool:
+def serve(board: Board, noted: Noted, calls: Allowance, card: dict, keys: Path, mirror: Path) -> bool:
     """Whether there may be a next card."""
     name, title, body = card["id"], clean(card.get("title"), 200), clean(card.get("body"), 3000, lines=True)
     if AUTHOR in board.authors(name):
         noted.add(name)
         return True
     asked = searches(title, body)
-    notes = excerpts(search(asked)) if asked else []
+    notes = excerpts(search(asked), asked, mirror) if asked else []
     if not notes:
         noted.add(name)
         return True
@@ -173,12 +210,13 @@ def main() -> int:
     environment = os.environ.get
     board = Board(tuple(shlex.split(environment("BOARD_TRIAGE_HERMES", str(Path.home() / ".local/bin/hermes")))))
     state = Path(environment("BOARD_TRIAGE_STATE", str(Path.home() / ".local/state/board-triage")))
+    mirror = Path(environment("BOARD_TRIAGE_NOTES", f"/srv/agent-hub/mirrors/{COLLECTION}"))
     failed = False
     try:
         noted, calls = Noted(state / "cards.json"), Allowance(state / "calls.json", CALLS_A_DAY)
         for card in [card for card in board.triage() if wanted(card) and card["id"] not in noted.cards][:CARDS_A_RUN]:
             try:
-                if not serve(board, noted, calls, card, Path.home() / ".hermes/.env"):
+                if not serve(board, noted, calls, card, Path.home() / ".hermes/.env", mirror):
                     break
             except Failed as error:
                 print(f"board-triage: {card['id']}: {error}", file=sys.stderr)
