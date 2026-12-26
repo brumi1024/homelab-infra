@@ -112,6 +112,11 @@ ended() {
 }
 
 good=20260101T000000Z-aaaaaa
+# Another submit is on its way at the same moment; this one waits for it.
+exec 8>/run/build-job.lock
+flock 8
+( sleep 2 ) 8>&8 &
+exec 8>&-
 submit "$good" 'please build'
 state=$(ended "$good")
 [[ "$(jq -r '"\(.state) \(.result)"' <<<"$state")" == 'finished success' ]] \
