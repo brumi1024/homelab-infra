@@ -55,9 +55,28 @@ So its title and its body have to be plain text, and one of these refuses it, wi
 - a heading with braces, which can hold attributes
 - front matter, which is a first line of dashes
 
-They count wherever they stand, also in code.
-The list follows the source of Forgejo 17, and a later version can hide something else.
-It is a net and no proof: only the source of the card shows everything.
+Each entry has its tests in `HIDDEN` of `tests/agent/test_card_dispatch.py`: what it refuses, and what is close to it and passes.
+
+The list was checked against the source of Forgejo 17.0.5 on 2026-12-27: `html.go`, `file_preview.go`, `markdown/markdown.go`, `markdown/meta.go` and `markdown/renderconfig.go` in `modules/markup`.
+Check it again when an upgrade of Forgejo changes how it renders Markdown.
+
+**What it leaves open.**
+An address that is written with backslashes, such as `commit\/`, is not recognised, and the page may shorten it all the same.
+The parts of Forgejo that draw formulas and callouts and that clean HTML were not read.
+So the list is a net for cards that a program filed, and no proof.
+What guards against a card that it misses is what guards every build: the builder is [isolated](builder.md), and its work is a pull request that a person reads before the merge.
+
+**What it costs.**
+The entries count wherever they stand, also in a code fence, so they refuse some ordinary text of Home Assistant:
+
+- a comparison without a space after the sign, `a <b`, where `a < b` passes; a placeholder such as `<room>`; and HTML in a Markdown card
+- the `[[[ ... ]]]` templates of the button card, and lists in lists such as `[[0, 1]]`
+- an index or a list before a colon, `a[0]:`
+- two `$` in one text, as in `${a} and ${b}` or `^on$|^off$`, and `\(` or `\[` in a regular expression
+- a list item that is only `|` or `|-`
+- a comment with a template, `# {{ a }}`, and a template right above a line of dashes
+
+Such a card has to say it another way or name the file, or the owner files it.
 
 A card that the owner opened is refused for an HTML comment or declaration only, because the owner wrote its source.
 That holds as long as nobody else changes its body, which everybody with write access can do before the label.
