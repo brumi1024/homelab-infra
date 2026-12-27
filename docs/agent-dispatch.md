@@ -11,7 +11,7 @@ sudo -u agent /usr/local/bin/agent-dispatch <repo> change [--resume <job>] [--ca
 sudo -u agent /usr/local/bin/agent-dispatch --job|--status|--log|--stop <job>
 ```
 
-`card new` and `card comment <where> <number>` start no job: they [file a card as an issue](cards.md#what-the-brain-may-send) once the tracker is set up.
+`card new` and `card comment <where> <number>` start no job: they [file a card as an issue](cards.md#what-the-brain-may-send), and are `blocked` with `setup` until the tracker is set up.
 
 A router on another machine calls `ops-dispatch` with the same words; see [agent-boxes.md](agent-boxes.md).
 

@@ -25,9 +25,10 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from build_change import Config, Stop, clean, inert
+from build_change import Config, Stop
 from forgejo_client import Filer, login
-from plain_text import refusal
+from plain_text import MAX_TEXT, refusal
+from web_read import clean
 
 PLACES = HOUSE, INBOX = ("ha-config", "inbox")
 SETTINGS = {HOUSE: "CARDS_HA_CONFIG", INBOX: "CARDS_INBOX"}
@@ -37,7 +38,6 @@ MAX_BYTES = 16384
 MAX_TITLE = 120
 # Forgejo cuts a longer one.
 MAX_TITLE_BYTES = 255
-MAX_BODY = 8000
 HIDDEN = ("C", "Zl", "Zp")
 HOUR, DAY = 3600, 86400
 # What each way in may send in an hour and in a day, so that a brain that files without end leaves room for the findings of this machine.
@@ -82,8 +82,8 @@ def one_object(raw: bytes, names: set[str]) -> dict[str, str]:
         raise Refused("the card has half a character, which is no text") from None
     if not KEY.fullmatch(card["key"]):
         raise Refused("the key is 1 to 120 of a-z, 0-9, colon, dot, underscore and dash")
-    if len(card["body"]) > MAX_BODY:
-        raise Refused(f"the body is longer than {MAX_BODY} characters")
+    if len(card["body"]) > MAX_TEXT:
+        raise Refused(f"the body is longer than {MAX_TEXT} characters")
     return card | {"body": card["body"].replace("\r\n", "\n").replace("\r", "\n")}
 
 
@@ -94,9 +94,25 @@ def from_brain(raw: bytes) -> Card:
     if card.title != card.title.strip() or len(card.title.splitlines()) != 1 or len(card.title) > MAX_TITLE or len(card.title.encode()) > MAX_TITLE_BYTES:
         raise Refused(f"the title is one line of 1 to {MAX_TITLE} characters, at most {MAX_TITLE_BYTES} bytes, with no space around it")
     if found := refusal(card.title, card.body):
-        place, what, line = found
-        raise Refused(f"the {place} has {what} in line {line}, and a card has to be plain text; nothing was filed", f"hidden_{place}")
+        place, what = found
+        raise Refused(f"the {place} has {what}, and a card has to be plain text; nothing was filed", f"hidden_{place}")
     return card
+
+
+def block(text: str) -> str:
+    """A text as it was written, in a code block that it cannot end, without what nobody could see."""
+    text = clean(text).rstrip()
+    fence = "`" * max(3, 1 + max(map(len, re.findall("`+", text)), default=0))
+    return f"{fence}\n{text}\n{fence}"
+
+
+def comment_of(text: str) -> str:
+    """The comment for a text: itself when it is plain, and otherwise a code block, so that its source says no more than its page."""
+    text = clean(text).strip("\n").rstrip()
+    if found := refusal("", text):
+        return f"This comment has {found[1]}, so it stands here as it was written:\n\n{block(text)}"
+    # In a code block a name notifies nobody.
+    return re.sub(r"(?<!\w)@(?=\w)", "@\u200b", text)
 
 
 def from_program(raw: bytes) -> Card:
@@ -106,16 +122,16 @@ def from_program(raw: bytes) -> Card:
     title = " ".join(sent["title"].split())[:MAX_TITLE].encode()[:MAX_TITLE_BYTES].decode(errors="ignore").strip()
     body = "".join(sign for sign in sent["body"] if sign in "\n\t" or not unicodedata.category(sign).startswith(HIDDEN))
     card = Card(sent["key"], INBOX, title or stand_in, body)
-    note = ""
+    notes = []
     while found := refusal(card.title, card.body):
-        place, what, line = found
+        place, what = found
         if place == "title":
-            note += f"The title as it was sent:\n\n{card.title}\n\n"
+            notes.append(f"The title as it was sent, which has {what}:\n\n{block(card.title)}")
             card = replace(card, title=stand_in)
         else:
-            note += f"The text as it was sent:\n\n{card.body}"
-            card = replace(card, body=f"The text of this card is not plain: it has {what} in line {line}.\nThe first comment has it as it was sent.")
-    return replace(card, note=note.strip())
+            notes.append(f"The text as it was sent, which has {what}:\n\n{block(card.body)}")
+            card = replace(card, body=f"The text of this card is not plain: it has {what}.\nThe first comment has it as it was sent.")
+    return replace(card, note="\n\n".join(notes))
 
 
 class Store:
@@ -151,13 +167,18 @@ class Store:
         new.write_text(json.dumps({"cards": self.cards, "sent": self.sent}, ensure_ascii=False) + "\n")
         new.replace(self.file)
 
-    def count(self, way: str) -> None:
+    def recent(self, way: str) -> list[float]:
         now = time.time()
-        times = [at for at in self.sent.get(way, []) if now - DAY < at <= now]
+        return [at for at in self.sent.get(way, []) if now - DAY < at <= now]
+
+    def check(self, way: str) -> None:
+        now, times = time.time(), self.recent(way)
         for most, seconds, name in zip(LIMITS[way], (HOUR, DAY), ("hourly_cap", "daily_cap"), strict=True):
             if sum(at > now - seconds for at in times) >= most:
                 raise Refused(f"the limit of {most} in {'an hour' if seconds == HOUR else 'a day'} is reached; nothing was sent", name, 1)
-        self.sent[way] = [*times, now]
+
+    def count(self, way: str) -> None:
+        self.sent[way] = [*self.recent(way), time.time()]
         self.save()
 
     def tell(self) -> None:
@@ -176,8 +197,12 @@ class Tracker:
     def writer(self, where: str) -> Filer:
         """The owner's comments reach a builder, so a token with the owner's rights files nothing."""
         client = self.clients[where]
-        if client.get("")["permissions"]["admin"]:
+        known = client.get("")
+        if known["permissions"]["admin"]:
             raise Refused("the token may administer the repository, as the owner's may; cards need one of the automation's account", "setup", 1)
+        # Forgejo then answers 404 to every issue, as if each was deleted.
+        if not known["has_issues"]:
+            raise Refused(f"the repository of {where} has its issues switched off", "setup", 1)
         return client
 
     def find(self, entry: dict, taken: set[int]) -> int:
@@ -196,10 +221,6 @@ def say(client: Filer, number: int, text: str) -> bool:
     return True
 
 
-def shown(text: str) -> str:
-    return inert(clean(text, 2 * MAX_BODY))
-
-
 def digest(where: str, title: str, body: str) -> str:
     return hashlib.sha256(json.dumps([where, title, body]).encode()).hexdigest()
 
@@ -211,10 +232,13 @@ def gone(error: BaseException) -> bool:
 def settle(tracker: Tracker, store: Store) -> None:
     """Write the first comments that are still owed; one that fails stays owed and holds nothing up."""
     for entry in [entry for entry in store.cards.values() if entry["note"] and entry["number"]]:
+        client = None
         try:
-            say(tracker.writer(entry["where"]), entry["number"], entry["note"])
+            client = tracker.writer(entry["where"])
+            say(client, entry["number"], entry["note"])
         except (Refused, *BROKEN) as error:
-            if not gone(error):
+            # Only once the repository has answered is a 404 about the issue.
+            if not client or not gone(error):
                 print(f"cards: {entry['where']} {entry['number']} still waits for its first comment: {type(error).__name__}", file=sys.stderr)
                 continue
         entry["note"] = ""
@@ -228,17 +252,22 @@ def file_card(tracker: Tracker, store: Store, way: str, card: Card) -> dict:
     name = f"{way} {card.key}"
     entry, wanted, new = store.cards.get(name), digest(card.where, card.title, card.body), False
     if not entry or not entry["number"]:
-        store.count(way)
+        store.check(way)
+        # Each try of the brain counts, because it makes requests. A finding counts once Forgejo took it, so that failures leave room for the next one.
+        if way == "new":
+            store.count(way)
         client = tracker.writer(card.where)
         number = tracker.find(entry, {known["number"] for known in store.cards.values() if known["where"] == entry["where"]}) if entry else 0
         if new := not number:
-            entry = {"where": card.where, "number": 0, "at": time.time(), "digest": wanted, "note": shown(card.note)}
+            entry = {"where": card.where, "number": 0, "at": time.time(), "digest": wanted, "note": card.note}
             # Written before the issue exists, so that an interrupted filing is looked for and not repeated.
             store.cards[name] = entry
             store.save()
             number = client.new(card.title, card.body)["number"]
         entry["number"] = number
         store.save()
+        if way == "file":
+            store.count(way)
         store.tell()
     where, number = entry["where"], entry["number"]
     said = "filed" if new else "filed earlier" if entry["digest"] == wanted else "filed earlier with another text, which stays"
@@ -251,10 +280,11 @@ def comment_card(tracker: Tracker, store: Store, where: str, number: str, raw: b
     if len(raw) > 2 * MAX_BYTES:
         raise Refused(f"the comment is larger than {2 * MAX_BYTES} bytes")
     text = raw.decode(errors="replace")
-    if len(text) > MAX_BODY:
-        raise Refused(f"the comment is longer than {MAX_BODY} characters")
-    if not (text := shown(text)):
+    if len(text) > MAX_TEXT:
+        raise Refused(f"the comment is longer than {MAX_TEXT} characters")
+    if not (text := comment_of(text)):
         raise Refused("the comment is empty")
+    store.check("comment")
     store.count("comment")
     client = tracker.writer(where)
     try:

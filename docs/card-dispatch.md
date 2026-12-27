@@ -29,6 +29,7 @@ Nothing starts it yet: the [board](agent-dispatch.md#builds-from-the-board) stil
 | A comment of the owner changed after the label, by anyone | No, label again |
 | An HTML comment or declaration in the body or in a comment of the owner, which the page does not show | No; take it out, label again |
 | A card of the automation's account that is [not plain text](#text-that-the-page-hides) | No; change it, label again |
+| A card of the automation's account whose title or body has more than 8000 characters, the most that one is filed with | No; shorten it, label again |
 
 To label again, remove the label and add it again.
 Events are compared by Forgejo's own numbers, and each start uses one of them up before the build begins.
@@ -56,6 +57,7 @@ So its title and its body have to be plain text, and one of these refuses it, wi
 - front matter, which is a first line of dashes
 
 The list is `scripts/agent/plain_text.py`, and [`card new`](cards.md#what-the-brain-may-send) refuses by it as well, so such a card fails when it is filed.
+It is not applied to a text of more than 8000 characters, which is refused before, because one long card could hold up all others.
 Each entry has its tests in `HIDDEN` of `tests/agent/test_card_dispatch.py`: what it refuses, and what is close to it and passes.
 
 The list was checked against the source of Forgejo 17.0.5 on 2026-12-27: `html.go`, `file_preview.go`, `markdown/markdown.go`, `markdown/meta.go` and `markdown/renderconfig.go` in `modules/markup`.
@@ -193,5 +195,5 @@ After either of these two the next run without the file starts over as a first r
 
 ## Tests
 
-`make agent-test` runs `tests/agent/test_card_dispatch.py`, which has one test for each row of the table above, `test_row_01` to `test_row_18`, against a fake Forgejo.
+`make agent-test` runs `tests/agent/test_card_dispatch.py`, which has one test for each row of the table above, `test_row_01` to `test_row_19`, against a fake Forgejo.
 Others fail if a client learns to send the title or the body of an issue that exists, if another repository is accepted, or if a comment by anyone but the owner is in a request.

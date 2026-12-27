@@ -662,6 +662,16 @@ class WhenALabelCounts(Case):
                 "change it, then remove the label and add it again."])
         self.assertEqual(self.started(), [])
 
+    def test_row_19_a_card_of_the_automation_that_is_longer_than_one_is_filed(self):
+        self.live_before()
+        fits, long, own = self.world.file(body="x\r\n" * (pt.MAX_TEXT // 2), by=AGENT), self.world.file(body="```" + " " * 200000 + "!", by=AGENT), self.world.file(body="x" * 9000)
+        label = self.world.label(fits)
+        self.assertEqual(label, self.rule(fits))
+        self.world.label(long)
+        with mock.patch.object(pt, "line_of", side_effect=lambda pattern, text: self.assertLessEqual(len(text), pt.MAX_TEXT) or 0):
+            self.assertIn(f"the body has more than {pt.MAX_TEXT} characters, which can hide text from you, and a card of {AGENT} has to be plain text", self.rule(long))
+        self.assertEqual(self.world.label(own), self.rule(own))
+
 
 def run_main(*arguments, **settings):
     env = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "CARD_DISPATCH_FORGEJO_URL": URL, "CARD_DISPATCH_REPO": REPO,
