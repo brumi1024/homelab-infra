@@ -1,0 +1,8 @@
+[Unit]
+Description=Show the brain the open cards at once when one was filed or got a comment
+
+[Path]
+PathChanged=%h/.local/state/cards/changed
+
+[Install]
+WantedBy=default.target

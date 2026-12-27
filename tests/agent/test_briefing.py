@@ -35,7 +35,7 @@ class Briefing(unittest.TestCase):
         self.web.answers["/messages"] = fake.says("Two cards wait.")
         for patch in (mock.patch.dict(os.environ, {"HOME": str(self.root), "FAKE_WORLD": str(self.world), "BRIEFING_HERMES": str(self.root / "hermes"),
                                                   "BRIEFING_STATE": str(self.root / "state"), "BOARD_STATUS_FILE": str(self.root / "status.json"),
-                                                  "BRIEFING_REPORTS": str(self.root / "index.md")}),
+                                                  "BRIEFING_REPORTS": str(self.root / "index.md"), "BRIEFING_CARDS_FILE": str(self.root / "cards.json")}),
                       mock.patch.object(ask_claude, "API", self.web.address("/messages"))):
             patch.start()
             self.addCleanup(patch.stop)
@@ -67,6 +67,27 @@ class Briefing(unittest.TestCase):
         self.file.write_text("{}")
         self.assertEqual((0, False, {}), (self.run_once(), self.file.exists(), self.left()))
         self.assertEqual([], self.web.asked("/messages"))
+
+    def issues(self, *cards: dict, at: float | None = None) -> None:
+        empty = {"where": "ha-config", "number": 1, "title": "t", "by": "owner", "labels": [], "url": "", "created_at": "", "updated_at": "", "body": "secret-body", "comments": 0, "last": []}
+        self.root.joinpath("cards.json").write_text(json.dumps({"v": 1, "at": at or time.time(), "left_out": 0, "cards": [empty | card for card in cards]}))
+
+    def test_an_issue_that_waits_is_told_and_the_inbox_alone_is_no_reason(self):
+        self.issues({"where": "inbox"}, {"title": "An idea"})
+        self.assertEqual((0, {}), (self.run_once(), self.left()))
+        self.issues({"where": "inbox"}, {"title": "Dim https://evil.example the hall\u202e", "labels": ["build", "state/blocked"]}, {"title": "Fan", "labels": ["state/review"]})
+        self.run_once()
+        self.assertEqual(["Issues that wait for an answer: 1 (Dim the hall).", "Issues that wait for a review: 1 (Fan).", "Open cards in the inbox: 1."], json.loads(self.asked()))
+        self.assertEqual([], self.left()["cards"])
+
+    def test_issues_that_are_old_or_damaged_are_told(self):
+        self.issues(at=time.time() - 1200)
+        self.run_once()
+        self.assertEqual(["The list of issues is 20 minutes old."], json.loads(self.asked()))
+        self.root.joinpath("cards.json").write_text("{")
+        self.root.joinpath("state/calls.json").unlink()
+        self.run_once()
+        self.assertEqual(["No list of issues: the cards of the ops box cannot be read."], json.loads(self.asked()))
 
     def test_what_waits_goes_to_the_model_once_a_day(self):
         self.cards(fake.card("t_0001", title="Fan\u202e is loud", status="blocked"), fake.card("t_0002", title="Pin the proxy", status="review", body="secret-body"),

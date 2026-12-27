@@ -102,10 +102,11 @@ As `agent`, put these into `~/.config/estate-status.env` with mode 0600:
 | `STATUS_SEND` | The command that takes the status, `ssh -F /etc/agent-box/brain.ssh_config -- brain status` |
 | `STATUS_FORGEJO_TOKEN` | A token that can read repositories and issues; without it, only GitHub is asked |
 | `STATUS_FORGEJO_USER` | The account whose pull requests count |
-| `STATUS_FORGEJO_REPOS` | Repositories, as `owner/name`, whose issues opened by a workflow become a card |
+| `STATUS_FORGEJO_REPOS` | Repositories, as `owner/name`, whose issues opened by a workflow become a card; the two places of the [tracker](cards.md#what-the-programs-of-the-ops-box-send) are left out once cards go there |
 
 With `CARD_COMMAND` in the environment, four sources put a card for a person into Triage, once for each fault or week: a failing maintenance check, open Renovate pull requests, a login that is about to expire, and an issue that a workflow opened.
 None of them has a `Repo:` line, so none can be built as it is.
+With [another `CARD_COMMAND`](cards.md#what-the-programs-of-the-ops-box-send) they go to the inbox of the tracker instead.
 
 ## What a merge would change
 
@@ -179,6 +180,8 @@ The page shows it with a choice of the repository, and only "Use this text" puts
 The build still needs its own tap on Start Build.
 `agent_box_board` turns it on, one card a pass and ten a day.
 
+With `agent_box_cards` the idea [goes to the tracker](cards.md#where-a-captured-idea-goes) with that text, and its card on the board is archived.
+
 ## What the notes say about a card
 
 With `agent_box_enrichment`, `board-triage` on the brain looks at Triage every ten minutes and writes on a card without a `Repo:` line what the notes already say about it: whether it happened before, and what fixed it then.
@@ -199,6 +202,7 @@ What it has done is in `~/.local/state/board-triage`.
 With `agent_box_briefing` on both boxes, the phone gets one push in the morning when something waits, and none when nothing does.
 
 1. At 08:00 `briefing` on the brain looks at the status of the ops box, the cards that are blocked, in review or handed back, and the skills that wait for approval.
+   Once the ops box sends the [open cards of the tracker](cards.md#what-the-brain-sees), it looks at those as well.
    Code decides whether that is worth a push: a status older than five minutes, a login that ends within seven days, changes that are merged and not applied, red checks, or a card or skill that waits.
 2. It asks Sonnet once a day to word it, from counts, states and card titles only; when that fails, the plain list goes out.
    The last nightly report is named with its day and result, and is never a reason by itself.

@@ -8,6 +8,7 @@ STATUS_SEND; the texts in it come from builds and logs, so they are cleaned here
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -17,6 +18,7 @@ import sys
 import time
 from pathlib import Path
 
+import cards
 from build_change import Config, Stop
 from progress import Cleaner
 from reconcile import QUIET_SECONDS, Deploys, Forgejo, GitHub, NoAnswer, Reconciler, delivered, settled
@@ -125,6 +127,11 @@ class Estate:
             forgejo = Forgejo(config.forgejo_url, settings["STATUS_FORGEJO_TOKEN"], settings.get("STATUS_FORGEJO_USER", ""), self.clean)
         self.card_command = shlex.split(settings.get("CARD_COMMAND", ""))
         self.forgejo, self.issue_repos = forgejo, settings.get("STATUS_FORGEJO_REPOS", "").split()
+        if any(Path(word).name == "cards.py" for word in self.card_command):
+            # An issue there is a card already. Without the settings no card is filed at all.
+            with contextlib.suppress(cards.Refused):
+                known = cards.places(home)
+                self.issue_repos = [name for name in self.issue_repos if name.lower() not in known]
         self.reconciler = lambda: Reconciler(projects, GitHub(self.clean), forgejo, Deploys(projects, home / ".local/state/merge-deploy/status.json", self.clean))
 
     def pulls(self, now: float) -> list[dict]:

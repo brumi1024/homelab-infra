@@ -20,6 +20,7 @@ from pathlib import Path
 
 # Beside this file in the repository.
 sys.path.append("/usr/local/lib/brain")
+import cards_read  # noqa: E402
 from ask_claude import CARD, Allowance, Failed, api_key, ask, clean, harmless, write  # noqa: E402
 
 MODEL = "claude-sonnet-5-6"
@@ -81,6 +82,25 @@ def board_facts(hermes: tuple[str, ...], red: list[str]) -> tuple[list[str], lis
     return facts, list(dict.fromkeys(named))[:MAX_CARDS]
 
 
+def issue_facts(file: Path, now: float) -> tuple[list[str], str]:
+    """What waits on the cards that are issues, and how many lie in the inbox, which alone is no reason for a briefing."""
+    if not file.exists():
+        return [], ""
+    try:
+        known = cards_read.read(file, now)
+    except cards_read.Unreadable as error:
+        return [f"No list of issues: {error}."], ""
+    if known["age_s"] > cards_read.STALE_SECONDS:
+        return [f"The list of issues is {round(known['age_s'] / 60)} minutes old."], ""
+    facts = []
+    for words, label in (("Issues that wait for an answer", "state/blocked"), ("Issues that wait for a review", "state/review")):
+        if waiting := [card for card in known["cards"] if label in card["labels"]]:
+            titles = [" ".join(harmless(card["title"], 100).split()) or f"{card['where']} {card['number']}" for card in waiting[:LISTED]]
+            facts.append(f"{words}: {len(waiting)} ({'; '.join(titles)}).")
+    count = sum(card["where"] == "inbox" for card in known["cards"])
+    return facts, f"Open cards in the inbox: {count}." if count else ""
+
+
 def last_report(file: Path) -> str:
     """Its day and its word only: the report itself is told elsewhere."""
     try:
@@ -105,12 +125,15 @@ def make(file: Path, environment: Callable[[str, str], str], now: float) -> None
     home = Path.home()
     facts, red = status_facts(Path(environment("BOARD_STATUS_FILE", "/srv/agent-hub/status/status.json")), now)
     more, cards = board_facts(tuple(shlex.split(environment("BRIEFING_HERMES", str(home / ".local/bin/hermes")))), red)
-    facts += more
+    waiting, inbox = issue_facts(Path(environment("BRIEFING_CARDS_FILE", cards_read.FILE)), now)
+    facts += more + waiting
     if skills := len(list((home / ".hermes/pending/skills").glob("*.json"))):
         facts.append(f"Proposed skills to approve in hermes chat: {skills}.")
     if not facts:
         file.unlink(missing_ok=True)
         return
+    if inbox:
+        facts.append(inbox)
     if report := last_report(Path(environment("BRIEFING_REPORTS", "/srv/agent-hub/mirrors/agentic-notes/Reports/index.md"))):
         facts.append(report)
     text = worded(facts, Allowance(file.with_name("calls.json"), 1), home / ".hermes/.env")

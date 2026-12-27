@@ -1,0 +1,9 @@
+[Unit]
+Description=Show the brain the open cards
+# Many changes in a row each ask for a run.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/agent-dispatch/cards.py publish
+TimeoutStartSec=5min
