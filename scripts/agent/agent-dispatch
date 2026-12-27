@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Runs one headless Claude Code worker as `agent`, or a build on the isolated builder, for the router and prints a JSON result.
-# Usage: agent-dispatch <repo> <mode> [--resume <job>] [--card <card>] [--detach], prompt on standard input.
+# Usage: agent-dispatch <repo> <mode> [--resume <job>] [--card <card>] [--issue <number>] [--detach], prompt on standard input.
 #        `house analyze` answers a question about the house from Home Assistant's statistics; house is no repository.
 #        `web research` answers a question from web search and public pages; web is no repository either.
 #        `board outline` turns a captured idea into the text of a card; its worker has no tools, and nothing is changed.
+#        --issue names the issue of ha-config that a change is for, and its pull request then names it too; the router cannot use it.
 #        For diagnose the prompt is an alert: {"source": "uptime-kuma"|"home-assistant", "service": ..., "detail": ...}.
 #        agent-dispatch --job <job> prints a stored or running job's result; --stop <job> ends a running change job.
 #        --status <job> tells how far a change job is, and --log <job> shows the end of its log; neither starts or costs anything.
@@ -14,6 +15,7 @@ umask 077
 
 readonly repos=(homelab-infra komodo-app-stacks komodo-resource-syncs deploy-komodo-op ha-config agentic-notes)
 readonly card_pattern='^t_[0-9a-f]{4,32}$'
+readonly issue_pattern='^[1-9][0-9]{0,8}$'
 readonly job_pattern='^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$'
 readonly max_prompt_bytes=32768
 readonly max_jobs=3
@@ -37,6 +39,7 @@ stop_job=
 look=
 look_job=
 card=
+issue=
 job_id=
 job_dir=
 
@@ -206,6 +209,11 @@ case "$1" in
                     card=$2
                     shift 2
                     ;;
+                --issue)
+                    (( $# >= 2 )) || usage
+                    issue=$2
+                    shift 2
+                    ;;
                 --detach)
                     detach=1
                     shift
@@ -288,6 +296,8 @@ for candidate in "${repos[@]}"; do
 done
 (( allowed == 1 )) || finish blocked "repository not on the allowlist: $repo" usage 2
 [[ -z "$card" || "$mode" == change && "$card" =~ $card_pattern ]] || finish blocked 'a card has an id such as t_1a2b3c4d and goes with a change' usage 2
+[[ -z "$issue" || -z "$routed" && "$repo $mode" == 'ha-config change' && "$issue" =~ $issue_pattern ]] \
+    || finish blocked 'an issue has a number, goes with a change of ha-config, and does not come from the router' usage 2
 
 case "$mode" in
     read)
@@ -567,9 +577,10 @@ if [[ -z "$run_job" ]]; then
     mkdir "$job_dir"
     printf '%s' "$prompt" > "$job_dir/prompt"
     jq -n --arg repo "$repo" --arg mode "$mode" --arg resume "$resume_job" --arg created "$(date -u +%FT%TZ)" \
-        --argjson detached "$detach" --arg card "$card" \
+        --argjson detached "$detach" --arg card "$card" --arg issue "$issue" \
         '{repo: $repo, mode: $mode, created: $created, resume_of: (if $resume == "" then null else $resume end),
-          card: (if $card == "" then null else $card end), detached: ($detached == 1)}' > "$job_dir/request.json"
+          card: (if $card == "" then null else $card end),
+          issue: (if $issue == "" then null else ($issue | tonumber) end), detached: ($detached == 1)}' > "$job_dir/request.json"
 
     if (( detach == 1 )); then
         # The detached run takes its own slot; release ours so it can.

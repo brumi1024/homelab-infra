@@ -276,6 +276,11 @@ def inert(markdown: str) -> str:
     return re.sub(r"<(?=[A-Za-z/!?])", "<\u200b", markdown).replace("![", "!\u200b[")
 
 
+def unlinked(text: str) -> str:
+    """Text that names no issue or pull request in a way that Forgejo links, or closes with a merge."""
+    return re.sub(r"[#!](?=[0-9])|/(?:issues|pulls)/(?=[0-9])", "\\g<0>\u200b", text)
+
+
 def code(text: str) -> str:
     """Text in code marks, which it cannot end."""
     return "`" + text.replace("`", "'") + "`"
@@ -467,7 +472,7 @@ def write_review(review: Review | None, note: str) -> str:
     return "## Automated review\n\nBy a model that saw the request and the diff, and not the builder's account of them.\n\n" + "\n".join(lines)
 
 
-def write_body(answer: Answer, change: Change, pictures: list[str], job: str, review: str = "") -> str:
+def write_body(answer: Answer, change: Change, pictures: list[str], job: str, review: str = "", issue: int | None = None) -> str:
     sections = {
         "Read these first": [f"- {code(path)} steers an agent, runs by itself or hides part of a diff" for path in change.read_first],
         "Pictures": pictures,
@@ -483,6 +488,8 @@ def write_body(answer: Answer, change: Change, pictures: list[str], job: str, re
     for title, lines in sections.items():
         if lines:
             text += f"\n\n## {title}\n\n" + "\n".join(lines)
+    if issue:
+        text = f"Card: #{issue}\n\n{unlinked(text)}"
     text = text.encode()[:MAX_BODY].decode(errors="ignore")
     return (f"{text}\n\n---\n\nMade unattended by build job `{job}`. "
             "Nobody has read it yet: until you have, let CI run it and nothing else.\n")
@@ -521,6 +528,7 @@ class Work:
     start: str
     branch: str
     url: str | None
+    issue: int | None = None
 
     @property
     def patterns(self) -> dict[str, str]:
@@ -628,6 +636,9 @@ class Work:
         self.stopped()
         self.progress.write(phase="publish")
         job, scratch, remote, answer = self.job_dir.name, self.scratch, self.remote, attempt.answer
+        if self.issue:
+            answer = replace(answer, title=unlinked(attempt.title), description=unlinked(answer.description))
+            attempt = replace(attempt, answer=answer)
         said = write_review(review, note)
         # The reviewer read the request, which may name what a public repository must not.
         if name := found_in(said, self.patterns):
@@ -646,7 +657,7 @@ class Work:
             lines = [f"{inert(caption)}\n\n![]({base}/{number}.png)\n" for number, (caption, _) in enumerate(each, 1)]
         commit = scratch.text("commit-tree", attempt.change.tree, "-p", self.start, "-F", "-", stdin=attempt.message.encode(),
                               env=self.identity)
-        url = remote.deliver(scratch, commit, self.branch, attempt.title, write_body(answer, attempt.change, lines, job, said), self.url)
+        url = remote.deliver(scratch, commit, self.branch, attempt.title, write_body(answer, attempt.change, lines, job, said, self.issue), self.url)
         (self.job_dir / "delivery.json").write_text(json.dumps({"branch": self.branch, "url": url, "commit": commit}) + "\n")
         if self.url and said:
             try:
@@ -734,7 +745,7 @@ def build(job_dir: Path, repo_dir: Path, config: Config, phone: Phone) -> dict:
             (scratch.directory / "objects/info/alternates").write_text(f"{objects}\n")
             for head, commit in heads.items():
                 scratch("update-ref", f"refs/heads/{head}", commit)
-            work = Work(job_dir, name, prompt, scratch, remote, builder, config, progress, identity, start, branch, url)
+            work = Work(job_dir, name, prompt, scratch, remote, builder, config, progress, identity, start, branch, url, request.get("issue"))
             answer = work.run(job, branch if url else "main", prompt, job_dir)
         except subprocess.SubprocessError as error:
             raise Stop("setup", f"the repository could not be prepared: {reason_of(error)}") from error

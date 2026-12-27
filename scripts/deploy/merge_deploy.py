@@ -15,11 +15,13 @@ import sys
 import tempfile
 import time
 import unicodedata
-import urllib.error
-import urllib.parse
 import urllib.request
 from datetime import datetime
 from pathlib import Path
+
+# In the repository, and where the role agent_box installs it.
+sys.path += [str(Path(__file__).resolve().parents[1] / "agent"), "/usr/local/lib/agent-dispatch"]
+from forgejo_client import OPENER, Forgejo, Incomplete, login, read_timeline  # noqa: E402
 
 BRANCH = "main"
 LABEL = "auto-deploy"
@@ -37,7 +39,6 @@ TERM_GRACE = 30
 ALERT_AFTER_FAILURES = 6
 ALERT_AGAIN = 6 * 3600
 MESSAGE_BYTES = 4000
-PAGE = 50
 EXIT_BUSY = 75
 NO_COMMIT = "0" * 40
 
@@ -77,43 +78,6 @@ class Held(Exception):
 
 class Stop(Exception):
     """Something went wrong that a person has to look at before the next deploy."""
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect would carry the token to another address."""
-
-    def redirect_request(self, *_args):
-        return None
-
-
-OPENER = urllib.request.build_opener(NoRedirect)
-
-
-class Forgejo:
-    def __init__(self, url: str, repo: str, token: str):
-        self.base, self.token = f"{url.rstrip('/')}/api/v1/repos/{repo}/", token
-
-    def get(self, path: str, **query):
-        """Return the decoded answer; every path asked for has to exist."""
-        headers = {"Authorization": f"token {self.token}", "Accept": "application/json"}
-        request = urllib.request.Request(f"{self.base}{path}?{urllib.parse.urlencode(query)}", headers=headers)
-        try:
-            with OPENER.open(request, timeout=30) as response:
-                return json.loads(response.read())
-        except urllib.error.HTTPError as error:
-            error.close()
-            raise RuntimeError(f"Forgejo answered {error.code} to {path}") from error
-
-    def pages(self, path: str, key: str | None = None, **query) -> list[dict]:
-        """Read until an empty page, because the server may cap the page size below the one asked for."""
-        found: list[dict] = []
-        for page in range(1, 1001):
-            answer = self.get(path, **query, limit=PAGE, page=page)
-            items = answer[key] if key else answer
-            if not items:
-                return found
-            found += items
-        raise RuntimeError(f"Forgejo has no end of {path}")
 
 
 class Checkout:
@@ -591,17 +555,10 @@ class MergeDeploy:
 
     def timeline(self, number: int) -> list[dict]:
         """Return every entry in order, or refuse when one is missing or cannot be read."""
-        path = f"issues/{number}/timeline"
-        # Entries that the token may not see can leave a page empty in the middle, and without a page number none is missing.
-        paged, whole = self.forgejo.pages(path), self.forgejo.get(path) or []
         try:
-            events = {event["id"]: event for event in whole if event["id"] + 0 and event["type"] + ""}
-            complete = len(events) == len(whole) and events.keys() >= {event["id"] for event in paged}
-        except (TypeError, KeyError):
-            complete = False
-        if not complete:
-            raise Held(f"the timeline of pull request {number} was not read completely", loud=True)
-        return [events[key] for key in sorted(events)]
+            return read_timeline(self.forgejo, number)
+        except Incomplete:
+            raise Held(f"the timeline of pull request {number} was not read completely", loud=True) from None
 
     def require_check(self, sha: str) -> None:
         """Want the newest run of the workflow for this push to main green; a commit status could come from any workflow."""
@@ -708,10 +665,6 @@ def write(path: Path, content: dict) -> None:
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(content, indent=2))
     temporary.replace(path)
-
-
-def login(user: dict | None) -> str:
-    return (user or {}).get("login") or "nobody"
 
 
 def sentence(text: object) -> str:

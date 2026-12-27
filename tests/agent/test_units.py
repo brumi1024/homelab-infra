@@ -17,6 +17,7 @@ import venv
 from pathlib import Path
 
 import jinja2
+import jinja2.nativetypes
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -192,6 +193,17 @@ class FilesTest(unittest.TestCase):
                             self.assertTrue(os.access(ROOT / checkout, os.X_OK))
                         elif not program.startswith("/usr/bin/"):
                             self.assertIn(program, programs)
+
+    def test_the_dispatcher_for_issues_comes_with_its_switch_and_nothing_calls_it(self):
+        expression = jinja2.nativetypes.NativeEnvironment(undefined=jinja2.StrictUndefined).from_string(VARS["agent_box_root_files"])
+        for side in FILES:
+            for on in (False, True):
+                files = expression.render(VARS, agent_box_mode=side, agent_box_card_dispatch=on)
+                self.assertEqual([*VARS["agent_box_files"][side], *(VARS["agent_box_card_dispatch_files"] if on and side == "ops" else [])], files)
+        self.assertIs(False, yaml.safe_load((ROOT / "ansible/roles/agent_box/defaults/main.yml").read_text())["agent_box_card_dispatch"])
+        naming = {str(path.relative_to(ROOT)) for folder in ("ansible/roles", "ansible/playbooks", "scripts") for path in (ROOT / folder).rglob("*")
+                  if path.is_file() and "__pycache__" not in path.parts and b"card_dispatch" in path.read_bytes()}
+        self.assertEqual({"ansible/roles/agent_box/defaults/main.yml", "ansible/roles/agent_box/vars/main.yml", "scripts/agent/card_dispatch.py"}, naming)
 
     def test_every_unit_that_can_make_a_card_knows_where_to(self):
         makers = {

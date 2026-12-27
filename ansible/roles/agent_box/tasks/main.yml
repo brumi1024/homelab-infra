@@ -109,7 +109,7 @@
     owner: root
     group: root
     mode: "0755"
-  loop: "{{ agent_box_files[agent_box_mode] | map(attribute='dest') | map('dirname') | unique | sort }}"
+  loop: "{{ agent_box_root_files | map(attribute='dest') | map('dirname') | unique | sort }}"
 
 - name: Install the root-owned files
   ansible.builtin.copy:
@@ -118,7 +118,7 @@
     owner: root
     group: root
     mode: "{{ item.mode | default('0755') }}"
-  loop: "{{ agent_box_files[agent_box_mode] }}"
+  loop: "{{ agent_box_root_files }}"
   loop_control:
     label: "{{ item.dest }}"
   register: agent_box_installed

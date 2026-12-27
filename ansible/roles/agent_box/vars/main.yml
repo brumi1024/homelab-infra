@@ -38,6 +38,7 @@ agent_box_files:
   ops:
     - {src: agent/agent-dispatch, dest: /usr/local/bin/agent-dispatch}
     - {src: agent/ops-gate, dest: /usr/local/bin/ops-gate}
+    - {src: agent/forgejo_client.py, dest: /usr/local/lib/agent-dispatch/forgejo_client.py, mode: "0644"}
     - {src: deploy/merge_deploy.py, dest: /usr/local/bin/merge-deploy}
     - {src: agent/analyze.settings.json, dest: /usr/local/lib/agent-dispatch/analyze.settings.json, mode: "0644"}
     - {src: agent/build_change.py, dest: /usr/local/lib/agent-dispatch/build_change.py}
@@ -67,6 +68,12 @@ agent_box_files:
     - {src: agent/mcp/house.json, dest: /usr/local/lib/agent-dispatch/mcp/house.json, mode: "0644"}
     - {src: agent/mcp/read.json, dest: /usr/local/lib/agent-dispatch/mcp/read.json, mode: "0644"}
     - {src: agent/mcp/web.json, dest: /usr/local/lib/agent-dispatch/mcp/web.json, mode: "0644"}
+
+agent_box_card_dispatch_files:
+  - {src: agent/card_dispatch.py, dest: /usr/local/lib/agent-dispatch/card_dispatch.py}
+
+agent_box_root_files: >-
+  {{ agent_box_files[agent_box_mode] + (agent_box_card_dispatch_files if agent_box_mode == 'ops' and agent_box_card_dispatch else []) }}
 
 # Rendered from scripts/agent/box/ into the home of the user of this box, as that user. The mode is 0644 unless named, and keep leaves a file that is there.
 agent_box_home_files:
