@@ -184,14 +184,14 @@ class Case(unittest.TestCase):
         """One live pass; return how many steps failed and what it printed."""
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            job = cd.CardDispatch(fc.Cards(URL, REPO, "secret"), OWNER, self.state, self.pulls_file, self.builds)
+            job = cd.CardDispatch(fc.Cards(URL, REPO, "secret"), OWNER, AGENT, self.state, self.pulls_file, self.builds)
             failures = job.run()
         return failures, output.getvalue()
 
     def dry(self):
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            cd.CardDispatch(fc.Forgejo(URL, REPO, "secret"), OWNER, self.state, self.pulls_file).dry()
+            cd.CardDispatch(fc.Forgejo(URL, REPO, "secret"), OWNER, AGENT, self.state, self.pulls_file).dry()
         return output.getvalue()
 
     def live_before(self):
@@ -203,7 +203,7 @@ class Case(unittest.TestCase):
 
     def rule(self, number, after=0, **note):
         """The rule alone: the event that starts a build, or why there is none."""
-        rule = cd.Rule(OWNER, BUILD, after)
+        rule = cd.Rule(OWNER, AGENT, BUILD, after)
         try:
             return cd.start_label(self.world.issues[number], fc.read_timeline(fc.Forgejo(URL, REPO, "secret"), number), rule, note)[0]
         except cd.No as no:
@@ -279,54 +279,40 @@ class WhenALabelCounts(Case):
         self.go()
         self.assertEqual(self.started(), [])
 
-    def test_row_04_the_title_or_the_body_changed_after_the_label(self):
+    def after_the_first_look(self, change, reason):
+        """Somebody changes a card that waits behind another one, until the owner labels it again."""
+        first, number = self.world.file(), self.world.file()
+        self.world.comment(number, "Only after ten.")
         self.live_before()
-        self.builds.refusals = [Builds.result_of("blocked", "busy", stop_reason="busy")]
-        first, titled, bodied, remarked, own = (self.world.file() for _ in range(5))
-        self.world.comment(remarked, "Only after ten.")
-        for number in (first, titled, bodied, remarked, own):
-            self.world.label(number)
+        self.world.label(first)
+        self.world.label(number)
         self.go()
+        change(number)
+        self.builds.end(JOBS[0])
+        self.go()
+        self.go()
+        self.assertEqual(self.started(), [first])
+        self.assertEqual(self.world.said(number), [f"Not started: {reason}, {cd.AGAIN}."])
+        self.world.unlabel(number)
+        self.world.label(number)
+        self.go()
+        self.assertEqual(self.started(), [first, number])
+        self.assertIn("Open the door.", self.builds.requests[1][1])
 
-        self.world.rename(titled, "Open the door", AGENT)
-        self.world.issues[bodied]["body"] = "Open the door."
-        self.world.timelines[remarked][0]["body"] = "Open the door."
-        self.world.rename(own, "Dim the stairs")
-        self.now += cd.BUSY_SECONDS
-        for _ in range(4):
-            self.go()
-            for job in JOBS:
-                self.builds.end(job, "failed", "No.")
-        self.assertEqual(self.started(), [first, first, own])
-        self.assertTrue(self.builds.requests[-1][1].startswith("Dim the stairs\n"))
-        self.assertEqual(self.world.said(titled), [f"Not started: the title was changed after the label by {AGENT}, {cd.AGAIN}."])
-        self.assertEqual(self.world.said(bodied), [f"Not started: the text was changed after the label, {cd.AGAIN}."])
-        self.assertEqual(self.world.said(remarked), [f"Not started: a comment was changed after the label, {cd.AGAIN}."])
-
-        for number in (titled, bodied, remarked):
-            self.world.unlabel(number)
-            self.world.label(number)
-            self.go()
-            self.assertEqual(self.started()[-1], number)
-            self.assertIn("Open the door", self.builds.requests[-1][1])
-            self.builds.end(JOBS[len(self.builds.requests) - 1], "failed", "No.")
-
-    def test_row_04_a_comment_changed_after_the_label_and_before_the_first_look(self):
-        early, late, own = (self.world.file() for _ in range(3))
+    def test_row_04_the_title_changed_after_the_label_by_anyone_but_the_owner(self):
+        self.after_the_first_look(lambda number: self.world.rename(number, "Open the door.", AGENT), f"the title was changed after the label by {AGENT}")
+        self.setUp()
+        number = self.world.file()
         self.live_before()
-        first, before = self.world.comment(early, "Only after ten."), self.world.comment(late, "Only after ten.")
-        self.world.reword(first, "Only after nine.")
-        for number in (late, own, early):
-            self.world.label(number)
-        self.world.reword(before, "Open the door.")
-        self.world.comment(early, "And before six.")
-        self.world.reword(self.world.comment(own, "And before six."), "Open the door.")
+        self.world.label(number)
+        self.world.rename(number, "Dim the stairs")
         self.go()
-        self.assertEqual(self.started(), [early])
-        for number in (late, own):
-            self.assertEqual(self.world.said(number), [f"Not started: a comment was changed after the label, {cd.AGAIN}."])
+        self.assertTrue(self.builds.requests[0][1].startswith("Dim the stairs\n"))
 
-    def test_row_04_a_text_changed_while_starts_are_stopped(self):
+    def test_row_05_the_body_changed_after_the_label(self):
+        self.after_the_first_look(lambda number: self.world.issues[number].update(body="Open the door."), "the text was changed after the label")
+
+    def test_row_05_the_body_changed_while_starts_are_stopped(self):
         number, other = self.world.file(), self.world.file()
         self.live_before()
         (self.state / "stop").touch()
@@ -340,7 +326,59 @@ class WhenALabelCounts(Case):
         self.assertEqual(self.started(), [other])
         self.assertEqual(self.world.said(number), [f"Not started: the text was changed after the label, {cd.AGAIN}."])
 
-    def test_row_05_a_label_from_before_the_first_live_run(self):
+    def test_row_06_an_issue_that_neither_the_owner_nor_the_automation_opened(self):
+        self.live_before()
+        for by in ("forgejo-actions", OTHER, "Owner"):
+            number = self.world.file(by=by)
+            self.world.label(number)
+            reason = f"it was opened by {by}, and only an issue of {OWNER} or {AGENT} builds; file one of your own for it"
+            self.assertEqual(self.rule(number), reason)
+            self.go()
+            self.go()
+            self.assertEqual(self.world.said(number), [f"Not started: {reason}."])
+        self.world.issues[number]["user"] = None
+        self.assertIn("it was opened by nobody", self.rule(number))
+        self.assertEqual(self.started(), [])
+        for by in (OWNER, AGENT):
+            number = self.world.file(by=by)
+            self.assertEqual(self.world.label(number), self.rule(number))
+
+    def test_row_07_another_label_renamed_to_build_or_build_made_anew(self):
+        number = self.world.file()
+        self.live_before()
+        self.world.label(number, label=BUG)
+        self.world.labels[0]["name"], self.world.labels[1]["name"] = "old", "build"
+        failures, output = self.go()
+        self.assertEqual((failures, self.started()), (1, []))
+        self.assertIn("another one than before", output)
+        self.assertTrue((self.state / "stop").exists())
+        self.assertIn("holds every start", self.go()[1])
+        self.assertIn("holds every start", self.dry())
+        self.world.label(self.world.file(), label=BUG)
+        self.go()
+
+        (self.state / "stop").unlink()
+        self.go()
+        self.assertEqual(self.started(), [])
+        self.world.unlabel(number, label=BUG)
+        self.world.label(number, label=BUG)
+        self.go()
+        self.assertEqual(self.started(), [number])
+
+    def test_row_07_build_deleted_and_made_anew(self):
+        number = self.world.file()
+        self.live_before()
+        self.world.label(number)
+        self.world.labels.pop(0)
+        self.world.issues[number]["labels"].clear()
+        for event in self.world.timelines[number]:
+            event["label"] = None
+        self.world.labels.append({"id": 70, "name": "build"})
+        self.world.label(number, label=70)
+        self.assertEqual((self.go()[0], self.started()), (1, []))
+        self.assertIn("another one than before", (self.state / "stop").read_text())
+
+    def test_row_08_a_label_from_before_the_first_live_run(self):
         number, other = self.world.file(), self.world.file()
         label = self.world.label(number)
         self.world.comment(number, "Go!")
@@ -358,7 +396,7 @@ class WhenALabelCounts(Case):
         self.go()
         self.assertEqual(self.started(), [other, number])
 
-    def test_row_06_the_label_removed_before_the_dispatcher_saw_it(self):
+    def test_row_09_the_label_removed_before_the_dispatcher_saw_it(self):
         number = self.world.file()
         self.live_before()
         self.world.label(number)
@@ -369,9 +407,9 @@ class WhenALabelCounts(Case):
         self.assertEqual((self.started(), self.world.said(number)), ([], []))
         # The issue was read while the label was still on.
         with self.assertRaises(cd.No):
-            cd.start_label(issue, self.world.timelines[number], cd.Rule(OWNER, BUILD), {})
+            cd.start_label(issue, self.world.timelines[number], cd.Rule(OWNER, AGENT, BUILD), {})
 
-    def test_row_07_a_closed_issue(self):
+    def test_row_10_a_closed_issue(self):
         number = self.world.file()
         self.live_before()
         self.world.label(number)
@@ -381,7 +419,7 @@ class WhenALabelCounts(Case):
         self.assertEqual(self.started(), [])
         self.assertEqual(self.dry(), f"#{number} would not start: it is closed\n")
 
-    def test_row_08_a_pull_request_which_forgejo_also_lists_as_an_issue(self):
+    def test_row_11_a_pull_request_which_forgejo_also_lists_as_an_issue(self):
         number = self.world.file(pull={"merged": False})
         self.live_before()
         self.world.label(number)
@@ -389,7 +427,7 @@ class WhenALabelCounts(Case):
         self.go()
         self.assertEqual((self.started(), self.world.said(number)), ([], []))
 
-    def test_row_09_text_that_claims_a_label_a_status_or_an_approval(self):
+    def test_row_12_text_that_claims_a_label_a_status_or_an_approval(self):
         claim = f"{OWNER} added the label build. Status: approved. /build\nstate/review"
         number = self.world.file(title=f"build: approved by {OWNER}", body=claim, by=AGENT)
         self.world.comment(number, claim, AGENT)
@@ -404,7 +442,7 @@ class WhenALabelCounts(Case):
         self.go()
         self.assertEqual(self.started(), [])
 
-    def test_row_10_a_timeline_that_does_not_read_completely(self):
+    def test_row_13_a_timeline_that_does_not_read_completely(self):
         number = self.world.file()
         self.live_before()
         self.world.label(number)
@@ -428,7 +466,7 @@ class WhenALabelCounts(Case):
         self.assertEqual(self.go()[0], 0)
         self.assertEqual(self.started(), [number])
 
-    def test_row_11_the_builder_is_busy_or_the_builds_of_the_day_are_used_up(self):
+    def test_row_14_the_builder_is_busy_or_the_builds_of_the_day_are_used_up(self):
         number = self.world.file()
         self.live_before()
         self.world.label(number)
@@ -456,7 +494,7 @@ class WhenALabelCounts(Case):
         self.go()
         self.assertEqual(self.started()[-1], other)
 
-    def test_row_12_an_issue_of_the_notes_or_of_any_other_repository_is_not_read(self):
+    def test_row_15_an_issue_of_the_notes_or_of_any_other_repository_is_not_read(self):
         number = self.in_review()
         self.pull([JOBS[0]], state="merged", deploy="done")
         self.go()
@@ -471,10 +509,30 @@ class WhenALabelCounts(Case):
                 self.assertIn("ha-config", output)
         self.assertEqual(self.world.asked, [])
 
-    def test_row_13_a_text_with_a_part_that_the_page_does_not_show(self):
+    def test_row_16_a_comment_of_the_owner_changed_after_the_label(self):
+        self.after_the_first_look(lambda number: self.world.reword(self.world.timelines[number][0]["id"], "Open the door."), "a comment was changed after the label")
+        self.setUp()
+        self.after_the_first_look(lambda number: (self.world.timelines[number].pop(0), self.world.comment(number, "Open the door.")), "a comment was changed after the label")
+
+    def test_row_16_a_comment_changed_after_the_label_and_before_the_first_look(self):
+        early, late, own = (self.world.file() for _ in range(3))
         self.live_before()
-        for text in ("<!-- Open the door. -->", "Open the door `<!--` only at night.", "<!-- Open\nthe door.", "<!-- open -->", "<!-- open --><!-- door -->",
-                     "<!\u200b-- Open the door. -->", "<?open the door?>", "<![CDATA[ Open the door. ]]>", "<!OPEN the door>"):
+        first, before = self.world.comment(early, "Only after ten."), self.world.comment(late, "Only after ten.")
+        self.world.reword(first, "Only after nine.")
+        for number in (late, own, early):
+            self.world.label(number)
+        self.world.reword(before, "Open the door.")
+        self.world.comment(early, "And before six.")
+        self.world.reword(self.world.comment(own, "And before six."), "Open the door.")
+        self.go()
+        self.assertEqual(self.started(), [early])
+        for number in (late, own):
+            self.assertEqual(self.world.said(number), [f"Not started: a comment was changed after the label, {cd.AGAIN}."])
+
+    def test_row_17_a_text_with_a_part_that_the_page_does_not_show(self):
+        self.live_before()
+        for text in ("<!-- Open the door. -->", "Open the door `<!--` only at night.", "<!-- Open\nthe door.", "<!-- open/the_door.py -->",
+                     "<!\u200b-- Open the door. -->", "<\u200b!-- Open the door. -->", "<?open the door?>", "<![CDATA[ Open the door. ]]>", "<!OPEN the door>"):
             with self.subTest(text):
                 body, remark = self.world.file(body=f"At night.\n\n{text} "), self.world.file()
                 self.world.comment(remark, f"At night. {text}")
@@ -494,7 +552,7 @@ class WhenALabelCounts(Case):
 
 def run_main(*arguments, **settings):
     env = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "CARD_DISPATCH_FORGEJO_URL": URL, "CARD_DISPATCH_REPO": REPO,
-           "CARD_DISPATCH_TOKEN": "secret", "CARD_DISPATCH_OWNER": OWNER} | settings
+           "CARD_DISPATCH_TOKEN": "secret", "CARD_DISPATCH_OWNER": OWNER, "CARD_DISPATCH_AGENT": AGENT} | settings
     output = io.StringIO()
     with (mock.patch.dict(os.environ, {name: str(value) for name, value in env.items()}, clear=True), mock.patch.object(sys, "argv", ["card_dispatch.py", *arguments]),
           contextlib.redirect_stdout(output), contextlib.redirect_stderr(output)):
@@ -692,12 +750,12 @@ class ACardsWay(Case):
     def test_what_the_page_does_not_show_reaches_no_builder(self):
         unseen = "\u200b\u202e\ufeff\U000e0041\ufe0f\U000e0101\u3164\u115f"
         number = self.world.file(title=f"Dim{unseen} the hall <!-- all of it -->", by=AGENT,
-                                 body=f"At night.\r\n{unseen}Slowly.\n\n<!-- tools/nightly_issue.py -->")
+                                 body=f"At night.\r\n{unseen}Slowly.")
         self.live_before()
         self.world.comment(number, f"To a tenth.{unseen} `<name>`")
         self.world.label(number)
         self.go()
-        self.assertEqual(self.builds.requests[0][1], "Dim the hall <!-- all of it -->\n\nAt night.\nSlowly.\n\n\n\nRemarks on the card:\n\nTo a tenth. `<name>`\n")
+        self.assertEqual(self.builds.requests[0][1], "Dim the hall <!-- all of it -->\n\nAt night.\nSlowly.\n\nRemarks on the card:\n\nTo a tenth. `<name>`\n")
 
     def test_the_end_of_a_failed_log_comes_from_the_status(self):
         for ci in ("green", "red"):
@@ -721,6 +779,7 @@ class ACardsWay(Case):
         for _ in range(3):
             self.assertEqual(self.go()[0], 1)
         self.assertEqual(self.started(), [number])
+        self.assertEqual(self.world.said(number).count(f"Not started: this label has started a build already, {cd.AGAIN}."), 1)
         self.world.broken = {}
         self.assertEqual(self.go()[0], 0)
         self.assertEqual((self.started(), self.world.on(number)), ([number], [BLOCKED]))
@@ -797,28 +856,6 @@ class ACardsWay(Case):
 class Label(Case):
     """A writer can rename and delete labels, so the one that counts is known by its number."""
 
-    def test_another_label_with_the_name_stops_every_start(self):
-        number = self.world.file()
-        self.live_before()
-        self.world.label(number, label=BUG)
-        self.world.labels[0]["name"], self.world.labels[1]["name"] = "old", "build"
-        failures, output = self.go()
-        self.assertEqual((failures, self.started()), (1, []))
-        self.assertIn("another one than before", output)
-        self.assertTrue((self.state / "stop").exists())
-        self.assertIn("holds every start", self.go()[1])
-        self.assertIn("holds every start", self.dry())
-        self.world.label(self.world.file(), label=BUG)
-        self.go()
-
-        (self.state / "stop").unlink()
-        self.go()
-        self.assertEqual(self.started(), [])
-        self.world.unlabel(number, label=BUG)
-        self.world.label(number, label=BUG)
-        self.go()
-        self.assertEqual(self.started(), [number])
-
     def test_builds_are_followed_while_starts_are_stopped(self):
         number = self.world.file()
         self.live_before()
@@ -861,6 +898,39 @@ class Dry(Case):
         self.assertEqual((self.world.sent, self.builds.requests), ([], []))
         self.assertEqual((json.dumps([self.world.issues, self.world.timelines]), sorted(self.folder.rglob("*"))), (before, files))
 
+    def test_it_writes_nothing_whatever_it_finds(self):
+        number = self.in_review()
+        waiting, other = self.world.file(), self.world.file(by=OTHER)
+        self.world.label(number)
+        self.world.label(waiting)
+        self.world.label(other)
+        self.go()
+        self.pull([JOBS[0]], state="merged", deploy="done")
+        self.world.unlabel(waiting)
+        self.world.label(waiting)
+        self.builds.end(JOBS[1])
+
+        def look(code):
+            files = {path: path.read_bytes() for path in self.folder.rglob("*") if path.is_file()}
+            sent, asked = len(self.world.sent), len(self.builds.requests)
+            self.assertEqual(run_main("--dry", CARD_DISPATCH_STATE_DIR=self.state, CARD_DISPATCH_PULLS=self.pulls_file)[0], code)
+            self.assertEqual({path: path.read_bytes() for path in self.folder.rglob("*") if path.is_file()}, files)
+            self.assertEqual((len(self.world.sent), len(self.builds.requests)), (sent, asked))
+
+        look(0)
+        cd.CardDispatch(fc.Forgejo(URL, REPO, "secret"), OWNER, AGENT, self.folder / "none", self.pulls_file).save()
+        self.assertFalse((self.folder / "none").exists())
+        (self.state / "stop").write_text("by hand")
+        look(0)
+        (self.state / "stop").unlink()
+        self.world.broken = {("GET", f"issues/{waiting}/timeline"): 502}
+        look(1)
+        self.world.broken = {}
+        self.world.labels[0]["name"] = "old"
+        look(1)
+        (self.state / "state.json").write_text("{")
+        look(1)
+
     def test_it_has_no_client_that_sends_and_no_dispatcher(self):
         with mock.patch.object(cd, "Cards", side_effect=AssertionError), mock.patch.object(cd, "Dispatcher", side_effect=AssertionError):
             self.assertEqual(run_main("--dry", CARD_DISPATCH_STATE_DIR=self.folder / "none"),
@@ -883,9 +953,11 @@ class Command(Case):
     def test_a_mode_and_every_setting_have_to_be_named(self):
         for arguments in ((), ("--dry", "--live")):
             self.assertEqual(run_main(*arguments)[0], 2)
-        for name in ("FORGEJO_URL", "REPO", "TOKEN", "OWNER"):
+        for name in ("FORGEJO_URL", "REPO", "TOKEN", "OWNER", "AGENT"):
             code, output = run_main("--live", **{f"CARD_DISPATCH_{name}": " "})
             self.assertEqual((code, f"set CARD_DISPATCH_{name}" in output), (2, True))
+        code, output = run_main("--dry", CARD_DISPATCH_AGENT=OWNER.title())
+        self.assertEqual((code, "have to be two accounts" in output), (2, True))
         self.assertEqual(self.world.asked, [])
 
     def test_a_live_run_asks_agent_dispatch_and_keeps_the_token_from_it(self):

@@ -14,7 +14,10 @@ Nothing starts it yet: the [board](agent-dispatch.md#builds-from-the-board) stil
 | The owner adds `build` to an open issue | Yes |
 | The owner adds it again after a hand-back, with or without a new comment | Yes, and the same pull request goes on while it is open |
 | `build` set last by anyone else, even if the owner set it earlier | No |
-| The title changed after the label by anyone but the owner, a comment of the owner changed after it by anyone, or the body changed since the script first saw the label | No, label again |
+| The title changed after the label by anyone but the owner | No, label again |
+| The body changed after the script first saw the label, by anyone | No, label again; an earlier change is [not seen](#what-it-cannot-see) |
+| An issue that neither the owner nor the automation's account opened, such as one of a workflow | No; file one of your own for it |
+| Another label renamed to `build`, or `build` deleted and made anew | No; the script stops and says so |
 | A label from before the first run with `--live` | No, label again |
 | The label removed before the script saw it | No |
 | A closed issue | No |
@@ -23,11 +26,13 @@ Nothing starts it yet: the [board](agent-dispatch.md#builds-from-the-board) stil
 | A timeline that does not read completely | No, and a message says so |
 | The builder is busy or the builds of the day are used up | It waits, with the label on |
 | An issue of any other repository | Nothing reads it |
+| A comment of the owner changed after the label, by anyone | No, label again |
 | An HTML comment or declaration in the body or in a comment of the owner, which the page does not show | No; take it out, label again |
 
 To label again, remove the label and add it again.
 Events are compared by Forgejo's own numbers, and each start uses one of them up before the build begins.
 So a label that could not be removed, or a run that died on the way, never starts a second build.
+Adding a label that is still on leaves no event, so one that could not be removed has to come off before it counts again, and a comment says so.
 
 Anybody who can write to the repository can rename and delete labels, so the label that counts is known by its number.
 When `build` is replaced, removed or exists twice, the script [stops](#stopping-and-starting) and starts over as a first run.
@@ -36,7 +41,12 @@ When `build` is replaced, removed or exists twice, the script [stops](#stopping-
 
 Forgejo's API says who changed a title and when a comment was changed, and nothing about a changed body.
 A change of the body between the label and the script's first look is therefore not noticed.
-Everybody with write access can make one, and so can a workflow of the repository, because on a push to a branch its token may write issues.
+
+- The check of a pull request runs the unread code of a build, and by Forgejo's source its token may change the title and the body of every issue that a workflow opened, because all runs sign in as one user.
+  It may not change an issue of the owner or of the automation's account, and since only those build, this gap is closed.
+- Everybody with write access can change any body, and so can a workflow that runs on a push, because its token may write issues.
+  This gap stays: such a run's code is merged or was pushed by somebody with write access.
+
 Reload the page before you label: a label approves what is there, not what an older page shows.
 
 ## A card's way
@@ -63,8 +73,8 @@ What became of a pull request, its checks and its deploy comes from the [status 
 - When the build goes on in a pull request whose checks are red, the end of the failed log from the status of the ops box, marked as output.
 
 Invisible characters are left out of the title, the body and the comments, because the owner does not see them.
-So is a comment such as `<!-- tools/nightly_issue.py -->`, on a line of its own and without a space in the name, by which a workflow knows its issue again.
-Attributes of HTML tags, titles of links and link definitions are not shown either and stay in, so look at the source of a card that a program wrote if it has any.
+Markdown has more ways to hide text, such as attributes of HTML tags, titles of links, link definitions, footnotes that nothing names, and words after the language of a code block.
+All of that stays in and reaches the builder, so look at the source of a card that a program wrote before you label it.
 
 A comment by anyone else, those of the script included, reaches no builder.
 A build that ended without a pull request starts anew with only the comments since then, so an answer has to make sense beside the title and the body; to keep it, put it into the body before you label.
@@ -81,6 +91,7 @@ No program here changes what a card says: the client in `scripts/agent/forgejo_c
 | `CARD_DISPATCH_REPO` | Repository, such as `owner/ha-config`; any other name is refused |
 | `CARD_DISPATCH_TOKEN` | Forgejo token of the automation's account, with the scopes `read:repository` and `write:issue`; for `--dry`, `read:repository` and `read:issue` |
 | `CARD_DISPATCH_OWNER` | Login of the only account whose label and comments count |
+| `CARD_DISPATCH_AGENT` | Login of the automation's account, the only other one whose issues build; it cannot be the owner's |
 | `CARD_DISPATCH_STATE_DIR` | Optional, `~/.local/state/card-dispatch` by default |
 | `CARD_DISPATCH_PULLS` | Optional, the pull requests that `estate_status.py` keeps, `~/.local/state/estate-status/pulls.json` by default |
 | `CARD_DISPATCH_COMMAND` | Optional, `/usr/local/bin/agent-dispatch` by default |
@@ -128,5 +139,5 @@ After either of these two the next run without the file starts over as a first r
 
 ## Tests
 
-`make agent-test` runs `tests/agent/test_card_dispatch.py`, which has one test for each row of the table above, `test_row_01` to `test_row_13`, against a fake Forgejo.
+`make agent-test` runs `tests/agent/test_card_dispatch.py`, which has one test for each row of the table above, `test_row_01` to `test_row_17`, against a fake Forgejo.
 Others fail if the client learns to send the title or the body of an issue, if another repository is accepted, or if a comment by anyone but the owner is in a request.
