@@ -40,7 +40,7 @@ HIDES = {
     "an HTML tag or entity": r"<[A-Za-z/!?]|&#?\w{1,40};",
     "a link with a text of its own or a picture": r"\]\(|\[\[",
     "a link or footnote definition": r"\]:",
-    "an address that the page shortens": r"/(?:commit|tree|blob)/[0-9a-f]{7,64}[/?#]\S|/(?:issues|pulls|compare)/[^\s/?#|]*(?:/[^\s/?#|]*){0,3}[?#|]\S",
+    "an address that the page shortens": r"/(?:commits?|tree|blob|compare)/[0-9a-f]{4}|/(?:issues|pulls)/[^\s/?#|]*(?:/[^\s/?#|]*)?[?#|]\S",
     "more than a language after a code fence": r"(?:(?<!`)`{3,}+|(?<!~)~{3,}+)(?![ \t]*[\w+#.-]{0,20}[ \t]*$)",
     "a diagram or a formula": r"(?:```|~~~)[ \t]*(?i:mermaid|math)\b|\$[^$]*\$|\\[(\[]",
     "a table": r"^(?=[ \t>*+\-\d.):|]*$)[^\n]*(?:\|[ \t]*:?-|-[ \t]*\||:-|-:)",
