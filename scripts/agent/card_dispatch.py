@@ -117,7 +117,7 @@ def start_label(issue: dict, events: list[dict], rule: Rule, note: dict) -> tupl
     if author != rule.owner:
         for place, part in (("title", issue["title"]), ("body", text["body"])):
             if found := first_hidden(part):
-                raise No(f"the {place} has {found[0]} in line {found[1]}, which can hide text from you, and a card of {author} "
+                raise No(f"the {place} has {found}, which can hide text from you, and a card of {author} "
                          "has to be plain text; change it, then remove the label and add it again", label, loud=True)
     if any(first_unshown(part) for part in (text["body"], *text["remarks"].values())):
         raise No("the text has an HTML comment or declaration, which the page does not show; take it out, then remove the label and add it again", label, loud=True)
