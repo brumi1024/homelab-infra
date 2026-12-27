@@ -73,6 +73,10 @@ agent_box_merge_deploy: false
 # Nothing calls it, and with --dry it only reads. See docs/card-dispatch.md.
 agent_box_card_dispatch: false
 
+# Both: keep cards as issues. The ops box sends the brain the open ones, which needs
+# ~/.config/cards.env, and the brain files a captured idea there. See docs/cards.md.
+agent_box_cards: false
+
 # Ops: after a merge to this repository, make Ansible's dry run and show it on
 # the board. It needs a checkout of its own, see docs/board.md.
 agent_box_infra_preview: false

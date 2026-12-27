@@ -158,6 +158,7 @@ Whatever has not been reviewed runs where it can reach neither a credential nor 
 - [Agent boxes](agent-boxes.md) documents the two machines behind an unattended agent, the gates between them, and how to set them up.
 - [The board on the phone](board.md) documents the web app on the brain that starts, shows and reviews builds.
 - [Builds from issues](card-dispatch.md) documents when a label of the owner starts a build, and the dry run that shows it.
+- [Cards as issues](cards.md) documents how cards get into the tracker, what the brain sees of them, and how to turn that on.
 - [Forgejo runner](forgejo-runner.md) documents the isolated CI runner, what a job can still reach, and its watchdog.
 - [Builder](builder.md) documents the isolated container that builds changes, and what is checked before one becomes a pull request.
 - [Web reader](web-reader.md) documents the isolated container that opens web pages, and what it refuses.

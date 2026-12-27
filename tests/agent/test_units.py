@@ -28,17 +28,17 @@ SERVERS = [{"name": "rc-infra", "repo": "infra"}, {"name": "rc-house", "repo": "
 PLUGIN = ROOT / "scripts/agent/hermes"
 SKILLS = "notes/config/skills"
 FLAGS = {f"agent_box_{name}": True for name in (
-    "board", "search_model", "merge_deploy", "infra_preview", "enrichment", "briefing", "hermes_plugin", "hindsight")}
+    "board", "search_model", "merge_deploy", "infra_preview", "enrichment", "briefing", "hermes_plugin", "hindsight", "cards")}
 ZONE = "Europe/London"
 BRIEFS = [{"source": "notes/brief.md", "target": ".hermes.md"}]
 FILES = {
     "brain": [file for name in ("brain", "brief", "skill", "board", "enrichment", "plugin", "hindsight") for file in VARS[f"agent_box_{name}_files"]]
     + VARS["agent_box_briefing_files"]["brain"],
-    "ops": [file for name in ("ops", "merge_deploy", "infra_preview") for file in VARS[f"agent_box_{name}_files"]] + VARS["agent_box_briefing_files"]["ops"],
+    "ops": [file for name in ("ops", "merge_deploy", "infra_preview", "cards") for file in VARS[f"agent_box_{name}_files"]] + VARS["agent_box_briefing_files"]["ops"],
 }
 STARTED = {
     "brain": ["board-dispatch.timer", "qmd.service", "qmd-index.path", "hermes-brief-sync.path", "board.service", "board-triage.timer", "briefing.timer", "hindsight.service"],
-    "ops": [*VARS["agent_box_ops_units"], "merge-deploy.timer", "infra-preview.timer", "briefing-push.timer"],
+    "ops": [*VARS["agent_box_ops_units"], "merge-deploy.timer", "infra-preview.timer", "cards.path", "cards.timer", "briefing-push.timer"],
 }
 PRIVATE = re.compile(
     r"(?<![\d.])(?!127\.0\.0\.1(?![\d.]))\d{1,3}(?:\.\d{1,3}){3}(?![\d.])"
@@ -204,6 +204,17 @@ class FilesTest(unittest.TestCase):
         naming = {str(path.relative_to(ROOT)) for folder in ("ansible/roles", "ansible/playbooks", "scripts") for path in (ROOT / folder).rglob("*")
                   if path.is_file() and "__pycache__" not in path.parts and b"card_dispatch" in path.read_bytes()}
         self.assertEqual({"ansible/roles/agent_box/defaults/main.yml", "ansible/roles/agent_box/vars/main.yml", "scripts/agent/card_dispatch.py"}, naming)
+
+    def test_cards_become_issues_only_with_the_switch(self):
+        self.assertIs(False, yaml.safe_load((ROOT / "ansible/roles/agent_box/defaults/main.yml").read_text())["agent_box_cards"])
+        self.assertIn("\nEnvironment=BOARD_DISPATCH_CARDS=1\n", render("board-dispatch.service.j2"))
+        for flags in ({"agent_box_cards": False}, {"agent_box_board": False}):
+            self.assertNotIn("CARDS", render("board-dispatch.service.j2", **flags))
+        environment = jinja2.nativetypes.NativeEnvironment(undefined=jinja2.StrictUndefined)
+        for name in ("agent_box_home_files", "agent_box_units"):
+            for on in (False, True):
+                found = environment.from_string(VARS[name]["ops"]).render({**VARS, **FLAGS, "agent_box_cards": on})
+                self.assertEqual(on, "cards.timer" in str(found), name)
 
     def test_every_unit_that_can_make_a_card_knows_where_to(self):
         makers = {

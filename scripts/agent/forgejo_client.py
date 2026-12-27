@@ -37,12 +37,13 @@ class Forgejo:
                 return response.read()
         except urllib.error.HTTPError as error:
             error.close()
-            raise RuntimeError(f"Forgejo answered {error.code} to {path}") from error
+            raise RuntimeError(f"Forgejo answered {error.code} to {path or 'the repository'}") from error
 
     def get(self, path: str, **query):
-        """Return the decoded answer; every path asked for has to exist."""
+        """Return the decoded answer; every path asked for has to exist, and an empty one is the repository itself."""
         headers = {"Authorization": f"token {self.token}", "Accept": "application/json"}
-        return json.loads(self.answer(path, urllib.request.Request(f"{self.base}{path}?{urllib.parse.urlencode(query)}", headers=headers)))
+        place = f"{self.base}{path}".rstrip("/")
+        return json.loads(self.answer(path, urllib.request.Request(f"{place}?{urllib.parse.urlencode(query)}", headers=headers)))
 
     def pages(self, path: str, key: str | None = None, **query) -> list[dict]:
         """Read until an empty page, because the server may cap the page size below the one asked for."""
@@ -56,15 +57,10 @@ class Forgejo:
         raise RuntimeError(f"Forgejo has no end of {path}")
 
 
-class Cards(Forgejo):
-    """The same repository, with what a program may do to an issue: comment, label, close and reopen, and never change what it says."""
+class Sender(Forgejo):
+    """The same repository, with the few changes that SENDS lists."""
 
-    SENDS = (
-        ("POST", r"issues/[1-9]\d*/comments", {"body"}),
-        ("POST", r"issues/[1-9]\d*/labels", {"labels"}),
-        ("DELETE", r"issues/[1-9]\d*/labels/[1-9]\d*", set()),
-        ("PATCH", r"issues/[1-9]\d*", {"state"}),
-    )
+    SENDS: tuple[tuple[str, str, set[str]], ...] = ()
 
     def send(self, method: str, path: str, **content):
         if not any(method == known and re.fullmatch(place, path) and content.keys() == fields for known, place, fields in self.SENDS):
@@ -73,6 +69,32 @@ class Cards(Forgejo):
         data = json.dumps(content).encode() if content else None
         answer = self.answer(path, urllib.request.Request(f"{self.base}{path}", data=data, headers=headers, method=method))
         return json.loads(answer) if answer else None
+
+
+class Filer(Sender):
+    """What files cards: a new issue and a comment, and nothing that changes an issue that exists."""
+
+    SENDS = (
+        ("POST", "issues", {"title", "body"}),
+        ("POST", r"issues/[1-9]\d*/comments", {"body"}),
+    )
+
+    def new(self, title: str, body: str) -> dict:
+        return self.send("POST", "issues", title=title, body=body)
+
+    def comment(self, number: int, text: str) -> None:
+        self.send("POST", f"issues/{number}/comments", body=text)
+
+
+class Cards(Sender):
+    """What a program may do to an issue: comment, label, close and reopen, and never change what it says."""
+
+    SENDS = (
+        ("POST", r"issues/[1-9]\d*/comments", {"body"}),
+        ("POST", r"issues/[1-9]\d*/labels", {"labels"}),
+        ("DELETE", r"issues/[1-9]\d*/labels/[1-9]\d*", set()),
+        ("PATCH", r"issues/[1-9]\d*", {"state"}),
+    )
 
     def comment(self, number: int, text: str) -> None:
         self.send("POST", f"issues/{number}/comments", body=text)

@@ -117,6 +117,7 @@ Both read the same vault and the same inventory shape.
 - [docs/renovate-undo.md](docs/renovate-undo.md): undoing a merged Renovate patch update whose deploy failed.
 - [docs/merge-deploy.md](docs/merge-deploy.md): deploying a merged Home Assistant pull request that the owner labelled.
 - [docs/card-dispatch.md](docs/card-dispatch.md): building an issue of the Home Assistant configuration that the owner labelled.
+- [docs/cards.md](docs/cards.md): filing cards as issues, and showing the open ones to the agent without credentials.
 - [AGENTS.md](AGENTS.md): the working agreement for coding agents operating this repository.
 - `.agents/skills/komodo-stack-lifecycle/`: the reusable add and remove stack procedure, with runbooks.
 - `.agents/skills/homelab-health-check/` and `.agents/skills/homelab-one-off/`: the read-only estate check and the guarded ad hoc fix, written for one-line invocation from a phone.

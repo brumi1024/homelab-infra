@@ -23,6 +23,7 @@ from pathlib import Path
 
 from build_change import JOB, clean, inert, one_line, unlinked
 from forgejo_client import Cards, Forgejo, login, read_timeline
+from plain_text import first_hidden, first_unshown
 from web_read import clean as visible
 
 # The builder writes to this repository and to no other.
@@ -34,19 +35,6 @@ MAX_SUMMARY = 3000
 MAX_REQUEST = 32768
 BUSY_SECONDS = 120
 AGAIN = "so remove the label and add it again"
-# Where a page can keep text from its reader. They match anywhere, also in code, because this script and the page can differ about the structure.
-HIDES = {
-    "a control character": r"[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e007f]",
-    "an HTML tag or entity": r"<[A-Za-z/!?]|&#?\w{1,40};",
-    "a link with a text of its own or a picture": r"\]\(|\[\[",
-    "a link or footnote definition": r"\]:",
-    "an address that the page shortens": r"/(?:commit|tree|blob)/[0-9a-f]{7,64}[/?#]\S|/(?:issues|pulls|compare)/[^\s/?#|]*(?:/[^\s/?#|]*){0,3}[?#|]\S",
-    "more than a language after a code fence": r"(?:(?<!`)`{3,}+|(?<!~)~{3,}+)(?![ \t]*[\w+#.-]{0,20}[ \t]*$)",
-    "a diagram or a formula": r"(?:```|~~~)[ \t]*(?i:mermaid|math)\b|\$[^$]*\$|\\[(\[]",
-    "a table": r"^(?=[ \t>*+\-\d.):|]*$)[^\n]*(?:\|[ \t]*:?-|-[ \t]*\||:-|-:)",
-    "a heading with braces": r"^[^\n#]*#+[ \t][^\n]*\{|\{[^\n{]*\n[ \t>]*(?:=+|-+)[ \t]*$",
-    "front matter": r"\A\s*---",
-}
 GO_ON = f"To go on, write a comment if there is something to say, then add `{LABEL}`."
 
 
@@ -128,13 +116,10 @@ def start_label(issue: dict, events: list[dict], rule: Rule, note: dict) -> tupl
             raise No(f"a comment was changed after the label, {AGAIN}", label, loud=True)
     if author != rule.owner:
         for place, part in (("title", issue["title"]), ("body", text["body"])):
-            part = part.replace("\r\n", "\n").replace("\r", "\n")
-            for what, pattern in HIDES.items():
-                if found := re.search(pattern, part, re.MULTILINE):
-                    line = part.count("\n", 0, found.start()) + 1
-                    raise No(f"the {place} has {what} in line {line}, which can hide text from you, and a card of {author} "
-                             "has to be plain text; change it, then remove the label and add it again", label, loud=True)
-    if any(re.search("<[!?]", visible(part)) for part in (text["body"], *text["remarks"].values())):
+            if found := first_hidden(part):
+                raise No(f"the {place} has {found[0]} in line {found[1]}, which can hide text from you, and a card of {author} "
+                         "has to be plain text; change it, then remove the label and add it again", label, loud=True)
+    if any(first_unshown(part) for part in (text["body"], *text["remarks"].values())):
         raise No("the text has an HTML comment or declaration, which the page does not show; take it out, then remove the label and add it again", label, loud=True)
     return label, text
 

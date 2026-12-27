@@ -10,6 +10,10 @@ Environment=BOARD_DISPATCH_WATCH_SECONDS=600
 {% if agent_box_board %}
 # A captured idea gets a proposed text, at most ten a day.
 Environment=BOARD_DISPATCH_OUTLINES=1
+{% if agent_box_cards %}
+# It then goes to the tracker as a card, and leaves the board.
+Environment=BOARD_DISPATCH_CARDS=1
+{% endif %}
 {% endif %}
 ExecStart=/usr/local/bin/board-dispatch
 TimeoutStartSec=20min

@@ -178,7 +178,7 @@ class PublishTest(GateTest):
         for request in (None, "", "publish", f"publish stacks {COMMIT} x", f"publish  stacks {COMMIT}", f"publish ../stacks {COMMIT}",
                         f"publish -x {COMMIT}", f"publish . {COMMIT}", "publish stacks main", f"publish stacks {COMMIT}\n", f"publish stacks {COMMIT}\nid",
                         f"publish stacks {COMMIT.upper()}", f"publish other {COMMIT}", f"publish stack. {COMMIT}", "card x", "card\n", "Card", "id",
-                        "briefing --read", "briefing x", "briefing\n", " briefing", "Briefing", "briefing;id",
+                        "briefing --read", "briefing x", "briefing\n", " briefing", "Briefing", "briefing;id", "cards x", "cards\n", " cards", "Cards", "cards.json", "cards;id",
                         "sh -c id"):
             with self.subTest(request=request):
                 self.assertEqual(2, self.run_script(self.gate, request=request, stdin=archive(entry("a"))).returncode)
@@ -271,6 +271,19 @@ class StatusTest(GateTest):
                 self.assertEqual(2, self.send(raw))
         self.assertEqual([good], [path.read_bytes() for path in (self.root / "status").iterdir()])
         self.assertEqual(2, self.run_script(self.gate, request="status ../x", stdin=good).returncode)
+
+    def test_the_open_cards_lie_beside_the_status(self):
+        self.send(b'{"v": 1, "at": 1}')
+        good = b'{"v": 1, "at": 2, "cards": [], "left_out": 0}'
+        self.assertEqual(0, self.run_script(self.gate, request="cards", stdin=good).returncode)
+        for raw in (b"", b"[]", good + good, b'{"v": 1, "at": 1}', b'{"v": 1, "at": 1, "cards": {}}', b'{"v": 2, "at": 1, "cards": []}', b'{"v": 1, "cards": []}',
+                    b'{"v": 1, "at": 1, "cards": ["' + b"a" * 262144 + b'"]}'):
+            with self.subTest(raw=raw[:40]):
+                done = self.run_script(self.gate, request="cards", stdin=raw)
+                self.assertEqual(2, done.returncode)
+                self.assertRegex(done.stderr, rb"\Abrain-gate: the cards is (malformed|too large)\n\Z")
+        self.assertEqual({"status.json": b'{"v": 1, "at": 1}', "cards.json": good}, {path.name: path.read_bytes() for path in (self.root / "status").iterdir()})
+        self.assertEqual(0o644, (self.root / "status/cards.json").stat().st_mode & 0o777)
 
 
 class CardTest(GateTest):

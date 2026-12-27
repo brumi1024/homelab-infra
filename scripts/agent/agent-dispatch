@@ -3,6 +3,7 @@
 # Usage: agent-dispatch <repo> <mode> [--resume <job>] [--card <card>] [--issue <number>] [--detach], prompt on standard input.
 #        `house analyze` answers a question about the house from Home Assistant's statistics; house is no repository.
 #        `web research` answers a question from web search and public pages; web is no repository either.
+#        `card new` files a card and `card comment <where> <number>` comments on one, both from standard input; see docs/cards.md.
 #        `board outline` turns a captured idea into the text of a card; its worker has no tools, and nothing is changed.
 #        --issue names the issue of ha-config that a change is for, and its pull request then names it too; the router cannot use it.
 #        For diagnose the prompt is an alert: {"source": "uptime-kuma"|"home-assistant", "service": ..., "detail": ...}.
@@ -59,7 +60,7 @@ if [[ -n ${SUDO_USER:-} ]]; then
         AGENT_DISPATCH_GATHER AGENT_DISPATCH_KOMODO_BIN AGENT_DISPATCH_AUTOHEAL_FILE \
         AGENT_DISPATCH_NOTES_WRITER AGENT_DISPATCH_RESTART_WAIT AGENT_DISPATCH_REPO_ENV_DIR \
         AGENT_DISPATCH_MODEL AGENT_DISPATCH_BUILD_CHANGE AGENT_DISPATCH_HOUSE_REPORTS \
-        AGENT_DISPATCH_HOUSE_PYTHON
+        AGENT_DISPATCH_HOUSE_PYTHON AGENT_DISPATCH_CARDS_FILE
 fi
 
 # The router comes through sudo. This user's own timers do not, and are neither counted nor kept from the last slot.
@@ -93,6 +94,7 @@ komodo_bin=${AGENT_DISPATCH_KOMODO_BIN:-$projects_dir/homelab-infra/bin/komodo}
 autoheal_file=${AGENT_DISPATCH_AUTOHEAL_FILE:-$home_dir/.config/agent-dispatch/autoheal-stacks}
 notes_writer=${AGENT_DISPATCH_NOTES_WRITER:-$state_dir/notes-writer}
 house_reports=${AGENT_DISPATCH_HOUSE_REPORTS:-$home_dir/.local/share/house-reports}
+cards_file=${AGENT_DISPATCH_CARDS_FILE:-$home_dir/.config/cards.env}
 house_python=${AGENT_DISPATCH_HOUSE_PYTHON:-/usr/local/lib/house-data/bin/python}
 # What an analysis reads of ha-config.
 house_folders=(instances docs tools/hactl/policy)
@@ -173,6 +175,14 @@ usage() {
 command -v jq >/dev/null 2>&1 || { printf '{"status":"failed","summary":"agent-dispatch: jq is required"}\n'; exit 1; }
 
 (( $# >= 1 )) || usage
+# Without the settings of the tracker there is no such request.
+if [[ "$1" == card && "${2:-}" =~ ^(new|comment)$ && -r "$cards_file" ]]; then
+    repo=$1
+    mode=$2
+    [[ "$mode" == new && $# == 2 || "$mode" == comment && $# == 4 && "$3" != -* && "$4" != -* ]] \
+        || finish blocked 'the requests are: card new; card comment <where> <number>; the card or the text comes on standard input' usage 2
+    exec "$lib_dir/cards.py" --config "$cards_file" "${@:2}"
+fi
 case "$1" in
     --job)
         (( $# == 2 )) || usage

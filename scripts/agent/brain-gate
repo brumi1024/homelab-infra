@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Forced command of the user `mirror`: takes a repository snapshot, a card or a status from the ops box, and gives it the briefing. See docs/agent-boxes.md.
-# Requests: publish <repo> <commit>, with a tar on standard input; card or status, with one JSON object on standard input; briefing, which answers with one.
+# Forced command of the user `mirror`: takes a repository snapshot, a card, a status or the open cards from the ops box, and gives it the briefing. See docs/agent-boxes.md.
+# Requests: publish <repo> <commit>, with a tar on standard input; card, status or cards, with one JSON object on standard input; briefing, which answers with one.
 
 set -Eeuo pipefail
 
@@ -42,17 +42,18 @@ card() {
     printf '%s\n' "$answer"
 }
 
-# hermes only reads it, and the board checks each field that it shows.
-status() {
+# hermes only reads what lies there, and whoever shows it checks each field.
+keep() {
+    local name=$1 also=$2
     # Not local, because the trap runs after the function.
-    new_status=$(mktemp "$status_dir/.new.XXXXXX") || refuse 'the status cannot be written' 1
-    trap 'rm -f "$new_status"' EXIT
-    timeout 30 head -c $(( max_status + 1 )) > "$new_status" || refuse 'the status did not arrive in time' 1
-    (( $(stat -c %s "$new_status") <= max_status )) || refuse 'the status is too large'
-    timeout 10 jq -se 'length == 1 and (.[0] | type == "object" and .v == 1 and (.at | type == "number"))' "$new_status" >/dev/null 2>&1 \
-        || refuse 'the status is malformed'
-    chmod 0644 "$new_status"
-    mv "$new_status" "$status_dir/status.json"
+    new_file=$(mktemp "$status_dir/.new.XXXXXX") || refuse "the $name cannot be written" 1
+    trap 'rm -f "$new_file"' EXIT
+    timeout 30 head -c $(( max_status + 1 )) > "$new_file" || refuse "the $name did not arrive in time" 1
+    (( $(stat -c %s "$new_file") <= max_status )) || refuse "the $name is too large"
+    timeout 10 jq -se 'length == 1 and (.[0] | type == "object" and .v == 1 and (.at | type == "number") and ('"$also"'))' "$new_file" >/dev/null 2>&1 \
+        || refuse "the $name is malformed"
+    chmod 0644 "$new_file"
+    mv "$new_file" "$status_dir/$name.json"
 }
 
 # Written by hermes, so only the known fields leave, and only in their known shape.
@@ -77,9 +78,11 @@ if [[ "$request" =~ ^publish\ ([a-z0-9][a-z0-9-]{0,63})\ ([0-9a-f]{40})$ ]]; the
 elif [[ "$request" == card ]]; then
     card
 elif [[ "$request" == status ]]; then
-    status
+    keep status true
+elif [[ "$request" == cards ]]; then
+    keep cards '.cards | type == "array"'
 elif [[ "$request" == briefing ]]; then
     briefing
 else
-    refuse 'the requests are: publish <repo> <40-digit commit>, card, status, briefing'
+    refuse 'the requests are: publish <repo> <40-digit commit>, card, status, cards, briefing'
 fi

@@ -2,13 +2,14 @@
 """Turn cards that a person moved to Ready or To do on the Hermes board into change jobs. See docs/agent-dispatch.md.
 
 A pass hands finished builds back to their cards, closes those whose pull request is merged and deployed, and starts the next ones where a slot is free, one for each repository.
-A captured idea gets a proposed text as a comment, which changes nothing until a person takes it over.
+A captured idea gets a proposed text as a comment, which changes nothing until a person takes it over; with BOARD_DISPATCH_CARDS it goes to the tracker instead.
 A timer or the board's page starts the first pass; while something builds, more follow, so that a new card or an end is seen in seconds.
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -44,6 +45,13 @@ OUTLINES = "outlines"
 CAPTURED = "Captured from the phone."
 # The board's page finds the proposal by this line and the ones after it.
 SUGGESTED = "Suggested text. Nothing changes until you take it over."
+# The note that says how long no captured idea goes to the tracker, because the last one did not get there.
+FILINGS = "filings"
+RETRY_SECONDS = 600
+HOUSE, INBOX = "ha-config", "inbox"
+# What cards.py takes, and the title when no other one passes there.
+MAX_TITLE, MAX_TITLE_BYTES = 120, 255
+UNTITLED = "A captured idea"
 
 
 class Failed(Exception):
@@ -85,7 +93,7 @@ class Dispatcher:
             result = json.loads(done.stdout)
             return {"status": str(result["status"]), "summary": str(result["summary"]), "job_id": result.get("job_id"),
                     "stop_reason": result.get("stop_reason"), "artifacts": result.get("artifacts") or [],
-                    "review": result.get("review"), "outline": result.get("outline")}
+                    "review": result.get("review"), "outline": result.get("outline"), "card": result.get("card")}
         except (ValueError, KeyError, TypeError) as error:
             raise Failed(f"agent-dispatch {words[0]}: no result (exit {done.returncode})") from error
 
@@ -111,7 +119,7 @@ class Notes:
         path = self.directory / f"{card}.json"
         return json.loads(path.read_text()) if path.exists() else {}
 
-    def write(self, card: str, **fields: str | int | None) -> None:
+    def write(self, card: str, **fields: str | int | dict | None) -> None:
         note = {name: value for name, value in (self.read(card) | fields).items() if value is not None}
         path = self.directory / f"{card}.json"
         if not note:
@@ -326,6 +334,93 @@ def suggest(board: Board, dispatch: Dispatcher, notes: Notes) -> None:
         print(f"board_dispatch: no text proposed: {error}", file=sys.stderr)
 
 
+def draft(card: dict, outline: dict | None, why: str) -> dict:
+    """What to file for a captured idea: the titles in the order in which they are tried, the text, and the comments after it."""
+    body = card["body"] or ""
+    repo = repository(card) or (outline["repo"] if outline else "")
+    titles = [" ".join(title.split())[:MAX_TITLE].encode()[:MAX_TITLE_BYTES].decode(errors="ignore").strip()
+              for title in (outline["title"] if outline else "", card["title"], UNTITLED)]
+    text = outline["body"] if outline else f"No text was proposed, because {why}. The first comment has the words as they were captured."
+    captured = re.sub(rf"^{re.escape(CAPTURED)}$\n*", "", body, count=1, flags=re.MULTILINE).strip() or card["title"]
+    # The same words of one day are one idea, also when the phone sent them twice.
+    day = time.strftime("%Y-%m-%d", time.gmtime(card.get("created_at") or time.time()))
+    return {"key": f"capture:{day}:{hashlib.sha256(captured.encode()).hexdigest()[:32]}", "where": HOUSE if repo == HOUSE else INBOX,
+            "titles": [title for title in titles if title], "body": f"Repo: {repo}\n\n{text}" if repo not in ("", HOUSE) else text,
+            "comments": [f"As captured:\n\n{captured}"], "replaced": False, "filed": None, "said": 0, "told": False}
+
+
+def file_capture(board: Board, dispatch: Dispatcher, notes: Notes, card: str, plan: dict) -> None:
+    """Bring one captured idea to the tracker. Each step is noted, and the card leaves the board after the last one."""
+    while not plan["filed"]:
+        sent = {"key": plan["key"], "where": plan["where"], "title": plan["titles"][0], "body": plan["body"]}
+        result = dispatch("card", "new", prompt=json.dumps(sent, ensure_ascii=False))
+        if result["status"] == "ok":
+            plan["filed"] = {name: result["card"][name] for name in ("where", "number", "url")}
+        elif result["stop_reason"] == "hidden_title" and len(plan["titles"]) > 1:
+            plan["comments"].append(f"A title that is not plain:\n\n{plan['titles'].pop(0)}")
+        elif result["stop_reason"] == "hidden_body" and not plan["replaced"]:
+            plan["comments"].append(f"The text as it was proposed:\n\n{plan['body']}")
+            plan["replaced"] = True
+            plan["body"] = (f"The proposed text is not plain: {result['summary'].partition(',')[0]}.\n"
+                            "The first comment has the words as they were captured, and a later one has the proposed text.")
+        else:
+            raise Failed(f"not filed: {result['summary']}")
+        notes.write(card, draft=plan)
+    where, number, url = plan["filed"].values()
+    for text in plan["comments"][plan["said"]:]:
+        result = dispatch("card", "comment", where, str(number), prompt=text)
+        if result["status"] != "ok":
+            raise Failed(f"no comment on {where} {number}: {result['summary']}")
+        plan["said"] += 1
+        notes.write(card, draft=plan)
+    if not plan["told"]:
+        board.comment(card, f"This is a card of the tracker now: {url}")
+        plan["told"] = True
+        notes.write(card, draft=plan)
+    board("archive", card)
+    notes.write(card, asked=None, draft=None)
+    print(f"{card} is {where} {number}")
+
+
+def bring(board: Board, dispatch: Dispatcher, notes: Notes) -> None:
+    """File the captured ideas, and ask for a text for one of them; one that does not get there stays on the board and is tried again."""
+    now = int(time.time())
+    if notes.read(FILINGS).get("until", 0) > now:
+        return
+    wait, asked = 0, False
+    try:
+        captured = [card for card in board.cards("triage") if CAPTURED in (card["body"] or "").splitlines()]
+    except (Failed, subprocess.TimeoutExpired, ValueError) as error:
+        print(f"board_dispatch: no captured ideas: {error}", file=sys.stderr)
+        return
+    for card in captured:
+        note = notes.read(card["id"])
+        # One with another note was proposed or built on the board, and stays there.
+        if note and "asked" not in note or not note and asked:
+            continue
+        try:
+            if not note:
+                asked = True
+                # Noted first, so that a card costs at most once.
+                notes.write(card["id"], asked=now)
+                result = dispatch("board", "outline", prompt=f"{card['title']}\n\n{card['body']}")
+                if result["stop_reason"] in ("busy", "unreachable"):
+                    notes.write(card["id"], asked=None)
+                    wait = max(wait, BUSY_SECONDS)
+                    continue
+                why = "the texts of this day are used up" if result["stop_reason"] == "daily_cap" else "the model gave none"
+                note = {"draft": draft(card, result["outline"], why)}
+            elif "draft" not in note:
+                note = {"draft": draft(card, None, "the request for it was interrupted")}
+            notes.write(card["id"], draft=note["draft"])
+            file_capture(board, dispatch, notes, card["id"], note["draft"])
+        except (Failed, subprocess.TimeoutExpired, KeyError, TypeError, ValueError) as error:
+            wait = RETRY_SECONDS
+            print(f"board_dispatch: {card['id']} stays on the board for now: {error}", file=sys.stderr)
+    if wait:
+        notes.write(FILINGS, until=now + wait)
+
+
 def watch(one: Callable[[], tuple[int, bool]], seconds: int) -> int:
     """Pass after pass while something builds; a failure ends it, and the timer tries again."""
     deadline = time.monotonic() + seconds
@@ -348,7 +443,7 @@ def main() -> int:
     def one() -> tuple[int, bool]:
         ended = one_pass(board, dispatch, notes, builds, status)
         if environment("BOARD_DISPATCH_OUTLINES") == "1":
-            suggest(board, dispatch, notes)
+            (bring if environment("BOARD_DISPATCH_CARDS") == "1" else suggest)(board, dispatch, notes)
         return ended
 
     failures = watch(one, int(environment("BOARD_DISPATCH_WATCH_SECONDS", "0")))

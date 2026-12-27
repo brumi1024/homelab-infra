@@ -42,7 +42,7 @@ A disabled job still counts as covering its guests, so their backups are reporte
 
 ## Cards for findings
 
-With `CARD_COMMAND` set, each check that starts to fail becomes one card on a board.
+With `CARD_COMMAND` set, each check that starts to fail becomes one card, on a board or in the [inbox of a tracker](cards.md#what-the-programs-of-the-ops-box-send).
 The value is a command in words separated by spaces, without a shell; it gets `{"key", "title", "body"}` as JSON on standard input.
 The key is `maint:<check>:<day it started to fail>`, so a check that stays broken makes no second card.
 The card names no repository, and a `Repo:` line in the text of the report is rewritten, so a person adds one before a build.

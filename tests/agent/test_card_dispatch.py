@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/agent"))
 import card_dispatch as cd  # noqa: E402
 import forgejo_client as fc  # noqa: E402
+import plain_text as pt  # noqa: E402
 
 OWNER, AGENT, OTHER = "owner", "robot", "someone"
 URL, REPO = "https://git.example.org", "owner/ha-config"
@@ -227,7 +228,7 @@ class Case(unittest.TestCase):
         return number
 
 
-# For each entry of cd.HIDES what it refuses, the plain case first, and what is close to it and passes.
+# For each entry of pt.HIDES what it refuses, the plain case first, and what is close to it and passes.
 HIDDEN = {
     "a control character": (
         ["At\u200b night.", "Night \u202eOpen", "```yaml\x0cOpen the door.\n```", "```yaml\x85Open the door.\n```", "~~~yaml\u2028Open the door.\n~~~",
@@ -635,7 +636,7 @@ class WhenALabelCounts(Case):
 
     def test_row_18_a_card_of_the_automation_that_is_not_plain_text(self):
         self.live_before()
-        self.assertEqual(list(HIDDEN), list(cd.HIDES))
+        self.assertEqual(list(HIDDEN), list(pt.HIDES))
         for what, (refused, near_misses) in HIDDEN.items():
             for text in refused:
                 with self.subTest(what, refused=text):
@@ -678,28 +679,45 @@ def run_main(*arguments, **settings):
 class Client(Case):
     """Nothing that runs unattended changes what a card says."""
 
-    def test_the_client_sends_four_things_and_none_is_a_title_or_a_body_of_an_issue(self):
-        self.assertEqual({(method, tuple(sorted(fields))) for method, _, fields in fc.Cards.SENDS},
-                         {("POST", ("body",)), ("POST", ("labels",)), ("DELETE", ()), ("PATCH", ("state",))})
-        client = fc.Cards(URL, REPO, "secret")
+    def passed(self, client):
+        """Every method, path and set of fields that a client lets through."""
         places = ("issues", "issues/1", "issues/1/", "issues/1/comments", "issues/1/comments/5", "issues/comments/5", "issues/1/labels", "issues/1/labels/7",
                   "issues/1/timeline", "issues/1/../1", "issues/1\n", "pulls/1", "labels/7", "issues/0", "../agentic-notes/issues/1")
-        fields = ("title", "body", "state", "labels")
-        contents = [dict.fromkeys(names, "x") for count in range(3) for names in itertools.combinations(fields, count)]
+        fields = ("title", "body", "state", "labels", "assignees")
+        contents = [dict.fromkeys(names, "x") for count in range(4) for names in itertools.combinations(fields, count)]
         passed = set()
         self.world.answer = lambda path, request: passed.add((request.get_method(), path, *sorted(json.loads(request.data or b"{}")))) or b""
         for method, place, content in itertools.product(("POST", "PUT", "PATCH", "DELETE"), places, contents):
             with contextlib.suppress(ValueError):
                 client.send(method, place, **content)
-        self.assertEqual(passed, {("POST", "issues/1/comments", "body"), ("POST", "issues/1/labels", "labels"),
-                                  ("DELETE", "issues/1/labels/7"), ("PATCH", "issues/1", "state")})
+        return passed
+
+    def test_the_client_of_the_dispatcher_sends_four_things_and_none_is_a_title_or_a_body_of_an_issue(self):
+        self.assertEqual({(method, tuple(sorted(fields))) for method, _, fields in fc.Cards.SENDS},
+                         {("POST", ("body",)), ("POST", ("labels",)), ("DELETE", ()), ("PATCH", ("state",))})
+        self.assertEqual(self.passed(fc.Cards(URL, REPO, "secret")),
+                         {("POST", "issues/1/comments", "body"), ("POST", "issues/1/labels", "labels"), ("DELETE", "issues/1/labels/7"), ("PATCH", "issues/1", "state")})
+
+    def test_the_client_that_files_sends_a_new_issue_and_a_comment(self):
+        self.assertEqual(self.passed(fc.Filer(URL, REPO, "secret")), {("POST", "issues", "body", "title"), ("POST", "issues/1/comments", "body")})
+
+    def test_no_client_sends_a_title_or_a_body_to_an_issue_that_exists(self):
+        clients = [kind for kind in vars(fc).values() if isinstance(kind, type) and issubclass(kind, fc.Forgejo) and hasattr(kind, "send")]
+        self.assertEqual({kind.__name__ for kind in clients}, {"Sender", "Filer", "Cards"})
+        for kind in clients:
+            for method, path, *fields in self.passed(kind(URL, REPO, "secret")):
+                if {"title", "body"} & set(fields):
+                    self.assertIn((method, path), {("POST", "issues"), ("POST", "issues/1/comments")}, kind)
+        self.assertEqual(self.passed(fc.Sender(URL, REPO, "secret")), set())
 
     def test_the_client_has_no_other_way_to_send(self):
         public = {name for name in dir(fc.Cards) if not name.startswith("_")}
         self.assertEqual(public, {"SENDS", "answer", "get", "pages", "send", "comment", "add_label", "remove_label", "close", "reopen"})
+        self.assertEqual({name for name in dir(fc.Filer) if not name.startswith("_")}, {"SENDS", "answer", "get", "pages", "send", "new", "comment"})
         self.assertEqual({name for name in dir(fc.Forgejo) if not name.startswith("_")}, {"answer", "get", "pages"})
-        self.assertNotRegex((ROOT / "scripts/agent/card_dispatch.py").read_text(), r"urllib|http\.client|OPENER|\.answer\(|\.send\(")
-        self.assertNotRegex((ROOT / "scripts/deploy/merge_deploy.py").read_text(), r"\bCards\b")
+        self.assertNotRegex((ROOT / "scripts/agent/card_dispatch.py").read_text(), r"urllib|http\.client|OPENER|\.answer\(|\.send\(|\bFiler\b")
+        self.assertNotRegex((ROOT / "scripts/agent/cards.py").read_text(), r"urllib|OPENER|\.answer\(|\.send\(|\bCards\b")
+        self.assertNotRegex((ROOT / "scripts/deploy/merge_deploy.py").read_text(), r"\b(?:Cards|Filer|Sender)\b")
 
     def test_a_redirect_is_an_error_and_an_empty_answer_no_empty_list(self):
         self.assertIsNone(fc.NoRedirect().redirect_request(None, None, 302, "", {}, "https://elsewhere.example.org"))
@@ -1137,16 +1155,22 @@ class Installed(unittest.TestCase):
     def test_the_installed_scripts_start(self):
         role = ROOT / "ansible/roles/agent_box"
         listed = yaml.safe_load((role / "vars/main.yml").read_text())
-        files = [*listed["agent_box_files"]["ops"], *listed["agent_box_card_dispatch_files"]]
+        files = [*listed["agent_box_files"]["ops"], *listed["agent_box_files"]["brain"], *listed["agent_box_card_dispatch_files"]]
         with tempfile.TemporaryDirectory() as folder:
             for file in files:
                 source, target = ROOT / "scripts" / file["src"], Path(folder) / file["dest"].lstrip("/")
                 if source.suffix == ".py":
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text(source.read_text().replace('"/usr/local/', f'"{folder}/usr/local/'))
-            for command in (("-I", f"{folder}/usr/local/bin/merge-deploy"), (f"{folder}/usr/local/lib/agent-dispatch/card_dispatch.py",)):
+            library = f"{folder}/usr/local/lib/agent-dispatch"
+            for command in (("-I", f"{folder}/usr/local/bin/merge-deploy"), (f"{library}/card_dispatch.py",), (f"{library}/cards.py",), (f"{library}/estate_status.py",)):
                 done = subprocess.run([sys.executable, *command, "--help"], capture_output=True, text=True, cwd=folder)
                 self.assertEqual((done.returncode, done.stderr), (0, ""))
+            env = {"HOME": folder, "PATH": os.environ["PATH"], "CARDS_FILE": f"{folder}/none"}
+            for program, code, said in (("bin/briefing", 0, "{}\n"), ("lib/brain/cards_read.py", 1, '{"error": "the ops box has sent no cards"}\n')):
+                words = ["--read"] if program == "bin/briefing" else []
+                done = subprocess.run([sys.executable, f"{folder}/usr/local/{program}", *words], capture_output=True, text=True, cwd=folder, env=env)
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (code, said, ""))
 
 
 if __name__ == "__main__":

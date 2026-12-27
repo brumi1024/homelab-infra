@@ -49,9 +49,9 @@ if words[0] == "kanban":
         # Like Hermes, which sends a card that is blocked again to triage.
         again = verb == "block" and any(past["kind"] == "blocked" for past in target["events"])
         target["task"]["status"] = {"claim": "running", "block": "triage" if again else "blocked",
-                                    "request-review": "review", "reclaim": "ready", "complete": "done"}[verb]
+                                    "request-review": "review", "reclaim": "ready", "complete": "done", "archive": "archived"}[verb]
         event(target, {"claim": "claimed", "block": "block_loop_detected" if again else "blocked",
-                       "request-review": "review_requested", "reclaim": "reclaimed", "complete": "completed"}[verb])
+                       "request-review": "review_requested", "reclaim": "reclaimed", "complete": "completed", "archive": "archived"}[verb])
         target["said"] = option("--summary") or " ".join(words[3:])
 else:
     world["calls"].append({"words": words, "prompt": "" if words[0].startswith("--") else sys.stdin.read()})

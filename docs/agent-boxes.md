@@ -23,6 +23,7 @@ ops-dispatch --job <job>
 2. The SSH server of the ops box ties the user `brain` to `ops-gate`, both in its own configuration and on the key: no terminal, no forwarding, no other command, and only from the brain's address.
 3. `ops-gate` takes 1 to 200 letters, digits, spaces, dots, dashes and underscores, splits them at the spaces and hands them to `agent-dispatch` through the one `sudo` rule that `brain` has.
 4. `agent-dispatch` checks them as it checks every caller.
+   Once the tracker is set up, it hands `card new` and `card comment` to the script that [files cards as issues](cards.md#what-the-brain-may-send).
 
 When the ops box gives no answer, the result has `status: failed` and `stop_reason: unreachable`.
 The request may still have arrived, so look before you repeat a build.
@@ -30,7 +31,7 @@ The request may still have arrived, so look before you repeat a build.
 ## From the ops box to the brain
 
 `agent` reaches `brain-gate` with `/etc/agent-box/brain.ssh_config`.
-It takes four requests:
+It takes five requests:
 
 - `publish <repo> <commit>`, with a tar of at most 128 MiB on standard input, replaces the copy of a repository under `/srv/agent-hub/mirrors`.
   The repository must be in `agent_box_mirror_repos`.
@@ -41,6 +42,7 @@ It takes four requests:
   A person decides whether the card goes any further.
 - `status`, with one JSON object of at most 256 KiB on standard input, replaces `/srv/agent-hub/status/status.json`, which `hermes` can only read.
   The [board](board.md#what-the-ops-box-tells) shows what is in it.
+- `cards`, with one JSON object of the same size, replaces `cards.json` beside it, which holds the [open cards of the tracker](cards.md#what-the-brain-sees).
 - `briefing` prints the [morning's briefing](board.md#the-mornings-briefing), or `{}`.
   `brain-gate` passes on its known fields only: a time, a text of at most 1500 characters and at most eight card ids.
 
@@ -51,6 +53,8 @@ MIRROR_PUBLISH="ssh -F /etc/agent-box/brain.ssh_config -- brain publish"
 CARD_COMMAND="ssh -F /etc/agent-box/brain.ssh_config -- brain card"
 ```
 
+The second one is `/usr/local/lib/agent-dispatch/cards.py file` when [cards are issues](cards.md#what-the-programs-of-the-ops-box-send), and then does not leave the ops box.
+
 What `brain-gate` prints comes from the less trusted side: treat it as data.
 
 ## What a captured brain can still do
@@ -60,6 +64,7 @@ What `brain-gate` prints comes from the less trusted side: treat it as data.
 - Ask about the house: every [statistic](agent-dispatch.md#house-analysis) that is not refused, and so when it uses power.
 - Ask the public web up to ten questions a day, have the [web reader](web-reader.md) open any public page for them, and be told something by a page that the answer quotes.
 - Start and stop builds within their daily cap; each ends as a pull request that a person merges.
+- Once the tracker is set up, file up to 60 [cards](cards.md) and 120 comments a day as the automation's account, on any subject and any card, and read the open ones; it cannot change, label or close one.
 - Send false alerts, which can restart a stack on the auto-heal list within the limits of `agent-dispatch`.
 - Use up the plan's usage limits and the daily caps.
 
@@ -89,6 +94,7 @@ The settings of a job stay in the files under `~/.config` that its unit names.
 - `agent_box_board` installs the [board on the phone](board.md).
 - `agent_box_enrichment` and `agent_box_briefing` start [what the notes say about a card](board.md#what-the-notes-say-about-a-card) and the [morning's briefing](board.md#the-mornings-briefing).
 - `agent_box_card_dispatch` installs the script that builds [labelled issues](card-dispatch.md), root-owned like the programs above, and starts nothing.
+- `agent_box_cards` keeps [cards as issues](cards.md): on the ops box it starts the units that show the brain the open ones, and on the brain it lets captured ideas go there.
 - `agent_box_infra_preview` starts the timer that [shows what a merge to this repository would change](board.md#what-a-merge-would-change).
 - `agent_box_builds` is how many cards build at the same time; raise it together with `builder_jobs` and [`BUILDER_JOBS`](builder.md).
 - `agent_box_search_model` lets QMD find a note by its meaning (`vec`) beside the search for words (`lex`).
