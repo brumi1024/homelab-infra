@@ -14,7 +14,7 @@ Nothing starts it yet: the [board](agent-dispatch.md#builds-from-the-board) stil
 | The owner adds `build` to an open issue | Yes |
 | The owner adds it again after a hand-back, with or without a new comment | Yes, and the same pull request goes on while it is open |
 | `build` set last by anyone else, even if the owner set it earlier | No |
-| The title changed after the label by anyone but the owner, or the body or a comment of the owner changed by anyone since the script first saw the label | No, label again |
+| The title changed after the label by anyone but the owner, a comment of the owner changed after it by anyone, or the body changed since the script first saw the label | No, label again |
 | A label from before the first run with `--live` | No, label again |
 | The label removed before the script saw it | No |
 | A closed issue | No |
@@ -33,10 +33,9 @@ When `build` is replaced, removed or exists twice, the script [stops](#stopping-
 
 ### What it cannot see
 
-Forgejo's timeline names who changed a title, and the script does not rely on it for a changed body or comment.
+Forgejo's API says who changed a title and when a comment was changed, and nothing about a changed body.
 A change of the body between the label and the script's first look is therefore not noticed.
-Neither is a comment of the owner that somebody else with write access edited before that look, because it keeps the owner's name.
-A workflow of the repository can do both, because on a push to a branch its token may write issues.
+Everybody with write access can make one, and so can a workflow of the repository, because on a push to a branch its token may write issues.
 Reload the page before you label: a label approves what is there, not what an older page shows.
 
 ## A card's way
@@ -61,6 +60,9 @@ What became of a pull request, its checks and its deploy comes from the [status 
 - The title and the body, as the script first saw them under the owner's label.
 - The comments of the owner's account since the last build started, or all of them before the first.
 - When the build goes on in a pull request whose checks are red, the end of the failed log from the status of the ops box, marked as output.
+
+HTML comments and invisible characters are left out of the title, the body and the comments, because the page does not show them to the owner.
+Attributes of HTML tags, titles of links and link definitions are not shown either and stay in, so look at the source of a card that a program wrote if it has any.
 
 A comment by anyone else, those of the script included, reaches no builder.
 A build that ended without a pull request starts anew with only the comments since then, so an answer has to make sense beside the title and the body; to keep it, put it into the body before you label.
@@ -105,7 +107,7 @@ As `agent`, put the variables above into `~/.config/card-dispatch.env` with mode
 ```
 
 `--dry` reads the state of `--live`.
-Before there is one, it also counts labels of any age and sees no change of a body or a comment; everything else is checked as with `--live`.
+Before there is one, it also counts labels of any age and sees no change of a body; everything else is checked as with `--live`.
 
 The first run with `--live` notes the newest event on the issues with the label, and only later ones count.
 A run whose steps did not all succeed goes on with the other cards, prints what failed and ends with 1; the next run tries again.
@@ -113,7 +115,7 @@ A start that was interrupted is not tried again: the card is blocked, because a 
 
 ## Stopping and starting
 
-The file `stop` in the state directory holds every start while it exists; builds that run are still handed back, and cards still closed.
+The file `stop` in the state directory holds every start while it exists; builds that run are still handed back, cards still closed, and texts under a label still noted.
 The script writes it when the label is not the one it knows or its state file is damaged, with the reason as its content, and a person can create it at any time.
 
 ```bash
