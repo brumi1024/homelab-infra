@@ -48,7 +48,7 @@ So its title and its body have to be plain text, and one of these refuses it, wi
 - an HTML tag, comment, declaration or entity: `<` before a letter, `/`, `!` or `?`, or a word between `&` and `;`
 - a link with a text of its own or a picture, which is `](` or `[[`; an address as it is stays allowed
 - the definition of a link or a footnote, which is `]:`
-- an address that the page shortens: of a commit, a file in one or a comparison of two, or of an issue or a pull request with a `?`, `#` or `|` part; the bare hash or number stays allowed
+- an address that the page shortens: of an issue, a pull request or a comparison with a `?`, `#` or `|` part, or of a commit with anything after its hash
 - anything after a code fence but the name of a language
 - a diagram or a formula: a code fence of `mermaid` or `math`, text between two `$`, or `\(` and `\[`
 - a table, because a page leaves out the cells of a row that is longer than its head
