@@ -71,7 +71,7 @@ CARD_COMMAND="/usr/local/lib/agent-dispatch/cards.py file"
 
 The five programs that make cards, which are the maintenance report, the diagnosis, the Renovate triage, the login check and the status of the estate, send `{"key", "title", "body"}` as before.
 The card goes to the inbox by the same code as `card new`, with its own limit of 60 an hour and 200 a day, so a brain that files without end holds up no finding.
-Here a try counts once the card is sent to Forgejo, so a wrong token or a day without Forgejo uses up nothing of the limit.
+Here only a card that Forgejo took counts, so a token that may not write or a day without Forgejo uses up nothing of the limit.
 Their keys are kept apart from those of `card new`, so a card of the brain cannot take the place of a finding either.
 
 A finding is not refused for its text, because nobody would see the refusal.

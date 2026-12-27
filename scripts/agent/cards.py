@@ -253,7 +253,7 @@ def file_card(tracker: Tracker, store: Store, way: str, card: Card) -> dict:
     entry, wanted, new = store.cards.get(name), digest(card.where, card.title, card.body), False
     if not entry or not entry["number"]:
         store.check(way)
-        # Each try of the brain counts, because it makes requests. One of a program counts once it sends, so that failures leave room for the next finding.
+        # Each try of the brain counts, because it makes requests. A finding counts once Forgejo took it, so that failures leave room for the next one.
         if way == "new":
             store.count(way)
         client = tracker.writer(card.where)
@@ -263,11 +263,11 @@ def file_card(tracker: Tracker, store: Store, way: str, card: Card) -> dict:
             # Written before the issue exists, so that an interrupted filing is looked for and not repeated.
             store.cards[name] = entry
             store.save()
-            if way == "file":
-                store.count(way)
             number = client.new(card.title, card.body)["number"]
         entry["number"] = number
         store.save()
+        if way == "file":
+            store.count(way)
         store.tell()
     where, number = entry["where"], entry["number"]
     said = "filed" if new else "filed earlier" if entry["digest"] == wanted else "filed earlier with another text, which stays"

@@ -466,15 +466,19 @@ class Findings(Case):
         self.run_it("publish")
         self.assertEqual(1, len(self.forgejo.said(INBOX, 1)))
 
-    def test_a_try_that_sends_nothing_does_not_count(self):
+    def test_only_a_finding_that_forgejo_took_counts(self):
         with mock.patch.dict(cards.LIMITS, {"file": (3, 3), "new": (3, 3), "comment": (3, 3)}):
-            for admin, broken in ((True, {}), (False, {("GET", ""): 503})):
+            for admin, broken in ((True, {}), (False, {("GET", ""): 503}), (False, {("POST", "issues"): 403})):
                 self.forgejo.admin, self.forgejo.broken = admin, broken
                 for _ in range(4):
                     self.assertEqual(1, self.run_it("file", sent=FINDING)[0])
             self.forgejo.broken = {}
-            for number in range(3):
-                self.assertEqual(0, self.run_it("file", sent=FINDING | {"key": f"k{number}"})[0])
+            self.assertEqual(0, self.run_it("file", sent=FINDING | {"key": "k0"})[0])
+            # The answer to this one is lost, and the next try finds the issue.
+            self.forgejo.lose = "after"
+            self.assertEqual([1, 0], [self.run_it("file", sent=FINDING | {"key": "k1", "title": "Another"})[0] for _ in range(2)])
+            self.assertEqual(0, self.run_it("file", sent=FINDING | {"key": "k2"})[0])
+            self.assertEqual(3, len(self.forgejo.issues[INBOX]))
             asked = len(self.forgejo.asked)
             self.assert_refused(self.run_it("file", sent=FINDING), "hourly_cap", 1)
             self.assertEqual(asked, len(self.forgejo.asked))
