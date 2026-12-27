@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import itertools
 import json
 import os
 import re
@@ -34,13 +35,15 @@ MAX_SUMMARY = 3000
 MAX_REQUEST = 32768
 BUSY_SECONDS = 120
 AGAIN = "so remove the label and add it again"
-# Where a page can keep text from its reader. A definition or a fence can also stand in a list or a quote.
-LEAD = r"^[ \t>*+\-\d.)]*"
+# Where a page can keep text from its reader. They match anywhere, also in code, because this script and the page can differ about the structure.
 HIDES = {
     "an HTML tag": r"<[A-Za-z/!?]",
-    "a link with a text of its own or a picture": r"\]\(",
-    "a link or footnote definition": LEAD + r"\[(?:[^\[\]\\]|\\[\s\S])*\]:",
-    "more than a language after a code fence": LEAD + r"(?:`{3,}(?=[^`\n]*$)|~{3,}(?!~))(?![ \t]*[\w+#.-]{0,20}[ \t]*$)",
+    "a link with a text of its own or a picture": r"\]\(|\[\[",
+    "a link or footnote definition": r"\]:",
+    "more than a language after a code fence": r"(?:(?<!`)`{3,}+|(?<!~)~{3,}+)(?![ \t]*[\w+#.-]{0,20}[ \t]*$)",
+    "a diagram or a formula": r"(?:```|~~~)[ \t]*(?i:mermaid|math)\b|\$[^$]*\$|\\[(\[]",
+    "a table": r"^(?=[ \t>*+\-\d.):|]*$)[^\n]*(?:\|[ \t]*:?-|-[ \t]*\||:-|-:)",
+    "a heading with braces": r"^[^\n#]*#+[ \t][^\n]*\{|\{[^\n{]*\n[ \t>]*(?:=+|-+)[ \t]*$",
     "front matter": r"\A\s*---",
 }
 GO_ON = f"To go on, write a comment if there is something to say, then add `{LABEL}`."
@@ -123,10 +126,12 @@ def start_label(issue: dict, events: list[dict], rule: Rule, note: dict) -> tupl
         if any(text["remarks"].get(comment) != body for comment, body in seen["remarks"].items()):
             raise No(f"a comment was changed after the label, {AGAIN}", label, loud=True)
     if author != rule.owner:
-        for place, part in (("title", visible(issue["title"])), ("body", visible(text["body"]))):
-            for what, pattern in HIDES.items():
-                if found := re.search(pattern, part, re.MULTILINE):
-                    line = part.count("\n", 0, found.start()) + 1
+        for place, part in (("title", issue["title"]), ("body", text["body"])):
+            part = part.replace("\r\n", "\n").replace("\r", "\n")
+            # The page takes a character that visible() drops or turns into a line break as it is.
+            for source, (what, pattern) in itertools.product((part, visible(part)), HIDES.items()):
+                if found := re.search(pattern, source, re.MULTILINE):
+                    line = source.count("\n", 0, found.start()) + 1
                     raise No(f"the {place} has {what} in line {line}, which can hide text from you, and a card of {author} "
                              "has to be plain text; change it, then remove the label and add it again", label, loud=True)
     if any(re.search("<[!?]", visible(part)) for part in (text["body"], *text["remarks"].values())):

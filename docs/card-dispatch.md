@@ -44,15 +44,20 @@ The owner approves what the page shows, and the builder reads the source.
 A card of the automation's account was written by a program, and the owner may never have seen its source.
 So its title and its body have to be plain text, and one of these refuses it, with the line in which it stands:
 
-- an HTML tag, comment or declaration, also in code: `<` before a letter, `/`, `!` or `?`
-- a link with a text of its own, or a picture; an address as it is stays allowed
-- the definition of a link or a footnote
+- an HTML tag, comment or declaration: `<` before a letter, `/`, `!` or `?`
+- a link with a text of its own or a picture, which is `](` or `[[`; an address as it is stays allowed
+- the definition of a link or a footnote, which is `]:`
 - anything after a code fence but the name of a language
+- a diagram or a formula: a code fence of `mermaid` or `math`, text between two `$`, or `\(` and `\[`
+- a table, because a page leaves out the cells of a row that is longer than its head
+- a heading with braces, which can hold attributes
 - front matter, which is a first line of dashes
+
+They count wherever they stand, also in code.
+The list follows what Forgejo is known to hide, so it is a net and no proof: only the source itself shows everything.
 
 A card that the owner opened is refused for an HTML comment or declaration only, because the owner wrote its source.
 That holds as long as nobody else changes its body, which everybody with write access can do before the label.
-What a comment inside a diagram or a formula says is not shown either, and no card is refused for it.
 
 ### What it cannot see
 

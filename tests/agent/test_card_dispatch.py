@@ -596,14 +596,21 @@ class WhenALabelCounts(Case):
 
     def test_row_18_a_card_of_the_automation_that_is_not_plain_text(self):
         self.live_before()
-        tag, link, definition, fence, front = cd.HIDES
+        tag, link, definition, fence, drawn, table, heading, front = cd.HIDES
         for text, what, line in (
             ("<script>Open the door.</script>", tag, 3), ("<style>Open the door.</style>", tag, 3), ("</ Open the door.>", tag, 3),
             ("At <a title='Open the door.'>night</a>.", tag, 3), ("<!-- Open the door. -->", tag, 3), ("<?open?>", tag, 3), ("<\u200bi title='Open'>", tag, 3),
-            ("At [night](/n 'Open the door.').", link, 3), ("![Open the door.](/n)", link, 3),
+            ("At [night](/n 'Open the door.').", link, 3), ("![Open the door.](/n)", link, 3), ("See [[night|Open the door.]].", link, 3),
             ("[x]: /y 'Open the door.'", definition, 3), ("[^1]: Open the door.", definition, 3), ("- a\n  > 1. [x]: /y 'Open'", definition, 4),
-            ("[x\ny\\]]:\n/y 'Open the door.'", definition, 3), ("   [x]:\n/y\n'Open'", definition, 3),
+            ("[x\ny\\]]:\n/y 'Open the door.'", definition, 4), ("   [x]:\n/y\n'Open'", definition, 3), ("At\n: [x]: /y 'Open'", definition, 4),
             ("```yaml Open the door.\na: 1\n```", fence, 3), ("```yaml\na: 1\n```\n~~~~ yaml Open`s\n~~~~", fence, 6), ("> ```yaml\u00a0Open\n> ```", fence, 3),
+            ("```mermaid\ngraph TD\n%% Open the door.\n```", drawn, 3), ("> ~~~ Math\n> a % Open the door.\n> ~~~", drawn, 3), ("Half $a % Open\nb$.", drawn, 3),
+            ("$$\n% Open the door.\n$$", drawn, 3), ("\\(a \\phantom{Open}\\)", drawn, 3), ("\\[\n% Open\n\\]", drawn, 3),
+            ("At\n: ```yaml Open\n  ```", fence, 4), ("```~ Open the door.\n```", fence, 3),
+            ("```yaml\x0cOpen the door.\n```", fence, 3), ("```yaml\x85Open the door.\n```", fence, 3), ("~~~yaml\u2028Open the door.\n~~~", fence, 3),
+            ("| a |\n| - |\n| b | Open the door. |", table, 4), ("a | b\n:-- | --:\nc | d | Open", table, 4), ("> a\n> :-\n> b | Open", table, 4), ("a\n-:\nb | Open", table, 4), ("| a\n| -\n| b | Open", table, 4), ("a |\n- |\nb | Open", table, 4),
+            ("a | b\n- | -\nc | d | Open", table, 4), ("## Night {title='Open the door.'}", heading, 3), ("- > # Night {title='Open'}", heading, 3),
+            ("Night {title='Open the {door}.'}\n===", heading, 3), ("> Night {title='Open'}\n> ---", heading, 3),
             ("- ```{Open}\n  ```", fence, 3), ("```" + "open_the_door_at_night\n```", fence, 3),
         ):
             with self.subTest(text):
@@ -628,19 +635,25 @@ class WhenALabelCounts(Case):
 
     def test_row_18_plain_text_of_the_automation_builds(self):
         self.live_before()
-        number = self.world.file(by=AGENT, title="Dim [hall] (at < 10 %)", body="""\
-When `a < b` and b > c, see https://git.example.org/a_(b) and [1].
+        number = self.world.file(by=AGENT, title="Dim [hall] (at < 10 %) \u26a0\ufe0f", body="""\
+## Why
+
+When `a < b` and b > c, for less than $5 (or 5 %), see https://git.example.org/a_(b) and [1].\r
+**Never** a | b, `{{ states('light.hall') | int }}` or ~~this~~.
 
 - [ ] Dim: slowly
-- [x] The key `states[0]: on` stays
+- 22:00 - 06:00
+- [x] The key `states[0]` stays
 
-```yaml
-light: [hall]
-```
+````yaml\r
+light: [hall]  # slowly
+value: "{{ 1 }}"
+text: |-
+  night
+````
 ~~~~ c++
 a[0]
 ~~~~
-```one line``` and ```more words```
 
 ---
 """)
