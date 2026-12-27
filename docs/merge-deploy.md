@@ -193,6 +193,7 @@ Give them an account of their own that can neither push to `main` nor administer
 ## Running it
 
 The [`agent_box`](agent-boxes.md) role installs the script root-owned on the ops box as `/usr/local/bin/merge-deploy`; after a change here, run `make baseline TAGS=agent_box APPLY=1`.
+Its client for Forgejo is `/usr/local/lib/agent-dispatch/forgejo_client.py`, which [builds from issues](card-dispatch.md) use as well.
 It runs as `agent`, which holds the credentials for the hosts.
 Other jobs and sessions of `agent` can change its state, its checkout and its units, so the rules above protect against a bad pull request, not against a captured `agent`.
 

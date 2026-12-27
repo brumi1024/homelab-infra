@@ -67,6 +67,7 @@ Files that steer an agent or run by themselves, such as `AGENTS.md`, `Makefile` 
 
 Until you have read the diff, let CI run it and nothing else.
 A checkout of the branch on the agent box or a desktop machine would run unread code beside real credentials: `make`, a test, an editor that loads the project's settings, or an agent that reads its instructions is enough.
+One that was built from an issue begins with `Card: #<number>`; see [card-dispatch.md](card-dispatch.md).
 Ask for a correction with `--resume <job>`, which gives the builder the open pull request with everything pushed to it since.
 
 CI runs the same unread code, so a self-hosted runner needs the same lock; see [forgejo-runner.md](forgejo-runner.md).

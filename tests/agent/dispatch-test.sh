@@ -449,6 +449,24 @@ expect 'stop' "$out" --arg job "$hanging_job" '.status == "ok" and .job_id == $j
 grep -qxF "stop $state/jobs/$hanging_job $projects --config $repo_env_dir" "$build_log" || fail "stop call: $(tail -n1 "$build_log")"
 await "$hanging_job" > /dev/null
 await "$second_job" > /dev/null
+
+# A build can name the issue it is for, which the router has no use for.
+out=$(dispatch 'make a change' ha-config change --issue 12)
+issue_job=$(jq -r .job_id <<<"$out")
+await "$issue_job" > /dev/null
+expect 'the issue is recorded' "$(cat "$state/jobs/$issue_job/request.json")" '.issue == 12 and .card == null'
+expect 'a change without an issue' "$(cat "$state/jobs/$second_job/request.json")" '.issue == null'
+for bad in 0 012 -1 1.5 '1;x' 1234567890; do
+    out=$(dispatch 'make a change' ha-config change --issue "$bad") && fail "issue $bad accepted"
+    expect 'issue number' "$out" '.status == "blocked" and .stop_reason == "usage" and .job_id == null'
+done
+out=$(routed 'make a change' ha-config change --issue 12) && fail 'the router named an issue'
+expect 'no issue from the router' "$out" '.status == "blocked" and .stop_reason == "usage" and .job_id == null'
+for other in 'homelab-infra change' 'ha-config read'; do
+    # shellcheck disable=SC2086  # two arguments
+    out=$(dispatch 'make a change' $other --issue 12) && fail "$other took an issue"
+    expect 'issues go with changes of ha-config' "$out" '.status == "blocked" and .stop_reason == "usage" and .job_id == null'
+done
 rm -rf "$projects/komodo-app-stacks" "$projects/ha-config"
 
 look() {

@@ -14,7 +14,7 @@
   ansible.builtin.stat:
     path: "{{ item.dest }}"
     checksum_algorithm: sha256
-  loop: "{{ agent_box_files[agent_box_mode] }}"
+  loop: "{{ agent_box_root_files }}"
   loop_control:
     label: "{{ item.dest }}"
   register: agent_box_installed

@@ -557,7 +557,7 @@ class MapTest(unittest.TestCase):
 
     def test_what_the_role_installs_leads_to_the_role(self):
         variables = yaml.safe_load((ROOT / "ansible/roles/agent_box/vars/main.yml").read_text())
-        installed = [f"scripts/{file['src']}" for files in variables["agent_box_files"].values() for file in files]
+        installed = [f"scripts/{file['src']}" for files in (*variables["agent_box_files"].values(), variables["agent_box_card_dispatch_files"]) for file in files]
         installed += [str(path.relative_to(ROOT)) for path in (ROOT / "scripts/agent/box").rglob("*") if path.is_file()]
         for path in installed:
             self.assertEqual([BOX], RULES(path), path)

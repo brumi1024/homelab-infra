@@ -152,10 +152,10 @@ class World:
         for number, picture in enumerate(files, 1):
             (out / f"picture-{number}.png").write_bytes(picture)
 
-    def run(self, action="build", job=JOB, resume=None):
+    def run(self, action="build", job=JOB, resume=None, **fields):
         directory = self.jobs / job
         directory.mkdir(exist_ok=True)
-        (directory / "request.json").write_text(json.dumps({"repo": "stacks", "mode": "change", "resume_of": resume}))
+        (directory / "request.json").write_text(json.dumps({"repo": "stacks", "mode": "change", "resume_of": resume} | fields))
         (directory / "prompt").write_text("Greet the reader.")
         output = io.StringIO()
         arguments = ["build_change.py", action, str(directory), str(self.checkout), "--config", str(self.root / "config")]
@@ -561,6 +561,21 @@ class Forgejo(Case):
         self.assertEqual(self.world.git("log", "--format=%P", shown, cwd=self.world.origin), "")
         self.assertEqual([ref for ref in self.world.refs() if "pictures" in ref],
                          [f"refs/heads/builder-pictures/{name}" for name in (JOB, recent, "kept-by-hand")])
+
+    def test_the_pull_request_of_a_card_names_that_issue_and_no_other(self):
+        self.world.write({"a.txt": "a\n"})
+        self.world.hand_over(self.world.patch(), title="Fix #3", description="Closes #3, owner/home#4 and https://git.example.org/owner/home/issues/5.",
+                             followups=["Resolves !6"])
+        self.assertEqual(self.world.run(issue=12)["status"], "ok")
+        title, body = self.options()
+        self.assertTrue(body.startswith("Card: #12\n\nCloses #\u200b3,"), body)
+        message = self.world.git("log", "-1", "--format=%B", f"refs/for/main/builder/{JOB}", cwd=self.world.origin)
+        for text in (title, body.removeprefix("Card: #12"), message):
+            self.assertNotRegex(text, r"[#!][0-9]|/issues/[0-9]")
+
+        self.world.hand_over(self.world.patch(), description="See #3.")
+        self.world.run(job=NEXT_JOB)
+        self.assertTrue(self.options()[1].startswith("See #3."))
 
     def test_a_long_description_still_fits_a_push_option(self):
         self.world.write({"a.txt": "a\n"})

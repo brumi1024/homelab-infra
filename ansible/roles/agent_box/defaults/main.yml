@@ -69,6 +69,10 @@ agent_box_remote_control: []
 # needs ~/.config/merge-deploy.env and a checkout, see docs/merge-deploy.md.
 agent_box_merge_deploy: false
 
+# Ops: install card_dispatch.py, which builds the issues that the owner labelled.
+# Nothing calls it, and with --dry it only reads. See docs/card-dispatch.md.
+agent_box_card_dispatch: false
+
 # Ops: after a merge to this repository, make Ansible's dry run and show it on
 # the board. It needs a checkout of its own, see docs/board.md.
 agent_box_infra_preview: false

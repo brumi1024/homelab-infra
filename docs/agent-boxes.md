@@ -88,6 +88,7 @@ The settings of a job stay in the files under `~/.config` that its unit names.
 - `agent_box_hermes_plugin` installs [`brain-guard`](#readers-and-a-limit-on-skill-reviews), and `agent_box_hindsight` the [memory](#memory-with-hindsight).
 - `agent_box_board` installs the [board on the phone](board.md).
 - `agent_box_enrichment` and `agent_box_briefing` start [what the notes say about a card](board.md#what-the-notes-say-about-a-card) and the [morning's briefing](board.md#the-mornings-briefing).
+- `agent_box_card_dispatch` installs the script that builds [labelled issues](card-dispatch.md), root-owned like the programs above, and starts nothing.
 - `agent_box_infra_preview` starts the timer that [shows what a merge to this repository would change](board.md#what-a-merge-would-change).
 - `agent_box_builds` is how many cards build at the same time; raise it together with `builder_jobs` and [`BUILDER_JOBS`](builder.md).
 - `agent_box_search_model` lets QMD find a note by its meaning (`vec`) beside the search for words (`lex`).
