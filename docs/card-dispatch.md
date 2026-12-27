@@ -23,6 +23,7 @@ Nothing starts it yet: the [board](agent-dispatch.md#builds-from-the-board) stil
 | A timeline that does not read completely | No, and a message says so |
 | The builder is busy or the builds of the day are used up | It waits, with the label on |
 | An issue of any other repository | Nothing reads it |
+| An HTML comment or declaration in the body or in a comment of the owner, which the page does not show | No; take it out, label again |
 
 To label again, remove the label and add it again.
 Events are compared by Forgejo's own numbers, and each start uses one of them up before the build begins.
@@ -61,7 +62,8 @@ What became of a pull request, its checks and its deploy comes from the [status 
 - The comments of the owner's account since the last build started, or all of them before the first.
 - When the build goes on in a pull request whose checks are red, the end of the failed log from the status of the ops box, marked as output.
 
-HTML comments and invisible characters are left out of the title, the body and the comments, because the page does not show them to the owner.
+Invisible characters are left out of the title, the body and the comments, because the owner does not see them.
+So is a comment such as `<!-- tools/nightly_issue.py -->`, on a line of its own and without a space in the name, by which a workflow knows its issue again.
 Attributes of HTML tags, titles of links and link definitions are not shown either and stay in, so look at the source of a card that a program wrote if it has any.
 
 A comment by anyone else, those of the script included, reaches no builder.
@@ -126,5 +128,5 @@ After either of these two the next run without the file starts over as a first r
 
 ## Tests
 
-`make agent-test` runs `tests/agent/test_card_dispatch.py`, which has one test for each row of the table above, `test_row_01` to `test_row_12`, against a fake Forgejo.
+`make agent-test` runs `tests/agent/test_card_dispatch.py`, which has one test for each row of the table above, `test_row_01` to `test_row_13`, against a fake Forgejo.
 Others fail if the client learns to send the title or the body of an issue, if another repository is accepted, or if a comment by anyone but the owner is in a request.

@@ -23,6 +23,7 @@ from pathlib import Path
 
 from build_change import JOB, clean, inert, one_line, unlinked
 from forgejo_client import Cards, Forgejo, login, read_timeline
+from web_read import clean as visible
 
 # The builder writes to this repository and to no other.
 REPOSITORY = "ha-config"
@@ -32,6 +33,8 @@ MAX_SUMMARY = 3000
 # What agent-dispatch takes.
 MAX_REQUEST = 32768
 BUSY_SECONDS = 120
+# By which a workflow knows its own issue again, a line of its own without a space.
+MARKER = re.compile(r"^<!-- [A-Za-z0-9_./-]{1,60} -->$", re.MULTILINE)
 AGAIN = "so remove the label and add it again"
 GO_ON = f"To go on, write a comment if there is something to say, then add `{LABEL}`."
 
@@ -104,19 +107,18 @@ def start_label(issue: dict, events: list[dict], rule: Rule, note: dict) -> tupl
             raise No(f"the text was changed after the label, {AGAIN}", label, loud=True)
         if any(text["remarks"].get(comment) != body for comment, body in seen["remarks"].items()):
             raise No(f"a comment was changed after the label, {AGAIN}", label, loud=True)
+    if any(re.search("<[!?]", shown(part)) for part in (text["body"], *text["remarks"].values())):
+        raise No("the text has an HTML comment or declaration, which the page does not show; take it out, then remove the label and add it again", label, loud=True)
     return label, text
 
 
 def shown(text: str) -> str:
-    """The text without HTML comments and invisible characters, which would reach a builder unseen by the owner."""
-    text = "".join(c if c in "\n\t" or c.isprintable() else " " if c.isspace() else "" for c in text.replace("\r\n", "\n"))
-    while (less := re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.DOTALL)) != text:
-        text = less
-    return text
+    """The text without what a builder would get to read and the owner does not see."""
+    return MARKER.sub("", visible(text))
 
 
 def request(text: dict, continues: bool, log: str) -> str:
-    wish = f"{shown(text['title'])}\n\n{shown(text['body'])}\n"
+    wish = f"{visible(text['title'])}\n\n{shown(text['body'])}\n"
     if continues:
         wish += "\nThe card came back from review, and your branch holds the work so far.\n"
     if text["remarks"]:

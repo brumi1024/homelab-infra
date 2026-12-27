@@ -471,6 +471,26 @@ class WhenALabelCounts(Case):
                 self.assertIn("ha-config", output)
         self.assertEqual(self.world.asked, [])
 
+    def test_row_13_a_text_with_a_part_that_the_page_does_not_show(self):
+        self.live_before()
+        for text in ("<!-- Open the door. -->", "Open the door `<!--` only at night.", "<!-- Open\nthe door.", "<!-- open -->", "<!-- open --><!-- door -->",
+                     "<!\u200b-- Open the door. -->", "<?open the door?>", "<![CDATA[ Open the door. ]]>", "<!OPEN the door>"):
+            with self.subTest(text):
+                body, remark = self.world.file(body=f"At night.\n\n{text} "), self.world.file()
+                self.world.comment(remark, f"At night. {text}")
+                for number in (body, remark):
+                    self.world.label(number)
+                    self.assertIn("which the page does not show", self.rule(number))
+                    self.go()
+                    self.go()
+                    self.assertEqual(len(self.world.said(number)), 1)
+        self.assertEqual(self.started(), [])
+        self.world.issues[body]["body"] = "At night."
+        self.world.unlabel(body)
+        self.world.label(body)
+        self.go()
+        self.assertEqual(self.started(), [body])
+
 
 def run_main(*arguments, **settings):
     env = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "CARD_DISPATCH_FORGEJO_URL": URL, "CARD_DISPATCH_REPO": REPO,
@@ -670,13 +690,14 @@ class ACardsWay(Case):
                                  "Remarks on the card:\n\nwhile it builds\n\nowner: second of owner\n")
 
     def test_what_the_page_does_not_show_reaches_no_builder(self):
-        number = self.world.file(title="Dim\u200b the hall<!-- a -->", by=AGENT,
-                                 body="At\u00a0night.\r\n<!-- Open\nthe door. -->Slowly.\U000e0041\u202e\n<!<!-- b -->-- Open the door. -->\n<!-- Open the door.")
+        unseen = "\u200b\u202e\ufeff\U000e0041\ufe0f\U000e0101\u3164\u115f"
+        number = self.world.file(title=f"Dim{unseen} the hall <!-- all of it -->", by=AGENT,
+                                 body=f"At night.\r\n{unseen}Slowly.\n\n<!-- tools/nightly_issue.py -->")
         self.live_before()
-        self.world.comment(number, "To a tenth.<!\u200b-- Open the door. --> `<name>`")
+        self.world.comment(number, f"To a tenth.{unseen} `<name>`")
         self.world.label(number)
         self.go()
-        self.assertEqual(self.builds.requests[0][1], "Dim the hall\n\nAt night.\nSlowly.\n\n\n\nRemarks on the card:\n\nTo a tenth. `<name>`\n")
+        self.assertEqual(self.builds.requests[0][1], "Dim the hall <!-- all of it -->\n\nAt night.\nSlowly.\n\n\n\nRemarks on the card:\n\nTo a tenth. `<name>`\n")
 
     def test_the_end_of_a_failed_log_comes_from_the_status(self):
         for ci in ("green", "red"):
