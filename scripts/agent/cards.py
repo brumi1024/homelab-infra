@@ -224,15 +224,17 @@ def settle(tracker: Tracker, store: Store) -> None:
 
 def file_card(tracker: Tracker, store: Store, way: str, card: Card) -> dict:
     """File a card once for its key; a key that is known changes nothing."""
-    entry, wanted, new = store.cards.get(card.key), digest(card.where, card.title, card.body), False
+    # The brain and the programs have keys of their own, so that a card of the brain cannot stand in for a finding.
+    name = f"{way} {card.key}"
+    entry, wanted, new = store.cards.get(name), digest(card.where, card.title, card.body), False
     if not entry or not entry["number"]:
         store.count(way)
         client = tracker.writer(card.where)
         number = tracker.find(entry, {known["number"] for known in store.cards.values() if known["where"] == entry["where"]}) if entry else 0
         if new := not number:
-            entry = {"where": card.where, "number": 0, "at": time.time(), "by": way, "digest": wanted, "note": shown(card.note)}
+            entry = {"where": card.where, "number": 0, "at": time.time(), "digest": wanted, "note": shown(card.note)}
             # Written before the issue exists, so that an interrupted filing is looked for and not repeated.
-            store.cards[card.key] = entry
+            store.cards[name] = entry
             store.save()
             number = client.new(card.title, card.body)["number"]
         entry["number"] = number

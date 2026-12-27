@@ -388,6 +388,11 @@ class Findings(Case):
             self.assertEqual((0, "inbox", 1, new), (code, *(answer["card"][name] for name in ("where", "number", "new"))))
         self.assertEqual([("POST", f"{INBOX}/issues", {"title": FINDING["title"], "body": FINDING["body"]})], self.forgejo.changes())
 
+    def test_a_card_of_the_brain_holds_up_no_finding(self):
+        self.assertEqual(0, self.new(**FINDING | {"where": "inbox", "body": "All is well."})[0])
+        code, answer = self.run_it("file", sent=FINDING)
+        self.assertEqual((0, True, FINDING["body"]), (code, answer["card"]["new"], self.forgejo.issues[INBOX][-1]["body"]))
+
     def test_one_that_is_not_plain_is_filed_and_loses_nothing(self):
         texts = [text for refused, _ in HIDDEN.values() for text in refused]
         for count, text in enumerate(texts):
@@ -420,7 +425,7 @@ class Findings(Case):
         self.run_it("file", sent=FINDING | {"body": "See <b>."})
         self.forgejo.issues[INBOX][0]["deleted"] = True
         self.run_it("publish")
-        self.assertEqual("", json.loads((self.home / ".local/state/cards/filed.json").read_text())["cards"][FINDING["key"]]["note"])
+        self.assertEqual("", json.loads((self.home / ".local/state/cards/filed.json").read_text())["cards"][f"file {FINDING['key']}"]["note"])
 
     def test_a_title_is_made_to_fit(self):
         for count, (title, wanted) in enumerate({" a\n b ": "a b", "t" * 130: "t" * 120, "\U0001f600" * 100: "\U0001f600" * 63, "": "Card k3", "-x": "-x"}.items()):
