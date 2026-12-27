@@ -609,7 +609,9 @@ class WhenALabelCounts(Case):
             ("At\n: ```yaml Open\n  ```", fence, 4), ("```~ Open the door.\n```", fence, 3),
             ("```yaml\x0cOpen the door.\n```", control, 3), ("```yaml\x85Open the door.\n```", control, 3), ("~~~yaml\u2028Open the door.\n~~~", control, 3),
             ("a|b\n---\x0c|\x0c---\nc|d|Open", control, 4), ("##\x0bNight {title='Open'}", control, 3), ("Night \u202eOpen", control, 3), ("At\u200b night.", control, 3),
-            (f"{URL}/{REPO}/commit/{'0a' * 20}?open-the-door", address, 3), (f"{URL}/{REPO}/issues/5?open-the-door", address, 3),
+            (f"{URL}/{REPO}/commit/{'0a' * 20}?open-the-door", address, 3), (f"{URL}/{REPO}/tree/0a1b2c3/open-the%zzdoor", address, 3),
+            (f"{URL}/{REPO}/blob/0a1b2c3#open-the-door", address, 3), (f"{URL}/{REPO}/issues/5|open-the-door", address, 3),
+            (f"{URL}/{REPO}/issues/{'5' * 300}?open", address, 3), (f"{URL}/{REPO}/pulls/5/commits/0a1b2c3#open", address, 3), (f"{URL}/{REPO}/issues/5?open-the-door", address, 3),
             (f"{URL}/{REPO}/pulls/5/files#open-the-door", address, 3), (f"{URL}/{REPO}/compare/abcdef0...abcdef1#open", address, 3),
             ("| a |\n| - |\n| b | Open the door. |", table, 4), ("a | b\n:-- | --:\nc | d | Open", table, 4), ("> a\n> :-\n> b | Open", table, 4), ("a\n-:\nb | Open", table, 4), ("| a\n| -\n| b | Open", table, 4), ("a |\n- |\nb | Open", table, 4),
             ("a | b\n- | -\nc | d | Open", table, 4), ("## Night {title='Open the door.'}", heading, 3), ("- > # Night {title='Open'}", heading, 3),
@@ -642,7 +644,8 @@ class WhenALabelCounts(Case):
 ## Why
 
 When `a < b` and b > c, for less than $5 (or 5 %), see https://git.example.org/a_(b)?c=d&e=f#g and [1].\r
-Is it https://git.example.org/owner/ha-config/issues/5? Since 0a1b2c3d4e.
+Is it https://git.example.org/owner/ha-config/issues/5? Since 0a1b2c3d4e, or https://git.example.org/owner/ha-config/commit/0a1b2c3d4e.
+As in https://git.example.org/owner/ha-config/pulls/5/files and https://git.example.org/owner/ha-config/blob/main/a.yaml?b#c.
 **Never** a | b, `{{ states('light.hall') | int }}` or ~~this~~.
 
 - [ ] Dim: slowly

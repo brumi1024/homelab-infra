@@ -48,7 +48,7 @@ So its title and its body have to be plain text, and one of these refuses it, wi
 - an HTML tag, comment, declaration or entity: `<` before a letter, `/`, `!` or `?`, or a word between `&` and `;`
 - a link with a text of its own or a picture, which is `](` or `[[`; an address as it is stays allowed
 - the definition of a link or a footnote, which is `]:`
-- an address that the page shortens: one with a whole commit hash, or of an issue, a pull request or a comparison with a `?` or `#` part
+- an address that the page shortens: of an issue, a pull request or a comparison with a `?`, `#` or `|` part, or of a commit with anything after its hash
 - anything after a code fence but the name of a language
 - a diagram or a formula: a code fence of `mermaid` or `math`, text between two `$`, or `\(` and `\[`
 - a table, because a page leaves out the cells of a row that is longer than its head
@@ -56,7 +56,8 @@ So its title and its body have to be plain text, and one of these refuses it, wi
 - front matter, which is a first line of dashes
 
 They count wherever they stand, also in code.
-The list follows what Forgejo is known to hide, so it is a net and no proof: only the source itself shows everything.
+The list follows the source of Forgejo 17, and a later version can hide something else.
+It is a net and no proof: only the source of the card shows everything.
 
 A card that the owner opened is refused for an HTML comment or declaration only, because the owner wrote its source.
 That holds as long as nobody else changes its body, which everybody with write access can do before the label.
