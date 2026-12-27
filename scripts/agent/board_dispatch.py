@@ -50,12 +50,18 @@ FILINGS = "filings"
 RETRY_SECONDS = 600
 HOUSE, INBOX = "ha-config", "inbox"
 # What cards.py takes, and the title when no other one passes there.
-MAX_TITLE, MAX_TITLE_BYTES = 120, 255
+MAX_TITLE, MAX_TITLE_BYTES, MAX_COMMENT = 120, 255, 8000
+# Why it refuses something for what it is, so that asking again changes nothing.
+FINAL = {"usage", "hidden_title", "hidden_body"}
 UNTITLED = "A captured idea"
 
 
 class Failed(Exception):
     """A command did not do what was asked; the card stays as it is and the next pass tries again."""
+
+
+class Refused(Exception):
+    """The tracker does not take this, however often it is asked."""
 
 
 @dataclass(frozen=True)
@@ -334,6 +340,17 @@ def suggest(board: Board, dispatch: Dispatcher, notes: Notes) -> None:
         print(f"board_dispatch: no text proposed: {error}", file=sys.stderr)
 
 
+def comments(head: str, text: str) -> list[str]:
+    """A text as comments that each fit, cut between lines or words where there are any."""
+    parts, most = [], MAX_COMMENT - len(head) - 30
+    while len(text) > most:
+        cut = next((at for sign in "\n " if (at := text.rfind(sign, most // 2, most)) > 0), most)
+        parts.append(text[:cut])
+        text = text[cut:]
+    parts.append(text)
+    return [f"{head}{f', part {number} of {len(parts)}' if len(parts) > 1 else ''}:\n\n{part}" for number, part in enumerate(parts, 1)]
+
+
 def draft(card: dict, outline: dict | None, why: str) -> dict:
     """What to file for a captured idea: the titles in the order in which they are tried, the text, and the comments after it."""
     body = card["body"] or ""
@@ -346,7 +363,12 @@ def draft(card: dict, outline: dict | None, why: str) -> dict:
     day = time.strftime("%Y-%m-%d", time.gmtime(card.get("created_at") or time.time()))
     return {"key": f"capture:{day}:{hashlib.sha256(captured.encode()).hexdigest()[:32]}", "where": HOUSE if repo == HOUSE else INBOX,
             "titles": [title for title in titles if title], "body": f"Repo: {repo}\n\n{text}" if repo not in ("", HOUSE) else text,
-            "comments": [f"As captured:\n\n{captured}"], "replaced": False, "filed": None, "said": 0, "told": False}
+            "comments": comments("As captured", captured), "replaced": False, "filed": None, "said": 0, "told": False}
+
+
+def accepted(result: dict, what: str) -> None:
+    if result["status"] != "ok":
+        raise (Refused if result["stop_reason"] in FINAL else Failed)(f"{what}: {result['summary']}")
 
 
 def file_capture(board: Board, dispatch: Dispatcher, notes: Notes, card: str, plan: dict) -> None:
@@ -357,20 +379,19 @@ def file_capture(board: Board, dispatch: Dispatcher, notes: Notes, card: str, pl
         if result["status"] == "ok":
             plan["filed"] = {name: result["card"][name] for name in ("where", "number", "url")}
         elif result["stop_reason"] == "hidden_title" and len(plan["titles"]) > 1:
-            plan["comments"].append(f"A title that is not plain:\n\n{plan['titles'].pop(0)}")
+            plan["comments"] += comments("A title that is not plain", plan["titles"].pop(0))
         elif result["stop_reason"] == "hidden_body" and not plan["replaced"]:
-            plan["comments"].append(f"The text as it was proposed:\n\n{plan['body']}")
+            plan["comments"] += comments("The text as it was proposed", plan["body"])
             plan["replaced"] = True
             plan["body"] = (f"The proposed text is not plain: {result['summary'].partition(',')[0]}.\n"
                             "The first comment has the words as they were captured, and a later one has the proposed text.")
         else:
-            raise Failed(f"not filed: {result['summary']}")
+            accepted(result, "not filed")
         notes.write(card, draft=plan)
     where, number, url = plan["filed"].values()
     for text in plan["comments"][plan["said"]:]:
         result = dispatch("card", "comment", where, str(number), prompt=text)
-        if result["status"] != "ok":
-            raise Failed(f"no comment on {where} {number}: {result['summary']}")
+        accepted(result, f"no comment on {where} {number}")
         plan["said"] += 1
         notes.write(card, draft=plan)
     if not plan["told"]:
@@ -395,7 +416,7 @@ def bring(board: Board, dispatch: Dispatcher, notes: Notes) -> None:
         return
     for card in captured:
         note = notes.read(card["id"])
-        # One with another note was proposed or built on the board, and stays there.
+        # One with another note was proposed or built on the board, or the tracker refused it, and stays there.
         if note and "asked" not in note or not note and asked:
             continue
         try:
@@ -413,7 +434,14 @@ def bring(board: Board, dispatch: Dispatcher, notes: Notes) -> None:
             elif "draft" not in note:
                 note = {"draft": draft(card, None, "the request for it was interrupted")}
             notes.write(card["id"], draft=note["draft"])
-            file_capture(board, dispatch, notes, card["id"], note["draft"])
+            try:
+                file_capture(board, dispatch, notes, card["id"], note["draft"])
+            except Refused as refused:
+                filed = note["draft"]["filed"]
+                board.comment(card["id"], f"This did not get to the tracker as a whole: {refused}. It stays here, and nothing tries it again."
+                              + (f" The tracker has {filed['url']}." if filed else ""))
+                notes.write(card["id"], asked=None, draft=None, refused=now)
+                print(f"board_dispatch: {card['id']} stays on the board: {refused}", file=sys.stderr)
         except (Failed, subprocess.TimeoutExpired, KeyError, TypeError, ValueError) as error:
             wait = RETRY_SECONDS
             print(f"board_dispatch: {card['id']} stays on the board for now: {error}", file=sys.stderr)

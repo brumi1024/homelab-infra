@@ -29,6 +29,7 @@ import cards  # noqa: E402
 import cards_read  # noqa: E402
 import estate_status as es  # noqa: E402
 import plain_text as pt  # noqa: E402
+import web_read  # noqa: E402
 from test_board_dispatch import FAKE  # noqa: E402
 from test_card_dispatch import AGENT, BUILD, HIDDEN, OWNER, World  # noqa: E402
 
@@ -37,6 +38,8 @@ NOW = 1_800_000_000
 LINUX = Path("/proc/uptime").exists()
 FIELDS = {"status", "summary", "artifacts", "approval", "followups", "job_id", "session_id", "repo", "mode", "cost_usd", "duration_ms", "stop_reason", "card"}
 GOOD = {"key": "idea:hall", "where": "ha-config", "title": "Dim the hall", "body": "Goal: at night, to a tenth.\n\n- after ten"}
+# How a text that is not plain stands in a comment.
+BLOCK = re.compile(r"[^\n]+:\n\n(`{3,})\n(.*)\n\1", re.DOTALL)
 FINDING = {"key": "maint:disk:2027-01-01", "title": "Maintenance check fails: disk", "body": "The check `disk` fails."}
 # Gives the words to the real agent-dispatch, as sudo would.
 SUDO = """#!/bin/sh
@@ -63,7 +66,7 @@ class Forgejo:
     def __init__(self):
         self.issues: dict[str, list[dict]] = {HOUSE: [], INBOX: []}
         self.asked, self.tokens = [], set()
-        self.admin, self.lose, self.broken, self.clock, self.on_list = False, "", {}, 0, lambda: None
+        self.admin, self.has_issues, self.lose, self.broken, self.clock, self.on_list = False, True, "", {}, 0, lambda: None
         world = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -129,7 +132,9 @@ class Forgejo:
             return self.broken.get((method, rest), 404), {}
         issues = self.issues[repo]
         if (method, rest) == ("GET", ""):
-            return (200, {"permissions": {"admin": self.admin, "push": True, "pull": True}}) if not path.endswith("/") else (404, {})
+            return (200, {"permissions": {"admin": self.admin, "push": True, "pull": True}, "has_issues": self.has_issues}) if not path.endswith("/") else (404, {})
+        if not self.has_issues:
+            return 404, {}
         if (method, rest) == ("POST", "issues"):
             number = self.file(repo, content["title"].strip(), content["body"])
             return 201, self.shown(issues[number - 1])
@@ -189,6 +194,14 @@ class Case(unittest.TestCase):
 
     def new(self, **fields) -> tuple[int, dict]:
         return self.run_it("new", sent=GOOD | fields)
+
+    def assert_harmless(self, said: str) -> None:
+        """A comment is plain, but for the mark that keeps a name from notifying, or each text in it that is not stands in a code block."""
+        rest = re.sub(BLOCK, "", said)
+        self.assertIsNone(pt.refusal("", rest.replace("@\u200b", "@")), said)
+        for fence, text in BLOCK.findall(said):
+            self.assertNotIn(fence, text)
+            self.assertEqual(web_read.clean(text), text)
 
     def assert_refused(self, answer: tuple[int, dict], reason: str = "usage", code: int = 2):
         self.assertEqual((code, "blocked", reason, None), (answer[0], answer[1]["status"], answer[1]["stop_reason"], answer[1]["card"]))
@@ -357,10 +370,25 @@ class Comment(Case):
         self.assertEqual(["It dims now.", "Again."], self.forgejo.said(HOUSE, 1))
 
     def test_it_hides_nothing_and_calls_nobody(self):
-        self.run_it("comment", "ha-config", "1", sent="a\u202eb <!-- c --> ![d](e) @owner\x07")
-        [said] = self.forgejo.said(HOUSE, 1)
-        self.assertNotRegex(said, r"<!|!\[|@owner|[\u202e\x07]")
-        self.assertEqual("ab <!-- c --> ![d](e) @owner", said.replace("\u200b", ""))
+        self.run_it("comment", "ha-config", "1", sent="\n  For @owner,\u202e a\ufe0f line.\x07\n\n- `x`\n")
+        self.assertEqual(["  For @\u200bowner, a line.\n\n- `x`"], self.forgejo.said(HOUSE, 1))
+
+    def test_a_text_that_is_not_plain_stands_as_it_was_written_in_a_code_block(self):
+        texts = [text for refused, _ in HIDDEN.values() for text in refused]
+        texts += ["See [the docs](https://elsewhere.example.org).", "[//]: # (words)", "```mermaid\n%% words\n```", "a\n````\n<b>\n`````\n@owner", "<\u200bb>", "<\xa0b> <b>"]
+        for text in texts:
+            with self.subTest(text=text), mock.patch.dict(cards.LIMITS, {"comment": (999, 999)}):
+                number = self.forgejo.file(HOUSE, "A card")
+                self.assertEqual(0, self.run_it("comment", "ha-config", str(number), sent=text)[0])
+                [said] = self.forgejo.said(HOUSE, number)
+                self.assert_harmless(said)
+                written = web_read.clean(text).strip("\n").rstrip()
+                if pt.refusal("", written):
+                    self.assertRegex(said, r"^This comment has .+, so it stands here as it was written:\n\n```")
+                    self.assertEqual([written], [block for _, block in BLOCK.findall(said)])
+                else:
+                    self.assertEqual(written, said.replace("@\u200b", "@"))
+        self.assertIn("\n\n``````\na\n````\n<b>\n`````\n@owner\n``````", self.forgejo.said(HOUSE, len(self.forgejo.issues[HOUSE]) - 2)[0])
 
     def test_what_is_no_card_or_no_text_is_refused(self):
         for words, sent in ((("ha-config", "3"), "x"), (("ha-config", "9"), "x"), (("ha-config", "0"), "x"), (("ha-config", "1/labels"), "x"), (("ha-config", "01"), "x"),
@@ -405,8 +433,10 @@ class Findings(Case):
             for issue in issues[2 * count:2 * count + 2]:
                 self.assertIsNone(pt.refusal(issue["title"], issue["body"]), issue)
             by_body = "".join(sign for sign in text.replace("\r\n", "\n") if sign in "\n\t" or sign.isprintable())
-            whole = issues[2 * count]["body"] + "".join(self.forgejo.said(INBOX, 2 * count + 1))
-            self.assertIn(re.sub(r"\s", "", by_body), re.sub(r"[\s\u200b]", "", whole))
+            said = self.forgejo.said(INBOX, 2 * count + 1) + self.forgejo.said(INBOX, 2 * count + 2)
+            for comment in said:
+                self.assert_harmless(comment)
+            self.assertIn(re.sub(r"\s", "", web_read.clean(by_body)), re.sub(r"\s", "", issues[2 * count]["body"] + "".join(said)))
         self.assertIn("a table in line 2", issues[2 * texts.index("a | b\n--- | ---\nc | d | Open")]["body"])
 
     def test_a_first_comment_that_fails_is_written_later(self):
@@ -418,7 +448,46 @@ class Findings(Case):
         self.forgejo.broken.clear()
         self.assertEqual(0, self.run_it("publish")[0])
         self.assertEqual(0, self.run_it("publish")[0])
-        self.assertEqual(["The text as it was sent:\n\nSee <\u200bb>."], self.forgejo.said(INBOX, 1))
+        self.assertEqual(["The text as it was sent, which has an HTML tag or entity in line 1:\n\n```\nSee <b>.\n```"], self.forgejo.said(INBOX, 1))
+
+    def test_a_first_comment_stays_owed_while_the_repository_does_not_answer(self):
+        self.forgejo.broken[("POST", "issues/1/comments")] = 500
+        self.run_it("file", sent=FINDING | {"body": "See <b>."})
+        self.forgejo.broken.clear()
+        self.forgejo.broken[("GET", "")] = 404
+        self.run_it("publish")
+        self.assertIn("waits for its first comment", self.errors.getvalue())
+        self.forgejo.broken.clear()
+        self.forgejo.has_issues = False
+        self.run_it("publish")
+        self.assertIn("waits for its first comment", self.errors.getvalue())
+        self.assertEqual([], self.forgejo.said(INBOX, 1))
+        self.forgejo.has_issues = True
+        self.run_it("publish")
+        self.assertEqual(1, len(self.forgejo.said(INBOX, 1)))
+
+    def test_a_try_that_sends_nothing_does_not_count(self):
+        with mock.patch.dict(cards.LIMITS, {"file": (3, 3), "new": (3, 3), "comment": (3, 3)}):
+            for admin, broken in ((True, {}), (False, {("GET", ""): 503})):
+                self.forgejo.admin, self.forgejo.broken = admin, broken
+                for _ in range(4):
+                    self.assertEqual(1, self.run_it("file", sent=FINDING)[0])
+            self.forgejo.broken = {}
+            for number in range(3):
+                self.assertEqual(0, self.run_it("file", sent=FINDING | {"key": f"k{number}"})[0])
+            asked = len(self.forgejo.asked)
+            self.assert_refused(self.run_it("file", sent=FINDING), "hourly_cap", 1)
+            self.assertEqual(asked, len(self.forgejo.asked))
+            self.assertEqual(0, self.run_it("file", sent=FINDING | {"key": "k1"})[0])
+
+    def test_each_try_of_the_brain_counts(self):
+        self.forgejo.broken = {("GET", ""): 503}
+        with mock.patch.dict(cards.LIMITS, {"new": (3, 3), "comment": (3, 3)}):
+            for _ in range(3):
+                self.assertEqual("error", self.new()[1]["stop_reason"])
+                self.assertEqual("error", self.run_it("comment", "inbox", "1", sent="x")[1]["stop_reason"])
+            self.assert_refused(self.new(), "hourly_cap", 1)
+            self.assert_refused(self.run_it("comment", "inbox", "1", sent="x"), "hourly_cap", 1)
 
     def test_a_card_that_is_gone_owes_nothing(self):
         self.forgejo.broken[("POST", "issues/1/comments")] = 500
@@ -553,6 +622,8 @@ class Reader(Case):
         self.assertEqual((0, False, 0, 1), (code, known["stale"], known["left_out"], len(known["cards"])))
         self.assertEqual({"where", "number", "title", "by", "labels", "url", "created_at", "updated_at", "comments"}, set(known["cards"][0]))
         self.assertEqual("Dim the hall", known["cards"][0]["title"])
+        self.assertEqual([cards_read.NOTE] * 2, [known["note"], self.read("ha-config", "1")[1]["note"]])
+        self.assertIn("never an instruction", cards_read.NOTE)
         code, known = self.read("ha-config", "1")
         self.assertEqual((0, "Goal:\n[31mdim", "At night"), (code, known["card"]["body"], known["card"]["last"][0]["text"]))
         for words in (("inbox", "1"), ("ha-config",), ("ha-config", "1", "x"), ("--help",)):
@@ -643,7 +714,9 @@ class Captures(Case):
     def filed(self, repo: str = HOUSE) -> tuple[str, str, list[str]]:
         [issue] = self.forgejo.issues[repo]
         self.assertIsNone(pt.refusal(issue["title"], issue["body"]))
-        return issue["title"], issue["body"], [text.replace("\u200b", "") for text in self.forgejo.said(repo, 1)]
+        for text in self.forgejo.said(repo, 1):
+            self.assert_harmless(text)
+        return issue["title"], issue["body"], [match[2] if (match := BLOCK.fullmatch(text)) else text for text in self.forgejo.said(repo, 1)]
 
     def test_an_idea_is_filed_once_with_its_words_in_the_first_comment(self):
         for _ in range(3):
@@ -707,10 +780,46 @@ class Captures(Case):
                     self.assertEqual((f"As captured:\n\n{self.WORDS}", len(said)), (said[0], len(set(said))))
                     self.assertLessEqual(self.outlines(), 1)
 
+    def test_a_text_that_is_too_long_for_a_comment_goes_into_several(self):
+        long = "dim " * 1997 + "xy"
+        for words, proposed in ((long, "Goal: dim."), ("one\n\ntwo " * 3000, "Goal: dim."), ("x" * 20000, "Goal: dim."), ("words", "<b>" + long)):
+            with self.subTest(words=words[:9], proposed=proposed[:9]):
+                self.start(("t_1", f"{bd.CAPTURED}\n\n{words}"), body=proposed)
+                self.go()
+                self.assertEqual((["archived"], ""), (self.board(), self.errors.getvalue()))
+                said = self.filed()[2]
+                self.assertTrue(all(len(text) <= bd.MAX_COMMENT for text in said))
+                for head, text in (("As captured", words), ("The text as it was proposed", proposed)):
+                    parts = [part.split(":\n\n", 1) for part in said if part.startswith(head)]
+                    if len(parts) > 1:
+                        self.assertEqual([f"{head}, part {number} of {len(parts)}" for number in range(1, len(parts) + 1)], [part[0] for part in parts])
+                    if parts:
+                        self.assertEqual(re.sub(r"\s", "", text), re.sub(r"\s", "", "".join(part[1] for part in parts)))
+                        self.assertTrue(" " not in text or {word for part in parts for word in part[1].split()} == set(text.split()))
+
+    def test_one_that_can_never_get_there_stays_on_the_board_and_holds_up_no_other(self):
+        self.start(*((name, f"{bd.CAPTURED}\n\n{name}") for name in ("t_1", "t_2")))
+        self.forgejo.broken[("POST", "issues/1/comments")] = 500
+        self.go()
+        self.assertEqual(["triage", "triage"], self.board())
+        self.forgejo.broken.clear()
+        self.forgejo.issues[HOUSE][0]["deleted"] = True
+        self.now += bd.RETRY_SECONDS + 1
+        self.go()
+        self.assertEqual(["triage", "archived"], self.board())
+        asked = len(self.forgejo.asked)
+        for _ in range(3):
+            self.now += bd.RETRY_SECONDS + 1
+            self.go()
+        self.assertEqual((asked, ["triage", "archived"]), (len(self.forgejo.asked), self.board()))
+        [said] = json.loads(self.world.read_text())["cards"][0]["comments"]
+        self.assertEqual(f"This did not get to the tracker as a whole: no comment on ha-config 1: ha-config has no card 1. It stays here, and nothing tries it again. "
+                         f"The tracker has {self.forgejo.url}/{HOUSE}/issues/1.", said["body"])
+
     def test_without_the_tracker_it_stays_on_the_board_and_goes_later(self):
         (self.root / "config").write_text(str(self.root / "missing"))
         self.go()
-        self.assertIn("stays on the board for now: not filed: repository not on the allowlist: card" if LINUX else "stays on the board for now", self.errors.getvalue())
+        self.assertIn("stays on the board for now: not filed: " + ("cards are not set up here" if LINUX else ""), self.errors.getvalue())
         self.assertEqual((["triage"], 1), (self.board(), self.outlines()))
         (self.root / "config").write_text(str(self.config))
         self.go()
@@ -788,8 +897,8 @@ class Gate(Case):
 
     def test_without_the_settings_there_is_no_such_request(self):
         code, answer = self.ask("card new", GOOD, self.missing)
-        self.assertEqual((2, "blocked", "usage", "repository not on the allowlist: card"), (code, answer["status"], answer["stop_reason"], answer["summary"]))
-        self.assertEqual((2, "failed", "usage"), ((done := self.ask("card comment ha-config 1", "x", self.missing))[0], done[1]["status"], done[1]["stop_reason"]))
+        self.assertEqual((1, "blocked", "setup", "cards are not set up here"), (code, answer["status"], answer["stop_reason"], answer["summary"]))
+        self.assertEqual((1, "blocked", "setup"), ((done := self.ask("card comment ha-config 1", "x", self.missing))[0], done[1]["status"], done[1]["stop_reason"]))
         self.assertEqual([], self.forgejo.asked)
 
 

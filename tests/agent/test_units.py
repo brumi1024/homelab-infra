@@ -121,6 +121,17 @@ class FilesTest(unittest.TestCase):
             if not name.endswith(".j2"):
                 self.assertEqual((BOX / name).read_text(), render(name), name)
 
+    def test_a_script_comes_after_the_module_that_it_cannot_start_without(self):
+        importers = {"forgejo_client": {"merge_deploy.py", "cards.py"}, "plain_text": {"cards.py"}, "cards": {"estate_status.py"}, "cards_read": {"briefing.py"}}
+        for module, wanted in importers.items():
+            for side in VARS["agent_box_files"].values():
+                names = [Path(file["src"]).name for file in side]
+                if f"{module}.py" in names:
+                    found = {name for name, file in zip(names, side, strict=True) if name.endswith(".py")
+                             and re.search(rf"^\s*(?:from|import) {module}\b", (ROOT / "scripts" / file["src"]).read_text(), re.MULTILINE)}
+                    self.assertEqual(wanted, found, module)
+                    self.assertLess(names.index(f"{module}.py"), min(map(names.index, found)), module)
+
     def test_the_search_without_the_model_loads_none(self):
         for name in ("qmd.service.j2", "qmd-index.service.j2"):
             text = render(name, agent_box_search_model=False)
