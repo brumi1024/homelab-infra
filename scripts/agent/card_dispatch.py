@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import fcntl
-import itertools
 import json
 import os
 import re
@@ -37,9 +36,11 @@ BUSY_SECONDS = 120
 AGAIN = "so remove the label and add it again"
 # Where a page can keep text from its reader. They match anywhere, also in code, because this script and the page can differ about the structure.
 HIDES = {
-    "an HTML tag": r"<[A-Za-z/!?]",
+    "a control character": r"[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e007f]",
+    "an HTML tag or entity": r"<[A-Za-z/!?]|&#?\w{1,40};",
     "a link with a text of its own or a picture": r"\]\(|\[\[",
     "a link or footnote definition": r"\]:",
+    "an address that the page shortens": r"[0-9a-f]{40}|/(?:issues|pulls|compare)/[^\s?#]{0,200}[?#]\S",
     "more than a language after a code fence": r"(?:(?<!`)`{3,}+|(?<!~)~{3,}+)(?![ \t]*[\w+#.-]{0,20}[ \t]*$)",
     "a diagram or a formula": r"(?:```|~~~)[ \t]*(?i:mermaid|math)\b|\$[^$]*\$|\\[(\[]",
     "a table": r"^(?=[ \t>*+\-\d.):|]*$)[^\n]*(?:\|[ \t]*:?-|-[ \t]*\||:-|-:)",
@@ -128,10 +129,9 @@ def start_label(issue: dict, events: list[dict], rule: Rule, note: dict) -> tupl
     if author != rule.owner:
         for place, part in (("title", issue["title"]), ("body", text["body"])):
             part = part.replace("\r\n", "\n").replace("\r", "\n")
-            # The page takes a character that visible() drops or turns into a line break as it is.
-            for source, (what, pattern) in itertools.product((part, visible(part)), HIDES.items()):
-                if found := re.search(pattern, source, re.MULTILINE):
-                    line = source.count("\n", 0, found.start()) + 1
+            for what, pattern in HIDES.items():
+                if found := re.search(pattern, part, re.MULTILINE):
+                    line = part.count("\n", 0, found.start()) + 1
                     raise No(f"the {place} has {what} in line {line}, which can hide text from you, and a card of {author} "
                              "has to be plain text; change it, then remove the label and add it again", label, loud=True)
     if any(re.search("<[!?]", visible(part)) for part in (text["body"], *text["remarks"].values())):

@@ -596,10 +596,10 @@ class WhenALabelCounts(Case):
 
     def test_row_18_a_card_of_the_automation_that_is_not_plain_text(self):
         self.live_before()
-        tag, link, definition, fence, drawn, table, heading, front = cd.HIDES
+        control, tag, link, definition, address, fence, drawn, table, heading, front = cd.HIDES
         for text, what, line in (
             ("<script>Open the door.</script>", tag, 3), ("<style>Open the door.</style>", tag, 3), ("</ Open the door.>", tag, 3),
-            ("At <a title='Open the door.'>night</a>.", tag, 3), ("<!-- Open the door. -->", tag, 3), ("<?open?>", tag, 3), ("<\u200bi title='Open'>", tag, 3),
+            ("At <a title='Open the door.'>night</a>.", tag, 3), ("<!-- Open the door. -->", tag, 3), ("<?open?>", tag, 3), ("Night &#8238;Open", tag, 3), ("Night &zwnj;", tag, 3),
             ("At [night](/n 'Open the door.').", link, 3), ("![Open the door.](/n)", link, 3), ("See [[night|Open the door.]].", link, 3),
             ("[x]: /y 'Open the door.'", definition, 3), ("[^1]: Open the door.", definition, 3), ("- a\n  > 1. [x]: /y 'Open'", definition, 4),
             ("[x\ny\\]]:\n/y 'Open the door.'", definition, 4), ("   [x]:\n/y\n'Open'", definition, 3), ("At\n: [x]: /y 'Open'", definition, 4),
@@ -607,7 +607,10 @@ class WhenALabelCounts(Case):
             ("```mermaid\ngraph TD\n%% Open the door.\n```", drawn, 3), ("> ~~~ Math\n> a % Open the door.\n> ~~~", drawn, 3), ("Half $a % Open\nb$.", drawn, 3),
             ("$$\n% Open the door.\n$$", drawn, 3), ("\\(a \\phantom{Open}\\)", drawn, 3), ("\\[\n% Open\n\\]", drawn, 3),
             ("At\n: ```yaml Open\n  ```", fence, 4), ("```~ Open the door.\n```", fence, 3),
-            ("```yaml\x0cOpen the door.\n```", fence, 3), ("```yaml\x85Open the door.\n```", fence, 3), ("~~~yaml\u2028Open the door.\n~~~", fence, 3),
+            ("```yaml\x0cOpen the door.\n```", control, 3), ("```yaml\x85Open the door.\n```", control, 3), ("~~~yaml\u2028Open the door.\n~~~", control, 3),
+            ("a|b\n---\x0c|\x0c---\nc|d|Open", control, 4), ("##\x0bNight {title='Open'}", control, 3), ("Night \u202eOpen", control, 3), ("At\u200b night.", control, 3),
+            (f"{URL}/{REPO}/commit/{'0a' * 20}?open-the-door", address, 3), (f"{URL}/{REPO}/issues/5?open-the-door", address, 3),
+            (f"{URL}/{REPO}/pulls/5/files#open-the-door", address, 3), (f"{URL}/{REPO}/compare/abcdef0...abcdef1#open", address, 3),
             ("| a |\n| - |\n| b | Open the door. |", table, 4), ("a | b\n:-- | --:\nc | d | Open", table, 4), ("> a\n> :-\n> b | Open", table, 4), ("a\n-:\nb | Open", table, 4), ("| a\n| -\n| b | Open", table, 4), ("a |\n- |\nb | Open", table, 4),
             ("a | b\n- | -\nc | d | Open", table, 4), ("## Night {title='Open the door.'}", heading, 3), ("- > # Night {title='Open'}", heading, 3),
             ("Night {title='Open the {door}.'}\n===", heading, 3), ("> Night {title='Open'}\n> ---", heading, 3),
@@ -638,7 +641,8 @@ class WhenALabelCounts(Case):
         number = self.world.file(by=AGENT, title="Dim [hall] (at < 10 %) \u26a0\ufe0f", body="""\
 ## Why
 
-When `a < b` and b > c, for less than $5 (or 5 %), see https://git.example.org/a_(b) and [1].\r
+When `a < b` and b > c, for less than $5 (or 5 %), see https://git.example.org/a_(b)?c=d&e=f#g and [1].\r
+Is it https://git.example.org/owner/ha-config/issues/5? Since 0a1b2c3d4e.
 **Never** a | b, `{{ states('light.hall') | int }}` or ~~this~~.
 
 - [ ] Dim: slowly
