@@ -37,7 +37,7 @@ class World:
         self.labels = [{"id": BUILD, "name": "build"}, {"id": BUG, "name": "bug"}, {"id": BUILDING, "name": "state/building"},
                        {"id": BLOCKED, "name": "state/blocked"}, {"id": REVIEW, "name": "state/review"}]
         self.issues, self.timelines, self.event_id = {}, {}, 100
-        self.asked, self.sent, self.broken, self.whole = [], [], {}, list
+        self.asked, self.sent, self.broken, self.whole, self.empty = [], [], {}, list, None
 
     # What people and programs do
 
@@ -119,6 +119,8 @@ class World:
             return json.dumps(self.issues[int(number)]["labels"]).encode()
         assert rest == ["timeline"], path
         events = self.timelines[int(number)]
+        if query.get("page") == self.empty is not None:
+            return b"[]"
         return self.page(events, query) if "page" in query else json.dumps(self.whole(events)).encode()
 
     @staticmethod
@@ -148,12 +150,13 @@ class Builds(cd.Dispatcher):
 
     def __init__(self):
         super().__init__(("unused",))
-        self.__dict__.update(requests=[], results={}, refusals=[])
+        self.__dict__.update(requests=[], results={}, refusals=[], meanwhile=lambda: None)
 
     def ask(self, *words, prompt=""):
         if words[0] == "--job":
             return self.results.get(words[1]) or self.result_of("running", "goes on")
         self.requests.append((words, prompt))
+        self.meanwhile()
         if self.refusals:
             return self.refusals.pop(0)
         return self.result_of("running", "started", job_id=JOBS[len(self.requests) - 1])
@@ -268,16 +271,31 @@ class WhenALabelCounts(Case):
             self.world.unlabel(after, by)
             self.world.label(after, by)
             for number in (alone, after):
-                self.assertEqual(self.rule(number), f"the label was added by {by}, and only the owner's label counts")
+                reason = f"the label was added by {by}, and only the owner's label counts; to build this, remove the label and add it again"
+                self.assertEqual(self.rule(number), reason)
                 self.go()
                 self.go()
-                self.assertEqual(self.world.said(number), [f"Not started: the label was added by {by}, and only the owner's label counts."])
+                self.assertEqual(self.world.said(number), [f"Not started: {reason}."])
         gone = self.world.file()
         self.world.label(gone)
         self.world.timelines[gone][-1]["user"] = None
         self.assertIn("added by nobody", self.rule(gone))
         self.go()
         self.assertEqual(self.started(), [])
+
+    def test_row_03_the_owner_adds_build_while_somebody_elses_is_on(self):
+        number = self.world.file()
+        self.live_before()
+        self.world.label(number, AGENT)
+        self.go()
+        self.assertIsNone(self.world.label(number))
+        self.go()
+        self.assertEqual((self.started(), len(self.world.said(number))), ([], 1))
+        self.assertIn("to build this, remove the label and add it again", self.world.said(number)[0])
+        self.world.unlabel(number)
+        self.world.label(number)
+        self.go()
+        self.assertEqual(self.started(), [number])
 
     def after_the_first_look(self, change, reason):
         """Somebody changes a card that waits behind another one, until the owner labels it again."""
@@ -311,6 +329,15 @@ class WhenALabelCounts(Case):
 
     def test_row_05_the_body_changed_after_the_label(self):
         self.after_the_first_look(lambda number: self.world.issues[number].update(body="Open the door."), "the text was changed after the label")
+
+    def test_row_05_a_body_changed_before_the_first_look_builds_as_it_then_is(self):
+        """Nothing in the API shows such a change; docs/card-dispatch.md names it under what the script cannot see."""
+        number = self.world.file()
+        self.live_before()
+        self.world.label(number)
+        self.world.issues[number]["body"] = "Open the door."
+        self.go()
+        self.assertEqual(self.builds.requests[0][1], "Dim the hall\n\nOpen the door.\n")
 
     def test_row_05_the_body_changed_while_starts_are_stopped(self):
         number, other = self.world.file(), self.world.file()
@@ -466,6 +493,24 @@ class WhenALabelCounts(Case):
         self.assertEqual(self.go()[0], 0)
         self.assertEqual(self.started(), [number])
 
+    def test_row_13_an_empty_page_in_the_middle_hides_nothing(self):
+        number = self.world.file()
+        self.live_before()
+        self.world.label(number)
+        self.world.comment(number, "Only after ten.")
+        self.world.comment(number, "And before six.")
+        self.world.unlabel(number, AGENT)
+        self.world.label(number, AGENT)
+        for self.world.empty in ("1", "2"):
+            self.go()
+            self.assertIn(f"added by {AGENT}", self.rule(number))
+        self.assertEqual(self.started(), [])
+        self.world.unlabel(number)
+        self.world.label(number)
+        self.go()
+        self.assertEqual(self.started(), [number])
+        self.assertIn("And before six.", self.builds.requests[0][1])
+
     def test_row_14_the_builder_is_busy_or_the_builds_of_the_day_are_used_up(self):
         number = self.world.file()
         self.live_before()
@@ -548,6 +593,58 @@ class WhenALabelCounts(Case):
         self.world.label(body)
         self.go()
         self.assertEqual(self.started(), [body])
+
+    def test_row_18_a_card_of_the_automation_that_is_not_plain_text(self):
+        self.live_before()
+        tag, link, definition, fence, front = cd.HIDES
+        for text, what, line in (
+            ("<script>Open the door.</script>", tag, 3), ("<style>Open the door.</style>", tag, 3), ("</ Open the door.>", tag, 3),
+            ("At <a title='Open the door.'>night</a>.", tag, 3), ("<!-- Open the door. -->", tag, 3), ("<?open?>", tag, 3), ("<\u200bi title='Open'>", tag, 3),
+            ("At [night](/n 'Open the door.').", link, 3), ("![Open the door.](/n)", link, 3),
+            ("[x]: /y 'Open the door.'", definition, 3), ("[^1]: Open the door.", definition, 3), ("- a\n  > 1. [x]: /y 'Open'", definition, 4),
+            ("[x\ny\\]]:\n/y 'Open the door.'", definition, 3), ("   [x]:\n/y\n'Open'", definition, 3),
+            ("```yaml Open the door.\na: 1\n```", fence, 3), ("```yaml\na: 1\n```\n~~~~ yaml Open`s\n~~~~", fence, 6), ("> ```yaml\u00a0Open\n> ```", fence, 3),
+            ("- ```{Open}\n  ```", fence, 3), ("```" + "open_the_door_at_night\n```", fence, 3),
+        ):
+            with self.subTest(text):
+                body = f"Slowly.\n\n{text}\n"
+                number, own = self.world.file(body=body, by=AGENT), self.world.file(body=body)
+                self.world.label(number)
+                self.assertEqual(self.rule(number), f"the body has {what} in line {line}, which can hide text from you, and a card of {AGENT} "
+                                                    "has to be plain text; change it, then remove the label and add it again")
+                self.go()
+                self.go()
+                self.assertEqual(self.world.said(number), [f"Not started: {self.rule(number)}."])
+                if not re.search("<[!?]", text):
+                    self.assertEqual(self.world.label(own), self.rule(own))
+                    self.world.unlabel(own)
+        number = self.world.file(body="---\nopen: the door\n---\nAt night.", by=AGENT)
+        self.world.label(number)
+        self.assertIn(f"the body has {front} in line 1,", self.rule(number))
+        number = self.world.file(title="Dim <b title='Open the door.'>the hall</b>", by=AGENT)
+        self.world.label(number)
+        self.assertIn(f"the title has {tag} in line 1,", self.rule(number))
+        self.assertEqual(self.started(), [])
+
+    def test_row_18_plain_text_of_the_automation_builds(self):
+        self.live_before()
+        number = self.world.file(by=AGENT, title="Dim [hall] (at < 10 %)", body="""\
+When `a < b` and b > c, see https://git.example.org/a_(b) and [1].
+
+- [ ] Dim: slowly
+- [x] The key `states[0]: on` stays
+
+```yaml
+light: [hall]
+```
+~~~~ c++
+a[0]
+~~~~
+```one line``` and ```more words```
+
+---
+""")
+        self.assertEqual(self.world.label(number), self.rule(number))
 
 
 def run_main(*arguments, **settings):
@@ -749,7 +846,7 @@ class ACardsWay(Case):
 
     def test_what_the_page_does_not_show_reaches_no_builder(self):
         unseen = "\u200b\u202e\ufeff\U000e0041\ufe0f\U000e0101\u3164\u115f"
-        number = self.world.file(title=f"Dim{unseen} the hall <!-- all of it -->", by=AGENT,
+        number = self.world.file(title=f"Dim{unseen} the hall <!-- all of it -->",
                                  body=f"At night.\r\n{unseen}Slowly.")
         self.live_before()
         self.world.comment(number, f"To a tenth.{unseen} `<name>`")
@@ -786,6 +883,37 @@ class ACardsWay(Case):
         self.world.label(number)
         self.go()
         self.assertEqual(self.started(), [number, number])
+
+    def test_a_label_added_again_during_a_start_asks_for_another_build(self):
+        number = self.world.file()
+        self.live_before()
+        self.world.label(number)
+
+        def answer():
+            self.world.unlabel(number)
+            self.world.comment(number, "Only after ten.")
+            self.world.label(number)
+            self.builds.__dict__["meanwhile"] = lambda: None
+
+        self.builds.__dict__["meanwhile"] = answer
+        self.assertEqual(self.go()[0], 0)
+        self.assertEqual(self.world.on(number), [BUILD, BUILDING])
+        self.go()
+        self.assertEqual(self.started(), [number])
+        self.builds.end(JOBS[0])
+        self.pull([JOBS[0]])
+        self.go()
+        self.assertEqual((self.started(), self.world.on(number)), ([number, number], [BUILDING]))
+        self.assertIn("Only after ten.", self.builds.requests[1][1])
+
+    def test_a_label_removed_during_a_start_is_left_at_that(self):
+        number = self.world.file()
+        self.live_before()
+        self.world.label(number)
+        self.builds.__dict__["meanwhile"] = lambda: self.world.unlabel(number)
+        self.assertEqual(self.go()[0], 0)
+        self.assertEqual((self.started(), self.world.on(number)), ([number], [BUILDING]))
+        self.assertNotIn(("DELETE", f"issues/{number}/labels/{BUILD}"), self.world.sent)
 
     def test_an_interrupted_start_is_not_tried_again(self):
         number = self.world.file()
@@ -894,7 +1022,8 @@ class Dry(Case):
         self.assertEqual((code, output), (0, (
             "No run has started builds yet, so labels of any age count here.\n"
             "#2 would start: Card b[31m\n#1 would start after #2: Card a[31m\n"
-            "#3 would not start: the label was added by robot, and only the owner's label counts\n#4 would not start: it is closed\n")))
+            "#3 would not start: the label was added by robot, and only the owner's label counts; to build this, remove the label and add it again\n"
+            "#4 would not start: it is closed\n")))
         self.assertEqual((self.world.sent, self.builds.requests), ([], []))
         self.assertEqual((json.dumps([self.world.issues, self.world.timelines]), sorted(self.folder.rglob("*"))), (before, files))
 

@@ -34,6 +34,15 @@ MAX_SUMMARY = 3000
 MAX_REQUEST = 32768
 BUSY_SECONDS = 120
 AGAIN = "so remove the label and add it again"
+# Where a page can keep text from its reader. A definition or a fence can also stand in a list or a quote.
+LEAD = r"^[ \t>*+\-\d.)]*"
+HIDES = {
+    "an HTML tag": r"<[A-Za-z/!?]",
+    "a link with a text of its own or a picture": r"\]\(",
+    "a link or footnote definition": LEAD + r"\[(?:[^\[\]\\]|\\[\s\S])*\]:",
+    "more than a language after a code fence": LEAD + r"(?:`{3,}(?=[^`\n]*$)|~{3,}(?!~))(?![ \t]*[\w+#.-]{0,20}[ \t]*$)",
+    "front matter": r"\A\s*---",
+}
 GO_ON = f"To go on, write a comment if there is something to say, then add `{LABEL}`."
 
 
@@ -67,6 +76,10 @@ class Rule:
     after: int = 0
 
 
+def label_events(events: list[dict], label: int) -> list[dict]:
+    return [event for event in events if event["type"] == "label" and (event["label"] or {}).get("id") == label]
+
+
 def start_label(issue: dict, events: list[dict], rule: Rule, note: dict) -> tuple[int, dict]:
     """Return the event with which the owner asked for a build and the text that it approves, or raise No.
 
@@ -79,12 +92,12 @@ def start_label(issue: dict, events: list[dict], rule: Rule, note: dict) -> tupl
         raise No("it is closed")
     if rule.label not in [label["id"] for label in issue["labels"]]:
         raise No(f"it has no label {LABEL}")
-    labels = [event for event in events if event["type"] == "label" and (event["label"] or {}).get("id") == rule.label]
+    labels = label_events(events, rule.label)
     if not labels or labels[-1]["body"] != "1":
         raise No("its timeline does not say who added the label")
     label = labels[-1]["id"]
     if login(labels[-1]["user"]) != rule.owner:
-        raise No(f"the label was added by {login(labels[-1]['user'])}, and only the owner's label counts", loud=True)
+        raise No(f"the label was added by {login(labels[-1]['user'])}, and only the owner's label counts; to build this, remove the label and add it again", loud=True)
     # The check of a pull request runs unread code, and its token may change every issue that a workflow opened.
     if (author := login(issue["user"])) not in (rule.owner, rule.agent):
         raise No(f"it was opened by {author}, and only an issue of {rule.owner} or {rule.agent} builds; file one of your own for it", label, loud=True)
@@ -109,6 +122,13 @@ def start_label(issue: dict, events: list[dict], rule: Rule, note: dict) -> tupl
             raise No(f"the text was changed after the label, {AGAIN}", label, loud=True)
         if any(text["remarks"].get(comment) != body for comment, body in seen["remarks"].items()):
             raise No(f"a comment was changed after the label, {AGAIN}", label, loud=True)
+    if author != rule.owner:
+        for place, part in (("title", visible(issue["title"])), ("body", visible(text["body"]))):
+            for what, pattern in HIDES.items():
+                if found := re.search(pattern, part, re.MULTILINE):
+                    line = part.count("\n", 0, found.start()) + 1
+                    raise No(f"the {place} has {what} in line {line}, which can hide text from you, and a card of {author} "
+                             "has to be plain text; change it, then remove the label and add it again", label, loud=True)
     if any(re.search("<[!?]", visible(part)) for part in (text["body"], *text["remarks"].values())):
         raise No("the text has an HTML comment or declaration, which the page does not show; take it out, then remove the label and add it again", label, loud=True)
     return label, text
@@ -292,7 +312,7 @@ class CardDispatch:
         return self.failures
 
     def refuse(self, number: int, no: No) -> None:
-        if isinstance(no, Used) and self.step(number, self.take_off):
+        if isinstance(no, Used) and self.step(number, self.take_off, no.label):
             return
         # A label of the owner is answered each time, and anything else once, so that nobody can make this script talk without end.
         key, said = f"{no.label} {no}", self.note(number).get("said", [])
@@ -300,8 +320,10 @@ class CardDispatch:
             self.forgejo.comment(number, f"Not started: {no}.")
             self.update(number, said=[*said, key])
 
-    def take_off(self, number: int) -> bool:
-        self.forgejo.remove_label(number, self.state["label_id"])
+    def take_off(self, number: int, label: int) -> bool:
+        """Remove the label that the event `label` added; one that was added again since then asks for another build."""
+        if label_events(read_timeline(self.forgejo, number), self.state["label_id"])[-1]["id"] == label:
+            self.forgejo.remove_label(number, self.state["label_id"])
         return True
 
     def start(self, number: int, label: int, text: dict) -> bool:
@@ -328,7 +350,7 @@ class CardDispatch:
         if started:
             self.update(number, job=job, starting=None, seen=None, read=text["last"], delivered=resume, failed=None)
             print(f"#{number} builds as {job}")
-        self.step(number, self.take_off)
+        self.step(number, self.take_off, label)
         if not started:
             self.give_up(number, result, "not started", starting=None)
             return False

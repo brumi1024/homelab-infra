@@ -13,9 +13,9 @@ Nothing starts it yet: the [board](agent-dispatch.md#builds-from-the-board) stil
 | --- | --- |
 | The owner adds `build` to an open issue | Yes |
 | The owner adds it again after a hand-back, with or without a new comment | Yes, and the same pull request goes on while it is open |
-| `build` set last by anyone else, even if the owner set it earlier | No |
+| `build` set last by anyone else, even if the owner set it earlier | No; to build it, remove the label and add it again |
 | The title changed after the label by anyone but the owner | No, label again |
-| The body changed after the script first saw the label, by anyone | No, label again; an earlier change is [not seen](#what-it-cannot-see) |
+| The body changed after the script first saw the label, by anyone | No, label again; an earlier change is [not seen](#what-it-cannot-see), and the build takes the body as it then is |
 | An issue that neither the owner nor the automation's account opened, such as one of a workflow | No; file one of your own for it |
 | Another label renamed to `build`, or `build` deleted and made anew | No; the script stops and says so |
 | A label from before the first run with `--live` | No, label again |
@@ -28,6 +28,7 @@ Nothing starts it yet: the [board](agent-dispatch.md#builds-from-the-board) stil
 | An issue of any other repository | Nothing reads it |
 | A comment of the owner changed after the label, by anyone | No, label again |
 | An HTML comment or declaration in the body or in a comment of the owner, which the page does not show | No; take it out, label again |
+| A card of the automation's account that is [not plain text](#text-that-the-page-hides) | No; change it, label again |
 
 To label again, remove the label and add it again.
 Events are compared by Forgejo's own numbers, and each start uses one of them up before the build begins.
@@ -37,15 +38,40 @@ Adding a label that is still on leaves no event, so one that could not be remove
 Anybody who can write to the repository can rename and delete labels, so the label that counts is known by its number.
 When `build` is replaced, removed or exists twice, the script [stops](#stopping-and-starting) and starts over as a first run.
 
+### Text that the page hides
+
+The owner approves what the page shows, and the builder reads the source.
+A card of the automation's account was written by a program, and the owner may never have seen its source.
+So its title and its body have to be plain text, and one of these refuses it, with the line in which it stands:
+
+- an HTML tag, comment or declaration, also in code: `<` before a letter, `/`, `!` or `?`
+- a link with a text of its own, or a picture; an address as it is stays allowed
+- the definition of a link or a footnote
+- anything after a code fence but the name of a language
+- front matter, which is a first line of dashes
+
+A card that the owner opened is refused for an HTML comment or declaration only, because the owner wrote its source.
+That holds as long as nobody else changes its body, which everybody with write access can do before the label.
+What a comment inside a diagram or a formula says is not shown either, and no card is refused for it.
+
 ### What it cannot see
 
-Forgejo's API says who changed a title and when a comment was changed, and nothing about a changed body.
-A change of the body between the label and the script's first look is therefore not noticed.
+Forgejo's API says who changed a title and when a comment was changed.
+It shows nothing of these three, so what happens between the label and the script's next look is not noticed:
+
+- **A changed body.** The build takes the body as it is at the first look.
+- **A deleted comment of the owner.** The build starts without it.
+- **A label with another name for a while.** Somebody renames `build`, the owner adds it under that name, and it gets its name back: an event carries only the current name of its label.
+
+The time between two passes is how long each of them stays open, so the interval of the timer is a security setting.
+A pass while builds run or while the `stop` file exists still looks, and one that fails or does not run leaves the gap open for longer.
+
+Who can use these gaps:
 
 - The check of a pull request runs the unread code of a build, and by Forgejo's source its token may change the title and the body of every issue that a workflow opened, because all runs sign in as one user.
-  It may not change an issue of the owner or of the automation's account, and since only those build, this gap is closed.
-- Everybody with write access can change any body, and so can a workflow that runs on a push, because its token may write issues.
-  This gap stays: such a run's code is merged or was pushed by somebody with write access.
+  It may not change an issue of the owner or of the automation's account, and since only those build, it cannot change a card.
+- Everybody with write access can use all three, and so can a workflow that runs on a push, because its token may write issues.
+  This stays: such a run's code is merged or was pushed by somebody with write access.
 
 Reload the page before you label: a label approves what is there, not what an older page shows.
 
@@ -73,8 +99,7 @@ What became of a pull request, its checks and its deploy comes from the [status 
 - When the build goes on in a pull request whose checks are red, the end of the failed log from the status of the ops box, marked as output.
 
 Invisible characters are left out of the title, the body and the comments, because the owner does not see them.
-Markdown has more ways to hide text, such as attributes of HTML tags, titles of links, link definitions, footnotes that nothing names, and words after the language of a code block.
-All of that stays in and reaches the builder, so look at the source of a card that a program wrote before you label it.
+Everything else reaches the builder as it stands in the source, and [some of it](#text-that-the-page-hides) a page does not show.
 
 A comment by anyone else, those of the script included, reaches no builder.
 A build that ended without a pull request starts anew with only the comments since then, so an answer has to make sense beside the title and the body; to keep it, put it into the body before you label.
@@ -139,5 +164,5 @@ After either of these two the next run without the file starts over as a first r
 
 ## Tests
 
-`make agent-test` runs `tests/agent/test_card_dispatch.py`, which has one test for each row of the table above, `test_row_01` to `test_row_17`, against a fake Forgejo.
+`make agent-test` runs `tests/agent/test_card_dispatch.py`, which has one test for each row of the table above, `test_row_01` to `test_row_18`, against a fake Forgejo.
 Others fail if the client learns to send the title or the body of an issue, if another repository is accepted, or if a comment by anyone but the owner is in a request.
