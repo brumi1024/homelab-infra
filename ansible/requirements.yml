@@ -17,7 +17,7 @@ roles:
   - name: geerlingguy.security
     src: https://github.com/geerlingguy/ansible-role-security
     scm: git
-    version: "3.1.0"
+    version: "3.2.0"
 
   # Komodo periphery deployment with systemd
   - name: bpbradley.komodo
